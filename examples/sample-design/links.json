@@ -1,0 +1,10 @@
+{
+  "formatVersion": 1,
+  "links": [
+    { "id": "lnk-1", "from": "doc-api01", "type": "implements", "to": "doc-signin01" },
+    { "id": "lnk-2", "from": "doc-test01", "type": "tests", "to": "doc-signin01" },
+    { "id": "lnk-3", "from": "doc-signin01", "type": "decided_by", "to": "doc-session01" },
+    { "id": "lnk-4", "from": "board-signin01", "type": "documents", "to": "doc-signin01" },
+    { "id": "lnk-5", "from": "erd-identity01", "type": "documents", "to": "doc-signin01" }
+  ]
+}

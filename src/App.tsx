@@ -1,0 +1,381 @@
+/**
+ * J-D-C shell: title bar, activity bar, side bar, editor groups with tabs,
+ * status bar, command palette and dialogs (a VS Code-style layout).
+ *
+ * Data flow:
+ *   - On start the UI asks the local service for its status and the open
+ *     workspace's file tree, then subscribes to live change events.
+ *   - Any change event (from this UI, the jdc CLI, or files edited directly)
+ *     refreshes the tree and problems; open editors reload themselves
+ *     (see useItem).
+ *   - Open tabs and layout are remembered per workspace in localStorage
+ *     ("jdc:layout:<folder>"); theme in "jdc:theme".
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { api, connectEvents, initToken, onEvent, type Entry, type Problem, type Status, type Tree } from './api'
+import { Ctx, pendingAnchor, type AppCtx, type AskOptions, type Group, type Tab, type Toast } from './state'
+import { Icon, fileIcon } from './icons'
+import { Explorer, SearchPanel, LinksPanel, ProblemsPanel, AgentsPanel, TrashPanel } from './shell/Panels'
+import { Palette, AskDialog, FolderPicker, Welcome, type Command } from './shell/Dialogs'
+import { DocEditor } from './editors/DocEditor'
+import { BoardEditor } from './editors/BoardEditor'
+import { ErdEditor } from './editors/ErdEditor'
+import { FileEditor, HistoryView } from './editors/Other'
+import { DOC_TEMPLATES } from './templates'
+
+type Panel = 'explorer' | 'search' | 'links' | 'problems' | 'agents' | 'trash'
+const PANELS: { id: Panel; icon: string; label: string; key?: string }[] = [
+  { id: 'explorer', icon: 'files', label: 'Explorer', key: 'Ctrl+Shift+E' },
+  { id: 'search', icon: 'search', label: 'Search', key: 'Ctrl+Shift+F' },
+  { id: 'links', icon: 'link', label: 'Links' },
+  { id: 'problems', icon: 'warning', label: 'Problems' },
+  { id: 'agents', icon: 'robot', label: 'Agents' },
+  { id: 'trash', icon: 'trash', label: 'Trash' },
+]
+
+export default function App() {
+  const [status, setStatus] = useState<Status | null>(null)
+  const [tree, setTree] = useState<Tree>({ dirs: [], files: [] })
+  const [problems, setProblems] = useState<Problem[]>([])
+  const [connected, setConnected] = useState(true)
+  const [bootError, setBootError] = useState<string | null>(null)
+  const [groups, setGroups] = useState<Group[]>([{ tabs: [], active: null }])
+  const [focused, setFocused] = useState(0)
+  const [dirty, setDirtySet] = useState<Set<string>>(new Set())
+  const [panel, setPanel] = useState<Panel | null>('explorer')
+  const [sideW, setSideW] = useState(() => Number(localStorage.getItem('jdc:sideW')) || 270)
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => (localStorage.getItem('jdc:theme') as 'dark' | 'light') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'))
+  const [palette, setPalette] = useState<'files' | 'commands' | null>(null)
+  const [asking, setAsking] = useState<{ opts: AskOptions; resolve: (v: string | null) => void } | null>(null)
+  const [picker, setPicker] = useState(false)
+  const [toasts, setToasts] = useState<Toast[]>([])
+  const savers = useRef(new Map<string, () => Promise<void>>())
+  const layoutLoaded = useRef<string | null>(null)
+
+  useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem('jdc:theme', theme) }, [theme])
+
+  const entries = useMemo(() => new Map(tree.files.map((f) => [f.path, f])), [tree])
+  const byId = useMemo(() => new Map(tree.files.filter((f) => f.id).map((f) => [f.id!, f])), [tree])
+
+  const toast = useCallback((text: string, kind: Toast['kind'] = 'info', action?: Toast['action']) => {
+    const id = Date.now() + Math.random()
+    setToasts((t) => [...t.slice(-3), { id, text, kind, action }])
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 8000 : 4500)
+  }, [])
+  const ask = useCallback((opts: AskOptions) => new Promise<string | null>((resolve) => setAsking({ opts, resolve })), [])
+
+  const refresh = useCallback(async () => {
+    const s = await api.status()
+    setStatus(s)
+    if (s.workspace) {
+      const [t, p] = await Promise.all([api.tree(), api.problems()])
+      setTree(t)
+      setProblems(p)
+    } else {
+      setTree({ dirs: [], files: [] })
+      setProblems([])
+    }
+  }, [])
+
+  // Boot: token, status, live events.
+  useEffect(() => {
+    let close: (() => void) | undefined
+    initToken().then(refresh).then(async () => { close = await connectEvents((c) => { setConnected(c); if (c) refresh().catch(() => {}) }) })
+      .catch((e) => setBootError(String(e?.message || e)))
+    return () => close?.()
+  }, [refresh])
+
+  // Refresh tree/problems shortly after any change; follow moved files; announce agent edits.
+  const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => onEvent((e) => {
+    if (e.type === 'workspace' || e.type === 'access') { refresh(); return }
+    if (['tree', 'changed', 'removed', 'moved'].includes(e.type)) {
+      if (refreshTimer.current) clearTimeout(refreshTimer.current)
+      refreshTimer.current = setTimeout(() => { Promise.all([api.tree(), api.problems()]).then(([t, p]) => { setTree(t); setProblems(p) }).catch(() => {}) }, 120)
+    }
+    if (e.type === 'moved' && e.from && e.to) {
+      const move = (p: string) => (p === e.from ? e.to! : p.startsWith(e.from + '/') ? e.to + p.slice(e.from!.length) : p)
+      setGroups((gs) => gs.map((g) => ({ active: g.active ? (g.active.startsWith('history:') ? `history:${move(g.active.slice(8))}` : move(g.active)) : null, tabs: g.tabs.map((t) => ({ ...t, path: move(t.path), key: t.view === 'history' ? `history:${move(t.path)}` : move(t.path) })) })))
+    }
+    if (e.type === 'changed' && e.actor === 'agent' && e.path && !['links.json'].includes(e.path)) {
+      toast(`Agent updated ${e.path}`, 'agent', { label: 'Open', run: () => openPathRef.current(e.path!) })
+    }
+  }), [refresh, toast])
+
+  // Restore / persist tabs per workspace.
+  const root = status?.workspace?.root ?? null
+  useEffect(() => {
+    if (!root || layoutLoaded.current === root) return
+    layoutLoaded.current = root
+    try {
+      const saved = JSON.parse(localStorage.getItem(`jdc:layout:${root}`) || 'null')
+      if (saved?.groups?.length) { setGroups(saved.groups); setFocused(Math.min(saved.focused ?? 0, saved.groups.length - 1)); return }
+    } catch { /* ignore */ }
+    setGroups([{ tabs: [], active: null }])
+    setFocused(0)
+  }, [root])
+  useEffect(() => { if (root && layoutLoaded.current === root) localStorage.setItem(`jdc:layout:${root}`, JSON.stringify({ groups, focused })) }, [groups, focused, root])
+  // Drop tabs whose files vanished while the app was closed.
+  useEffect(() => {
+    if (!tree.files.length && !tree.dirs.length) return
+    setGroups((gs) => {
+      const next = gs.map((g) => { const tabs = g.tabs.filter((t) => entries.has(t.path) || dirty.has(t.key)); return { tabs, active: tabs.some((t) => t.key === g.active) ? g.active : tabs[tabs.length - 1]?.key ?? null } })
+      return JSON.stringify(next) === JSON.stringify(gs) ? gs : next
+    })
+  }, [tree]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const openPath = useCallback((path: string, opts: { view?: Tab['view']; group?: number; anchor?: string } = {}) => {
+    const view = opts.view ?? 'item'
+    const key = view === 'history' ? `history:${path}` : path
+    if (opts.anchor) pendingAnchor.set(key, opts.anchor)
+    setGroups((gs) => {
+      let g = opts.group ?? focused
+      const next = gs.map((x) => ({ ...x, tabs: [...x.tabs] }))
+      if (g >= next.length) { next.push({ tabs: [], active: null }); g = next.length - 1 }
+      const grp = next[g]
+      if (!grp.tabs.some((t) => t.key === key)) {
+        const at = grp.tabs.findIndex((t) => t.key === grp.active)
+        grp.tabs.splice(at + 1, 0, { key, path, view })
+      }
+      grp.active = key
+      setFocused(g)
+      return next
+    })
+  }, [focused])
+  const openPathRef = useRef(openPath)
+  openPathRef.current = openPath
+
+  const setDirty = useCallback((key: string, d: boolean) => setDirtySet((s) => { if (s.has(key) === d) return s; const n = new Set(s); if (d) n.add(key); else n.delete(key); return n }), [])
+  const registerSaver = useCallback((key: string, fn: (() => Promise<void>) | null) => { if (fn) savers.current.set(key, fn); else savers.current.delete(key) }, [])
+
+  const closeTab = useCallback(async (key: string, group = focused) => {
+    const stillOpenElsewhere = groups.some((g, i) => i !== group && g.tabs.some((t) => t.key === key))
+    if (dirty.has(key) && !stillOpenElsewhere) {
+      const ans = await ask({ title: `Save changes to ${key.split('/').pop()}?`, message: 'Your changes will be lost if you don\'t save them.', ok: 'Save', alt: 'Don\'t save' })
+      if (ans === null) return
+      if (ans === 'ok') await savers.current.get(key)?.()
+      setDirty(key, false)
+    }
+    setGroups((gs) => {
+      const next = gs.map((g, i) => {
+        if (i !== group) return g
+        const idx = g.tabs.findIndex((t) => t.key === key)
+        const tabs = g.tabs.filter((t) => t.key !== key)
+        const active = g.active === key ? (tabs[Math.min(idx, tabs.length - 1)]?.key ?? null) : g.active
+        return { tabs, active }
+      })
+      if (next.length > 1 && !next[group].tabs.length) { next.splice(group, 1); setFocused(0) }
+      return next
+    })
+  }, [groups, focused, dirty, ask, setDirty])
+
+  const newItem = useCallback(async (type: 'doc' | 'board' | 'erd', dir?: string, opts: { kind?: string; title?: string; content?: string } = {}) => {
+    const label = type === 'doc' ? (DOC_TEMPLATES[opts.kind ?? 'doc']?.label ?? 'Document') : type === 'board' ? 'System design board' : 'ERD'
+    const title = opts.title ?? await ask({ title: `New ${label.toLowerCase()}`, message: dir ? `In ${dir}/` : undefined, input: true, placeholder: 'Title', ok: 'Create' })
+    if (!title) return
+    try {
+      const kind = type === 'doc' ? (opts.kind ?? 'doc') : undefined
+      const content = type === 'doc' ? (opts.content ?? DOC_TEMPLATES[kind!]?.body(title) ?? `# ${title}\n\n`) : undefined
+      const created = await api.create({ type, title, kind, content, path: dir ? `${dir}/` : undefined })
+      if (type === 'doc') localStorage.setItem('jdc:docMode', kind === 'doc' || kind === 'note' ? 'rich' : localStorage.getItem('jdc:docMode') || 'read')
+      openPath(created.path)
+    } catch (e) { toast(`Could not create: ${(e as Error).message}`, 'error') }
+  }, [ask, openPath, toast])
+
+  const activeTab = groups[focused]?.tabs.find((t) => t.key === groups[focused].active)
+  const activeEntry = activeTab ? entries.get(activeTab.path) : undefined
+
+  const saveActive = useCallback(() => { if (activeTab) savers.current.get(activeTab.key)?.() }, [activeTab])
+  const saveAll = useCallback(async () => { for (const k of dirty) await savers.current.get(k)?.() }, [dirty])
+  const splitRight = useCallback(() => { if (activeTab) openPath(activeTab.path, { view: activeTab.view, group: 1 }) }, [activeTab, openPath])
+  const togglePanel = (p: Panel) => setPanel((cur) => (cur === p ? null : p))
+
+  const commands: Command[] = useMemo(() => [
+    { id: 'new-doc', label: 'New: Document', hint: 'Alt+N', run: () => newItem('doc', 'docs') },
+    ...Object.entries(DOC_TEMPLATES).filter(([k]) => k !== 'doc').map(([k, t]) => ({ id: `new-${k}`, label: `New: ${t.label}`, run: () => newItem('doc', 'docs', { kind: k }) })),
+    { id: 'new-board', label: 'New: System design board', run: () => newItem('board', 'boards') },
+    { id: 'new-erd', label: 'New: ERD (entity-relationship diagram)', run: () => newItem('erd', 'models') },
+    { id: 'open-folder', label: 'File: Open or create folder…', run: () => setPicker(true) },
+    { id: 'save', label: 'File: Save', hint: 'Ctrl+S', run: saveActive },
+    { id: 'save-all', label: 'File: Save all', run: saveAll },
+    { id: 'close', label: 'View: Close editor', hint: 'Alt+W', run: () => activeTab && closeTab(activeTab.key) },
+    { id: 'split', label: 'View: Split editor right', hint: 'Ctrl+\\', run: splitRight },
+    { id: 'history', label: 'File: Show history of current file', run: () => activeTab && openPath(activeTab.path, { view: 'history' }) },
+    { id: 'sidebar', label: 'View: Toggle side bar', hint: 'Ctrl+B', run: () => setPanel((p) => (p ? null : 'explorer')) },
+    { id: 'theme', label: `Preferences: Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`, run: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')) },
+    ...PANELS.map((p) => ({ id: `show-${p.id}`, label: `View: Show ${p.label}`, hint: p.key, run: () => setPanel(p.id) })),
+    { id: 'agents-md', label: 'Agents: Open AGENTS.md', run: () => (entries.has('AGENTS.md') ? openPath('AGENTS.md') : api.init().then(refresh).then(() => openPath('AGENTS.md'))) },
+    { id: 'access', label: `Agents: Turn agent access ${status?.agentAccess ? 'off' : 'on'}`, run: () => api.setAccess(!status?.agentAccess).then(refresh) },
+    { id: 'init', label: 'Workspace: Add jdc.json, AGENTS.md and standard folders', run: () => api.init().then(refresh) },
+    { id: 'reload', label: 'Workspace: Reload from disk', run: refresh },
+  ], [newItem, saveActive, saveAll, activeTab, closeTab, splitRight, openPath, theme, entries, status?.agentAccess, refresh])
+
+  // Global shortcuts. Browser-reserved ones (Ctrl+W/N/T) have Alt alternatives.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey
+      const k = e.key.toLowerCase()
+      if ((mod && e.shiftKey && k === 'p') || e.key === 'F1') { e.preventDefault(); setPalette('commands') }
+      else if (mod && !e.shiftKey && k === 'p') { e.preventDefault(); setPalette('files') }
+      else if (mod && e.shiftKey && k === 'f') { e.preventDefault(); setPanel('search') }
+      else if (mod && e.shiftKey && k === 'e') { e.preventDefault(); setPanel('explorer') }
+      else if (mod && !e.shiftKey && k === 'b') { if (!(e.target as HTMLElement).closest('.ProseMirror')) { e.preventDefault(); setPanel((p) => (p ? null : 'explorer')) } }
+      else if (mod && e.key === '\\') { e.preventDefault(); splitRight() }
+      else if ((e.altKey && k === 'w') || (mod && k === 'w')) { e.preventDefault(); if (activeTab) closeTab(activeTab.key) }
+      else if (e.altKey && k === 'n') { e.preventDefault(); newItem('doc', 'docs') }
+      else if (mod && k === 's') { e.preventDefault(); if (e.shiftKey) saveAll(); else saveActive() }
+      else if (mod && e.key === 'Tab') {
+        e.preventDefault()
+        const g = groups[focused]
+        if (!g?.tabs.length) return
+        const i = g.tabs.findIndex((t) => t.key === g.active)
+        const n = g.tabs[(i + (e.shiftKey ? -1 : 1) + g.tabs.length) % g.tabs.length]
+        setGroups((gs) => gs.map((x, j) => (j === focused ? { ...x, active: n.key } : x)))
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [groups, focused, activeTab, closeTab, splitRight, saveActive, saveAll, newItem])
+
+  // Warn before leaving with unsaved documents.
+  useEffect(() => {
+    const h = (e: BeforeUnloadEvent) => { if (dirty.size) { e.preventDefault(); e.returnValue = '' } }
+    window.addEventListener('beforeunload', h)
+    return () => window.removeEventListener('beforeunload', h)
+  }, [dirty])
+
+  const startResize = (e: React.MouseEvent) => {
+    const x0 = e.clientX, w0 = sideW
+    const move = (ev: MouseEvent) => setSideW(Math.max(170, Math.min(600, w0 + ev.clientX - x0)))
+    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); localStorage.setItem('jdc:sideW', String(sideW)) }
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', up)
+  }
+
+  if (bootError) return <div className="welcome"><h1>J-D-C</h1><p className="sev-error">Cannot reach the local J-D-C service: {bootError}</p><p>Start it with <code>start.sh</code> (Linux/macOS) or <code>start.bat</code> (Windows) and reload this page.</p></div>
+  if (!status) return <div className="welcome"><p className="muted">Starting…</p></div>
+
+  const ctx: AppCtx = { status, tree, entries, byId, groups, focused, dirty, theme, openPath, closeTab, setDirty, registerSaver, toast, ask, refresh, runCommand: (id) => commands.find((c) => c.id === id)?.run(), newItem }
+  const ws = status.workspace
+  const errorCount = problems.filter((p) => p.severity === 'error').length
+  const warnCount = problems.length - errorCount
+
+  const renderEditor = (t: Tab, active: boolean) => {
+    if (t.view === 'history') return <HistoryView tab={t} active={active} />
+    const type = entries.get(t.path)?.type ?? (t.path.endsWith('.board.json') ? 'board' : t.path.endsWith('.erd.json') ? 'erd' : /\.(md|markdown)$/i.test(t.path) ? 'doc' : 'file')
+    if (type === 'doc') return <DocEditor tab={t} active={active} />
+    if (type === 'board') return <BoardEditor tab={t} active={active} />
+    if (type === 'erd') return <ErdEditor tab={t} active={active} />
+    return <FileEditor tab={t} active={active} />
+  }
+
+  return (
+    <Ctx.Provider value={ctx}>
+      <div className="app">
+        <header className="titlebar">
+          <div className="brand"><Icon name="logo" />J-D-C</div>
+          <nav className="menu" aria-label="Menu">
+            <button onClick={() => setPicker(true)}>Open…</button>
+            {ws && <button onClick={() => newItem('doc', 'docs')}>New doc</button>}
+            {ws && <button onClick={() => newItem('board', 'boards')}>New board</button>}
+            {ws && <button onClick={() => newItem('erd', 'models')}>New ERD</button>}
+          </nav>
+          <div className="center"><button className="search" onClick={() => setPalette('files')}><Icon name="search" size={14} />{ws ? ws.name : 'J-D-C'} <span style={{ opacity: .7 }}>— Ctrl+P</span></button></div>
+          <button className="icon-btn" title="Command palette (Ctrl+Shift+P)" onClick={() => setPalette('commands')}><Icon name="palette" /></button>
+          <button className="icon-btn" title="Toggle theme" onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}><Icon name={theme === 'dark' ? 'sun' : 'moon'} /></button>
+        </header>
+
+        {!ws ? (
+          <div style={{ minHeight: 0 }}><Welcome recent={status.recent} cli={status.cli} hasWorkspace={false} onPick={() => setPicker(true)} onOpenRecent={(p) => api.open(p).then(refresh).catch((e) => toast(e.message, 'error'))} /></div>
+        ) : (
+          <div className={`main${panel ? '' : ' no-side'}`} style={{ ['--sidebar-w' as string]: `${sideW}px` }}>
+            <nav className="activitybar" aria-label="Views">
+              {PANELS.map((p) => (
+                <button key={p.id} className={panel === p.id ? 'on' : ''} title={`${p.label}${p.key ? ` (${p.key})` : ''}`} aria-label={p.label} aria-pressed={panel === p.id} onClick={() => togglePanel(p.id)}>
+                  <Icon name={p.icon} />
+                  {p.id === 'problems' && problems.length > 0 && <span className="badge">{problems.length}</span>}
+                </button>
+              ))}
+              <span className="spacer" />
+              <button title="Commands (Ctrl+Shift+P)" aria-label="Commands" onClick={() => setPalette('commands')}><Icon name="gear" /></button>
+            </nav>
+            <aside className="sidebar">
+              {panel === 'explorer' && <Explorer />}
+              {panel === 'search' && <SearchPanel />}
+              {panel === 'links' && <LinksPanel />}
+              {panel === 'problems' && <ProblemsPanel problems={problems} />}
+              {panel === 'agents' && <AgentsPanel />}
+              {panel === 'trash' && <TrashPanel />}
+              <div className="resizer" onMouseDown={startResize} />
+            </aside>
+            <main className="editor-area">
+              {groups.map((g, gi) => (
+                <section key={gi} className={`group${gi === focused ? ' focused' : ''}`} onMouseDownCapture={() => gi !== focused && setFocused(gi)}>
+                  <div className="tabs" role="tablist">
+                    {g.tabs.map((t) => {
+                      const e = entries.get(t.path)
+                      const ic = fileIcon(t.path, e?.type)
+                      const name = t.view === 'history' ? `History: ${t.path.split('/').pop()}` : (e && ['doc', 'board', 'erd'].includes(e.type) ? e.title : t.path.split('/').pop())
+                      return (
+                        <div key={t.key} role="tab" aria-selected={g.active === t.key} className={`tab${g.active === t.key ? ' active' : ''}${dirty.has(t.key) ? ' dirty' : ''}`} title={t.path}
+                          onClick={() => setGroups((gs) => gs.map((x, j) => (j === gi ? { ...x, active: t.key } : x)))}
+                          onMouseDown={(ev) => { if (ev.button === 1) { ev.preventDefault(); closeTab(t.key, gi) } }}
+                          draggable onDragStart={(ev) => ev.dataTransfer.setData('application/jdc-path', t.path)}>
+                          <span className="ficon" style={{ color: ic.color }}><Icon name={t.view === 'history' ? 'history' : ic.name} /></span>
+                          <span className={`label${!e && t.view !== 'history' ? ' deleted' : ''}`}>{name}</span>
+                          <button className="x" aria-label={`Close ${name}`} onClick={(ev) => { ev.stopPropagation(); closeTab(t.key, gi) }}><span className="close"><Icon name="close" /></span><span className="dirtydot"><Icon name="dot" /></span></button>
+                        </div>
+                      )
+                    })}
+                    <div className="tab-actions">
+                      {g.active && <button className="icon-btn" title="Split editor right (Ctrl+\)" onClick={splitRight}><Icon name="split" /></button>}
+                      {gi > 0 && <button className="icon-btn" title="Close group" onClick={() => { setGroups((gs) => gs.filter((_, j) => j !== gi)); setFocused(0) }}><Icon name="close" /></button>}
+                    </div>
+                  </div>
+                  {(() => {
+                    const t = g.tabs.find((x) => x.key === g.active)
+                    if (!t) return null
+                    const parts = t.path.split('/')
+                    return <div className="breadcrumbs">{parts.map((p, i) => <span key={i} style={{ display: 'contents' }}>{i > 0 && <span className="sep">›</span>}<span>{p}</span></span>)}{entries.get(t.path)?.id && !entries.get(t.path)!.id!.startsWith('path:') && <span className="mono" style={{ marginLeft: 'auto', opacity: .7 }}>{entries.get(t.path)!.id}</span>}</div>
+                  })()}
+                  <div className="editor-host">
+                    {!g.tabs.length && <Welcome recent={status.recent} cli={status.cli} hasWorkspace onNew={(t) => newItem(t, t === 'doc' ? 'docs' : t === 'board' ? 'boards' : 'models')} onPick={() => setPicker(true)} onOpenRecent={(p) => api.open(p).then(refresh).catch((e) => toast(e.message, 'error'))} />}
+                    {g.tabs.map((t) => <div key={t.key} className={`pane${g.active === t.key ? '' : ' hidden'}`}>{renderEditor(t, g.active === t.key && gi === focused)}</div>)}
+                  </div>
+                </section>
+              ))}
+            </main>
+          </div>
+        )}
+
+        <footer className={`statusbar${ws ? '' : ' no-ws'}`}>
+          {ws ? <button className="item" title={ws.root} onClick={() => setPicker(true)}><Icon name="folder" />{ws.name}</button> : <span className="item">No folder open</span>}
+          {ws && <button className="item" title="Problems" onClick={() => setPanel('problems')}><Icon name="error" />{errorCount}<Icon name="warning" />{warnCount}</button>}
+          {!connected && <span className="item" style={{ background: '#a1260d' }}><Icon name="sync" />Reconnecting to the J-D-C service…</span>}
+          {ws && !ws.watching && <span className="item" title={ws.watchError ?? ''}>Polling for file changes</span>}
+          <span className="spacer" />
+          {dirty.size > 0 && <span className="item">{dirty.size} unsaved</span>}
+          {activeEntry && <span className="item">{activeEntry.type === 'doc' ? 'Markdown' : activeEntry.type === 'board' ? 'Board' : activeEntry.type === 'erd' ? 'ERD' : 'File'}{activeEntry.status ? ` · ${activeEntry.status}` : ''}</span>}
+          {activeEntry && <span className="item mono" title="Revision (content hash) used to detect conflicting changes">rev {activeEntry.rev?.slice(0, 7)}</span>}
+          {ws && <button className="item" title="Agents can use the jdc CLI while this is on. Click to toggle." onClick={() => api.setAccess(!status.agentAccess).then(refresh)}><Icon name="robot" />Agents {status.agentAccess ? 'on' : 'off'}</button>}
+          <span className="item">J-D-C {status.version}</span>
+        </footer>
+      </div>
+
+      {palette && <Palette mode={palette} files={tree.files.filter((f) => f.type !== 'workspace')} commands={commands} onClose={() => setPalette(null)} onOpen={(p) => openPath(p)} />}
+      {asking && <AskDialog opts={asking.opts} onDone={(v) => { asking.resolve(v); setAsking(null) }} />}
+      {picker && <FolderPicker start={ws?.root} onClose={() => setPicker(false)} onOpened={() => { layoutLoaded.current = null; refresh() }} />}
+      <div className="toasts" aria-live="polite">
+        {toasts.map((t) => (
+          <div key={t.id} className={`toast ${t.kind}`}>
+            <Icon name={t.kind === 'error' ? 'error' : t.kind === 'agent' ? 'robot' : 'info'} size={16} />
+            <span style={{ flex: 1 }}>{t.text}</span>
+            {t.action && <button className="btn small" onClick={() => { t.action!.run(); setToasts((x) => x.filter((y) => y.id !== t.id)) }}>{t.action.label}</button>}
+          </div>
+        ))}
+      </div>
+    </Ctx.Provider>
+  )
+}
+
+export type { Entry }

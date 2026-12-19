@@ -1,0 +1,3 @@
+#!/usr/bin/env sh
+# jdc CLI wrapper (Linux/macOS). Agents can call this file by its absolute path.
+exec node "$(dirname "$0")/bin/jdc.mjs" "$@"

@@ -1,0 +1,798 @@
+/**
+ * Workspace store: everything J-D-C knows about one design folder.
+ *
+ * Source of truth is always the files in the folder. This class keeps an
+ * in-memory index (titles, ids, revisions, search text, links, problems) that
+ * is rebuilt from the files on open and refreshed when files change, whether
+ * the change came from the app, the `jdc` CLI, or an agent editing files
+ * directly.
+ *
+ * Item types are decided by file name:
+ *   *.md          document (Markdown, optional frontmatter: id, title, type, status, tags)
+ *   *.board.json  system design canvas
+ *   *.erd.json    entity-relationship model
+ *   links.json    typed links between item ids (workspace root)
+ *   jdc.json      workspace manifest (workspace root)
+ * Any other file is listed in the explorer and can be read or written as raw text.
+ *
+ * Safety rules (see AGENTS.md in a workspace):
+ *   - every write is atomic and checked against the caller's revision when given;
+ *   - the previous bytes of a file go to .jdc/history before it is overwritten,
+ *     including when the overwrite happened outside the app;
+ *   - deletes move files to .jdc/trash; nothing is permanently deleted here.
+ *
+ * Settings a developer may want to change are the constants below.
+ */
+import { promises as fs, watch as fsWatch } from "node:fs";
+import path from "node:path";
+import { splitFrontmatter, parseFrontmatter, setFrontmatterKeys } from "./frontmatter.mjs";
+import { SCHEMAS, FORMAT_VERSION, validate, checkSemantics, LINK_TYPES } from "./schemas.mjs";
+import { revisionOf, newId, atomicWrite, exists, slugify, JdcError, safeResolve, toRel } from "./util.mjs";
+
+/** Folders never scanned (dependencies, VCS, build output, J-D-C's own cache). */
+const IGNORED_DIRS = new Set([".git", ".hg", ".svn", "node_modules", ".jdc", "dist", "build", "vendor", ".venv", "venv", "target", "__pycache__", ".next", ".cache"]);
+const MAX_FILES = 20000;
+/** Text files larger than this are listed but not indexed or cached. */
+const MAX_INDEX_BYTES = 2 * 1024 * 1024;
+/** History snapshots kept per file. */
+const HISTORY_LIMIT = 40;
+const TEXT_EXT = new Set([".md", ".markdown", ".txt", ".json", ".yaml", ".yml", ".csv", ".sql", ".mmd", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".css", ".html", ".xml", ".svg", ".php", ".py", ".sh", ".bat", ".toml", ".ini", ".env.example"]);
+
+export function itemTypeOf(rel) {
+  const base = rel.split("/").pop().toLowerCase();
+  if (rel === "jdc.json") return "workspace";
+  if (rel === "links.json") return "links";
+  if (base.endsWith(".board.json")) return "board";
+  if (base.endsWith(".erd.json")) return "erd";
+  if (base.endsWith(".md") || base.endsWith(".markdown")) return "doc";
+  return "file";
+}
+
+export function isTextPath(rel) {
+  const ext = path.extname(rel).toLowerCase();
+  return TEXT_EXT.has(ext) || /(^|\/)(readme|license|agents|claude)(\.\w+)?$/i.test(rel);
+}
+
+/** Folder each item type is created in by default. */
+const DEFAULT_DIR = { doc: "docs", board: "boards", erd: "models" };
+const ID_PREFIX = { doc: "doc", board: "board", erd: "erd" };
+
+/** Pull plain words out of a Markdown body for search (cheap, not a full renderer). */
+function markdownText(body) {
+  return body.replace(/```[\s\S]*?```/g, (m) => m.replace(/```\w*/g, " ")).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[#>*_`|~-]+/g, " ");
+}
+
+/** Relative .md links and [[id]] mentions inside a Markdown body. */
+function markdownRefs(body, fromRel) {
+  const refs = [];
+  for (const m of body.matchAll(/\]\(([^)\s#]+\.(?:md|markdown|board\.json|erd\.json))(?:#[^)]*)?\)/gi)) {
+    if (/^[a-z]+:/i.test(m[1])) continue;
+    const target = path.posix.normalize(path.posix.join(path.posix.dirname(fromRel), decodeURIComponent(m[1])));
+    refs.push({ kind: "path", target });
+  }
+  for (const m of body.matchAll(/\[\[([\w:.-]+)\]\]/g)) refs.push({ kind: "id", target: m[1] });
+  return refs;
+}
+
+/**
+ * Structured edits must not introduce broken structure, such as an edge to a
+ * node that does not exist or a relationship to a missing field. Problems the
+ * file already had are tolerated so an agent can still fix other things;
+ * only errors that the edit itself would add are refused (nothing is saved).
+ * Edits from the app's own editors skip this check: a person may pass through
+ * a half-finished state (two fields with the same name while renaming), and
+ * the editor shows those problems in place instead of losing the autosave.
+ */
+function rejectNewErrors(type, before, after) {
+  const had = new Set(checkSemantics(type, before || {}).filter((p) => p.severity === "error").map((p) => p.message));
+  const added = checkSemantics(type, after).filter((p) => p.severity === "error" && !had.has(p.message));
+  if (added.length) throw new JdcError("INVALID_INPUT", `The change would break the ${type === "erd" ? "model" : "board"}; nothing was saved: ${added[0].message}`, { errors: added.map((p) => p.message) });
+}
+
+export class Workspace {
+  /**
+   * @param {string} root absolute folder path
+   * @param {(event: object) => void} emit receives change events for the UI (SSE)
+   */
+  constructor(root, emit = () => {}) {
+    this.root = path.resolve(root);
+    this.emit = emit;
+    this.index = new Map(); // rel path -> entry
+    this.byId = new Map(); // id -> rel path
+    this.cache = new Map(); // rel path -> Buffer (last known bytes, for history of outside edits)
+    this.dirs = new Set();
+    this.links = [];
+    this.linksRev = null;
+    this.manifest = null;
+    this.pending = new Map(); // rel -> timer (debounced watcher events)
+    this.selfWrites = new Map(); // rel -> rev written by the app, to tell app writes from outside edits
+    this.watcher = null;
+    this.truncated = false;
+  }
+
+  // ---------------------------------------------------------------- lifecycle
+
+  async open() {
+    const st = await fs.stat(this.root).catch(() => null);
+    if (!st || !st.isDirectory()) throw new JdcError("NOT_FOUND", `Folder not found: ${this.root}`);
+    await this.scan();
+    this.startWatcher();
+    return this;
+  }
+
+  close() {
+    this.watcher?.close();
+    for (const t of this.pending.values()) clearTimeout(t);
+  }
+
+  /** Create jdc.json, AGENTS.md (only if absent) and the standard folders. */
+  async init({ name, agentsGuide }) {
+    const manifestPath = path.join(this.root, "jdc.json");
+    if (!(await exists(manifestPath))) {
+      const manifest = { formatVersion: FORMAT_VERSION, id: newId("ws"), name: name || path.basename(this.root), created: new Date().toISOString(), settings: {} };
+      await this.writeRaw("jdc.json", Buffer.from(JSON.stringify(manifest, null, 2) + "\n"), { actor: "app" });
+    }
+    for (const dir of ["docs", "boards", "models", "assets"]) await fs.mkdir(path.join(this.root, dir), { recursive: true });
+    if (!(await exists(path.join(this.root, "links.json")))) {
+      await this.writeRaw("links.json", Buffer.from(JSON.stringify({ formatVersion: FORMAT_VERSION, links: [] }, null, 2) + "\n"), { actor: "app" });
+    }
+    if (agentsGuide && !(await exists(path.join(this.root, "AGENTS.md")))) {
+      await this.writeRaw("AGENTS.md", Buffer.from(agentsGuide), { actor: "app" });
+    }
+    await this.scan();
+    this.emit({ type: "tree" });
+  }
+
+  async scan() {
+    this.index.clear();
+    this.byId.clear();
+    this.dirs.clear();
+    this.truncated = false;
+    let count = 0;
+    const walk = async (absDir) => {
+      let entries;
+      try { entries = await fs.readdir(absDir, { withFileTypes: true }); } catch { return; }
+      for (const ent of entries) {
+        if (count >= MAX_FILES) { this.truncated = true; return; }
+        const abs = path.join(absDir, ent.name);
+        const rel = toRel(this.root, abs);
+        if (ent.isDirectory()) {
+          if (IGNORED_DIRS.has(ent.name)) continue;
+          this.dirs.add(rel);
+          await walk(abs);
+        } else if (ent.isFile()) {
+          count++;
+          await this.indexFile(rel, { quiet: true });
+        }
+      }
+    };
+    await walk(this.root);
+    await this.loadLinks();
+  }
+
+  startWatcher() {
+    try {
+      this.watcher = fsWatch(this.root, { recursive: true }, (_evt, filename) => {
+        if (!filename) return;
+        const rel = String(filename).split(path.sep).join("/");
+        if (rel.split("/").some((part) => IGNORED_DIRS.has(part))) return;
+        if (/\.jdc-tmp-[0-9a-f]+$/.test(rel)) return;
+        clearTimeout(this.pending.get(rel));
+        this.pending.set(rel, setTimeout(() => { this.pending.delete(rel); this.onFsChange(rel).catch(() => {}); }, 150));
+      });
+    } catch (err) {
+      // Recursive watching is unavailable on some file systems; fall back to polling every 2 s.
+      this.pollTimer = setInterval(() => this.poll().catch(() => {}), 2000);
+      this.watchError = String(err.message || err);
+    }
+  }
+
+  async poll() {
+    const before = new Map([...this.index].map(([k, v]) => [k, v.mtime]));
+    const prevDirs = new Set(this.dirs);
+    const prevCache = this.cache;
+    await this.scan();
+    this.cache = new Map([...prevCache, ...this.cache]);
+    let changed = prevDirs.size !== this.dirs.size;
+    for (const [rel, entry] of this.index) if (before.get(rel) !== entry.mtime) { changed = true; this.emit({ type: "changed", path: rel, id: entry.id, rev: entry.rev, actor: "outside" }); }
+    for (const rel of before.keys()) if (!this.index.has(rel)) { changed = true; this.emit({ type: "removed", path: rel }); }
+    if (changed) this.emit({ type: "tree" });
+  }
+
+  /** Called (debounced) for every file-system event inside the workspace. */
+  async onFsChange(rel) {
+    const abs = path.join(this.root, rel);
+    const st = await fs.stat(abs).catch(() => null);
+    if (!st) {
+      if (this.index.has(rel)) {
+        const old = this.index.get(rel);
+        this.removeFromIndex(rel);
+        this.emit({ type: "removed", path: rel, id: old.id, actor: "outside" });
+        this.emit({ type: "tree" });
+      } else if (this.dirs.has(rel)) {
+        for (const d of [...this.dirs]) if (d === rel || d.startsWith(rel + "/")) this.dirs.delete(d);
+        for (const p of [...this.index.keys()]) if (p.startsWith(rel + "/")) this.removeFromIndex(p);
+        this.emit({ type: "tree" });
+      }
+      return;
+    }
+    if (st.isDirectory()) {
+      if (!this.dirs.has(rel)) { await this.scan(); this.emit({ type: "tree" }); }
+      return;
+    }
+    const isNew = !this.index.has(rel);
+    const prevBytes = this.cache.get(rel);
+    const entry = await this.indexFile(rel);
+    if (!entry) return;
+    const selfRev = this.selfWrites.get(rel);
+    if (selfRev === entry.rev) return; // our own write, already announced
+    if (prevBytes && revisionOf(prevBytes) !== entry.rev) await this.saveHistory(rel, prevBytes, "outside");
+    if (rel === "links.json") await this.loadLinks();
+    this.emit({ type: "changed", path: rel, id: entry.id, rev: entry.rev, actor: "outside" });
+    if (isNew) {
+      for (let d = path.posix.dirname(rel); d !== "." && !this.dirs.has(d); d = path.posix.dirname(d)) this.dirs.add(d);
+      this.emit({ type: "tree" });
+    }
+  }
+
+  removeFromIndex(rel) {
+    const entry = this.index.get(rel);
+    if (entry?.id && this.byId.get(entry.id) === rel) this.byId.delete(entry.id);
+    this.index.delete(rel);
+    this.cache.delete(rel);
+  }
+
+  // ------------------------------------------------------------------ indexing
+
+  /** Read one file and (re)build its index entry. */
+  async indexFile(rel, { quiet = false } = {}) {
+    const abs = path.join(this.root, rel);
+    let st;
+    try { st = await fs.stat(abs); } catch { return null; }
+    const type = itemTypeOf(rel);
+    const prev = this.index.get(rel);
+    if (prev?.id && this.byId.get(prev.id) === rel) this.byId.delete(prev.id);
+    const entry = { path: rel, type, id: null, title: path.basename(rel), rev: null, mtime: st.mtimeMs, size: st.size, kind: null, status: null, tags: [], text: "", refs: [], errors: [], problems: [] };
+    const indexable = (type !== "file" || isTextPath(rel)) && st.size <= MAX_INDEX_BYTES;
+    if (indexable) {
+      const bytes = await fs.readFile(abs);
+      entry.rev = revisionOf(bytes);
+      this.cache.set(rel, bytes);
+      const text = bytes.toString("utf8");
+      try { this.describe(entry, text); } catch (err) { entry.errors.push(String(err.message || err)); }
+    } else {
+      entry.rev = `m${Math.round(st.mtimeMs).toString(36)}-${st.size.toString(36)}`;
+    }
+    if (!entry.id) entry.id = type === "file" ? null : `path:${rel}`;
+    if (entry.id) {
+      const clash = this.byId.get(entry.id);
+      if (clash && clash !== rel && this.index.has(clash)) {
+        entry.problems.push({ severity: "error", message: `Id "${entry.id}" is also used by ${clash}. Give one of them a new id.` });
+        entry.id = `path:${rel}`;
+      }
+      this.byId.set(entry.id, rel);
+    }
+    this.index.set(rel, entry);
+    if (!quiet && rel === "jdc.json") this.manifest = entry.data ?? this.manifest;
+    return entry;
+  }
+
+  /** Fill title/id/search text/problems of an entry from file text. */
+  describe(entry, text) {
+    const { type, path: rel } = entry;
+    if (type === "doc") {
+      const { fm, body } = splitFrontmatter(text);
+      const meta = parseFrontmatter(fm);
+      entry.id = typeof meta.id === "string" && meta.id ? meta.id : null;
+      const heading = /^#\s+(.+)$/m.exec(body);
+      entry.title = meta.title || (heading ? heading[1].trim() : path.basename(rel).replace(/\.(md|markdown)$/i, ""));
+      entry.kind = meta.type || "doc";
+      entry.status = meta.status || null;
+      entry.tags = Array.isArray(meta.tags) ? meta.tags : meta.tags ? [meta.tags] : [];
+      entry.text = `${entry.title}\n${markdownText(body)}`;
+      entry.refs = markdownRefs(body, rel);
+      return;
+    }
+    if (type === "file") { entry.text = text.length < 200000 ? text : ""; return; }
+    let data;
+    try { data = JSON.parse(text); } catch (err) { entry.errors.push(`Invalid JSON: ${err.message}`); return; }
+    entry.data = data;
+    if (type === "workspace") { entry.id = "workspace"; entry.title = data.name || "Workspace"; this.manifest = data; }
+    if (type === "links") { entry.id = "links"; entry.title = "Links"; }
+    const schema = SCHEMAS[type];
+    if (schema) for (const e of validate(schema, data)) entry.errors.push(e);
+    if (data.formatVersion > FORMAT_VERSION) entry.errors.push(`formatVersion ${data.formatVersion} is newer than this app supports (${FORMAT_VERSION}); the app will not save it.`);
+    if (type === "board" || type === "erd") {
+      entry.id = typeof data.id === "string" && data.id ? data.id : null;
+      entry.title = data.title || path.basename(rel);
+      entry.status = data.status || null;
+      entry.kind = type;
+      entry.tags = Array.isArray(data.tags) ? data.tags : [];
+      if (!entry.errors.length) entry.problems.push(...checkSemantics(type, data));
+      const words = [entry.title, data.description || ""];
+      if (type === "board") {
+        for (const n of data.nodes || []) { words.push(n.label || "", n.text || ""); if (n.ref) entry.refs.push({ kind: "id", target: n.ref, via: n.id }); }
+        for (const e of data.edges || []) words.push(e.label || "");
+      } else {
+        for (const en of data.entities || []) { words.push(en.name, en.description || ""); for (const f of en.fields || []) words.push(f.name, f.type || "", f.note || ""); }
+        for (const r of data.relationships || []) words.push(r.name || "", r.note || "");
+      }
+      entry.text = words.join("\n");
+    }
+    delete entry.dataCache;
+  }
+
+  async loadLinks() {
+    const entry = this.index.get("links.json");
+    this.links = entry?.data && Array.isArray(entry.data.links) ? entry.data.links : [];
+    this.linksRev = entry?.rev ?? null;
+  }
+
+  // ------------------------------------------------------------------ queries
+
+  publicEntry(e) {
+    return { id: e.id, path: e.path, type: e.type, title: e.title, kind: e.kind, status: e.status, tags: e.tags, rev: e.rev, size: e.size, mtime: e.mtime, errors: e.errors, problemCount: e.problems.length };
+  }
+
+  summary() {
+    return {
+      root: this.root,
+      name: this.manifest?.name || path.basename(this.root),
+      initialized: this.index.has("jdc.json"),
+      manifest: this.manifest,
+      truncated: this.truncated,
+      watching: !!this.watcher,
+      watchError: this.watchError || null,
+    };
+  }
+
+  tree() {
+    return {
+      dirs: [...this.dirs].sort(),
+      files: [...this.index.values()].map((e) => this.publicEntry(e)).sort((a, b) => a.path.localeCompare(b.path)),
+    };
+  }
+
+  listItems({ type, status, tag, kind } = {}) {
+    return [...this.index.values()]
+      .filter((e) => ["doc", "board", "erd"].includes(e.type))
+      .filter((e) => !type || e.type === type)
+      .filter((e) => !status || e.status === status)
+      .filter((e) => !kind || e.kind === kind)
+      .filter((e) => !tag || e.tags.includes(tag))
+      .map((e) => this.publicEntry(e))
+      .sort((a, b) => a.path.localeCompare(b.path));
+  }
+
+  /** Find an entry by id, or by workspace-relative path. */
+  resolve(idOrPath) {
+    if (!idOrPath) throw new JdcError("INVALID_INPUT", "An item id or path is required.");
+    const rel = this.byId.get(idOrPath) ?? (this.index.has(idOrPath) ? idOrPath : this.index.has(idOrPath.replace(/^\.\//, "")) ? idOrPath.replace(/^\.\//, "") : null);
+    if (!rel) throw new JdcError("NOT_FOUND", `No item or file "${idOrPath}". Try \`jdc item list\` or \`jdc search\`.`);
+    return this.index.get(rel);
+  }
+
+  /** Links in and out of an id: explicit (links.json) plus implicit (Markdown links, board node refs). */
+  linksFor(id) {
+    const entry = this.index.get(this.byId.get(id));
+    const out = [];
+    const inbound = [];
+    for (const l of this.links) {
+      if (l.from === id) out.push({ ...l, explicit: true });
+      if (l.to === id) inbound.push({ ...l, explicit: true });
+    }
+    const targetId = (ref, from) => {
+      if (ref.kind === "id") return ref.target;
+      const e = this.index.get(ref.target);
+      return e?.id ?? `missing:${ref.target}`;
+    };
+    if (entry) for (const ref of entry.refs) out.push({ from: id, type: "references", to: targetId(ref, entry), implicit: true });
+    for (const e of this.index.values()) {
+      if (e.id === id) continue;
+      for (const ref of e.refs) if (targetId(ref, e) === id) inbound.push({ from: e.id, type: "references", to: id, implicit: true });
+    }
+    const label = (x) => { const p = this.byId.get(x); return p ? this.index.get(p).title : null; };
+    for (const l of out) l.toTitle = label(l.to);
+    for (const l of inbound) l.fromTitle = label(l.from);
+    return { outgoing: out, incoming: inbound };
+  }
+
+  async readItem(idOrPath) {
+    const entry = this.resolve(idOrPath);
+    const abs = path.join(this.root, entry.path);
+    const bytes = entry.size <= MAX_INDEX_BYTES ? await fs.readFile(abs) : null;
+    const result = { ...this.publicEntry(entry), problems: entry.problems };
+    if (bytes && (entry.type !== "file" || isTextPath(entry.path))) {
+      result.content = bytes.toString("utf8");
+      if (entry.type === "doc") {
+        const { fm, body } = splitFrontmatter(result.content);
+        result.frontmatter = parseFrontmatter(fm);
+        result.body = body;
+      } else if (entry.data !== undefined) {
+        result.data = entry.data;
+      }
+    } else {
+      result.binary = true;
+    }
+    if (entry.id) result.links = this.linksFor(entry.id);
+    return result;
+  }
+
+  search(q, { type, limit = 50 } = {}) {
+    const terms = String(q || "").toLowerCase().split(/\s+/).filter(Boolean);
+    if (!terms.length) return [];
+    const hits = [];
+    for (const e of this.index.values()) {
+      if (type && e.type !== type) continue;
+      const hay = `${e.path}\n${e.text}`.toLowerCase();
+      if (!terms.every((t) => hay.includes(t))) continue;
+      let score = 0;
+      const title = (e.title || "").toLowerCase();
+      for (const t of terms) {
+        if (title.includes(t)) score += 10;
+        if (e.path.toLowerCase().includes(t)) score += 4;
+        score += Math.min(10, hay.split(t).length - 1);
+      }
+      const lines = e.text.split("\n");
+      const matches = [];
+      for (let i = 0; i < lines.length && matches.length < 3; i++) {
+        const low = lines[i].toLowerCase();
+        if (terms.some((t) => low.includes(t))) matches.push(lines[i].trim().slice(0, 200));
+      }
+      hits.push({ ...this.publicEntry(e), score, matches });
+    }
+    return hits.sort((a, b) => b.score - a.score).slice(0, limit);
+  }
+
+  problems() {
+    const out = [];
+    const known = (id) => this.byId.has(id);
+    for (const e of this.index.values()) {
+      for (const msg of e.errors) out.push({ path: e.path, id: e.id, severity: "error", message: msg });
+      for (const p of e.problems) out.push({ path: e.path, id: e.id, ...p });
+      for (const ref of e.refs) {
+        if (ref.kind === "id" && !known(ref.target)) out.push({ path: e.path, id: e.id, severity: "warning", message: `Points to missing item "${ref.target}".` });
+        if (ref.kind === "path" && !this.index.has(ref.target)) out.push({ path: e.path, id: e.id, severity: "warning", message: `Links to missing file "${ref.target}".` });
+      }
+    }
+    for (const l of this.links) {
+      if (!known(l.from) || !known(l.to)) out.push({ path: "links.json", id: l.id, severity: "warning", message: `Link ${l.id} (${l.from} ${l.type} ${l.to}) has a missing end.` });
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------------ writes
+
+  /**
+   * The single write path. Saves the previous bytes to history, writes
+   * atomically, reindexes and announces the change.
+   */
+  async writeRaw(rel, bytes, { actor = "app", ifRevision } = {}) {
+    const abs = await safeResolve(this.root, rel);
+    rel = toRel(this.root, abs);
+    if (rel === "" || rel.split("/").some((p) => p === ".jdc")) throw new JdcError("PERMISSION_DENIED", "J-D-C's own .jdc folder cannot be written through the API.");
+    const current = await fs.readFile(abs).catch(() => null);
+    if (ifRevision && current && revisionOf(current) !== ifRevision) {
+      throw new JdcError("REVISION_CONFLICT", `"${rel}" changed since revision ${ifRevision}. Read it again and reapply your change.`, { currentRevision: revisionOf(current), path: rel });
+    }
+    if (ifRevision && !current) throw new JdcError("NOT_FOUND", `"${rel}" no longer exists.`);
+    if (current) {
+      if (current.equals(bytes)) return this.index.get(rel) ?? (await this.indexFile(rel));
+      await this.saveHistory(rel, current, actor);
+    }
+    const isNew = !current;
+    await atomicWrite(abs, bytes);
+    const rev = revisionOf(bytes);
+    this.selfWrites.set(rel, rev);
+    setTimeout(() => { if (this.selfWrites.get(rel) === rev) this.selfWrites.delete(rel); }, 3000);
+    for (let d = path.posix.dirname(rel); d !== "."; d = path.posix.dirname(d)) this.dirs.add(d);
+    const entry = await this.indexFile(rel);
+    if (rel === "links.json") await this.loadLinks();
+    this.emit({ type: "changed", path: rel, id: entry?.id, rev, actor });
+    if (isNew) this.emit({ type: "tree" });
+    return entry;
+  }
+
+  async saveHistory(rel, bytes, actor) {
+    const dir = path.join(this.root, ".jdc", "history", rel.replace(/\//g, "__"));
+    await fs.mkdir(dir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    await fs.writeFile(path.join(dir, `${stamp}__${revisionOf(bytes)}__${actor}${path.extname(rel) || ".txt"}`), bytes);
+    const files = (await fs.readdir(dir)).sort();
+    for (const old of files.slice(0, Math.max(0, files.length - HISTORY_LIMIT))) await fs.rm(path.join(dir, old), { force: true });
+  }
+
+  async uniquePath(dir, stem, ext) {
+    let candidate = `${dir ? dir + "/" : ""}${stem}${ext}`;
+    for (let i = 2; await exists(path.join(this.root, candidate)); i++) candidate = `${dir ? dir + "/" : ""}${stem}-${i}${ext}`;
+    return candidate;
+  }
+
+  /**
+   * Create an item. Input: { type: doc|board|erd, title, path?, kind?, status?,
+   * tags?, content? (Markdown body for docs), data? (partial JSON for boards/ERDs) }.
+   */
+  async createItem(input, actor) {
+    const type = input.type;
+    if (!["doc", "board", "erd"].includes(type)) throw new JdcError("INVALID_INPUT", `type must be doc, board or erd (got "${type}").`);
+    const title = String(input.title || "").trim() || `Untitled ${type}`;
+    const ext = type === "doc" ? ".md" : `.${type}.json`;
+    let rel = input.path ? String(input.path).replace(/\\/g, "/").replace(/^\/+/, "") : null;
+    if (rel && !rel.endsWith(ext)) rel = rel.endsWith("/") ? `${rel}${slugify(title)}${ext}` : `${rel}${ext}`;
+    if (!rel) rel = await this.uniquePath(DEFAULT_DIR[type], slugify(title), ext);
+    else if (await exists(path.join(this.root, rel))) throw new JdcError("ALREADY_EXISTS", `"${rel}" already exists.`);
+    const id = input.id || newId(ID_PREFIX[type]);
+    if (this.byId.has(id)) throw new JdcError("ALREADY_EXISTS", `Id "${id}" is already used by ${this.byId.get(id)}.`);
+    let bytes;
+    if (type === "doc") {
+      const meta = { id, title, type: input.kind || "doc", status: input.status || "draft", tags: input.tags?.length ? input.tags : null };
+      const body = input.content != null ? String(input.content) : `# ${title}\n\n`;
+      bytes = Buffer.from(setFrontmatterKeys(body, meta));
+    } else {
+      const base = type === "board"
+        ? { formatVersion: FORMAT_VERSION, id, type, title, status: input.status || "draft", description: "", nodes: [], edges: [] }
+        : { formatVersion: FORMAT_VERSION, id, type, title, status: input.status || "draft", description: "", entities: [], relationships: [] };
+      const data = { ...base, ...(input.data || {}), formatVersion: FORMAT_VERSION, id, type, title: input.data?.title || title };
+      this.fillIds(type, data);
+      const errors = validate(SCHEMAS[type], data);
+      if (errors.length) throw new JdcError("INVALID_INPUT", "The item does not match its schema.", { errors });
+      bytes = Buffer.from(JSON.stringify(data, null, 2) + "\n");
+    }
+    const entry = await this.writeRaw(rel, bytes, { actor });
+    return this.readItem(entry.id);
+  }
+
+  /** Give generated ids to nested objects that were created without one. */
+  fillIds(type, data) {
+    const ensure = (list, prefix) => { for (const x of list || []) if (!x.id) x.id = newId(prefix); };
+    if (type === "board") { ensure(data.nodes, "n"); ensure(data.edges, "e"); }
+    if (type === "erd") {
+      ensure(data.entities, "ent");
+      for (const en of data.entities || []) { en.fields ||= []; ensure(en.fields, "f"); ensure(en.indexes, "idx"); }
+      ensure(data.relationships, "rel");
+    }
+  }
+
+  /**
+   * Replace an item's whole content. Docs accept `content` (full Markdown text)
+   * or `meta` (frontmatter keys to set); boards/ERDs accept `data` (full JSON).
+   */
+  async updateItem(idOrPath, { ifRevision, content, data, meta }, actor) {
+    const entry = this.resolve(idOrPath);
+    if (entry.errors.some((e) => e.includes("newer than this app"))) throw new JdcError("UNSUPPORTED_VERSION", `"${entry.path}" uses a newer format; update J-D-C before saving it.`);
+    let bytes;
+    if (entry.type === "doc" || entry.type === "file") {
+      let text = content != null ? String(content) : (await fs.readFile(path.join(this.root, entry.path), "utf8"));
+      if (meta && entry.type === "doc") text = setFrontmatterKeys(text, meta);
+      bytes = Buffer.from(text);
+    } else if (data !== undefined) {
+      if (entry.type === "board" || entry.type === "erd") {
+        data = { ...data, formatVersion: data.formatVersion ?? FORMAT_VERSION, type: entry.type, id: data.id || entry.id };
+        this.fillIds(entry.type, data);
+      }
+      const schema = SCHEMAS[entry.type];
+      const errors = schema ? validate(schema, data) : [];
+      if (errors.length) throw new JdcError("INVALID_INPUT", "The new content does not match its schema.", { errors });
+      if (actor !== "ui" && (entry.type === "board" || entry.type === "erd")) rejectNewErrors(entry.type, entry.data, data);
+      bytes = Buffer.from(JSON.stringify(data, null, 2) + "\n");
+    } else if (content != null) {
+      bytes = Buffer.from(String(content));
+    } else {
+      throw new JdcError("INVALID_INPUT", "Provide content (Markdown/text), data (JSON) or meta (frontmatter).");
+    }
+    await this.writeRaw(entry.path, bytes, { actor, ifRevision });
+    return this.readItem(entry.path);
+  }
+
+  /**
+   * Apply small structured operations to a board or ERD.
+   *   { op: "set", key, value }                       top-level field (title, description, status ...)
+   *   { op: "add", collection, value }                 append; id generated when missing
+   *   { op: "update", collection, id, set }            shallow merge; a null value removes that key
+   *   { op: "remove", collection, id }                 remove; connected edges/relationships go too
+   * collection: "nodes", "edges", "entities", "relationships",
+   *             "entities/<entityId>/fields", "entities/<entityId>/indexes".
+   * Returns the updated item and the ids created by "add" ops.
+   */
+  async patchItem(idOrPath, { ifRevision, ops }, actor) {
+    const entry = this.resolve(idOrPath);
+    if (!["board", "erd"].includes(entry.type)) throw new JdcError("INVALID_INPUT", "Patch operations work on boards and ERDs. For documents use update with content or meta.");
+    if (!Array.isArray(ops) || !ops.length) throw new JdcError("INVALID_INPUT", "ops must be a non-empty array.");
+    if (entry.errors.length) throw new JdcError("INVALID_FILE", `"${entry.path}" is invalid; fix it first: ${entry.errors[0]}`);
+    const data = structuredClone(entry.data);
+    const created = [];
+    const prefixes = { nodes: "n", edges: "e", entities: "ent", relationships: "rel", fields: "f", indexes: "idx" };
+    const getList = (collection) => {
+      const parts = String(collection || "").split("/");
+      if (parts.length === 1) {
+        if (!Array.isArray(data[parts[0]])) throw new JdcError("INVALID_INPUT", `Unknown collection "${collection}".`);
+        return { list: data[parts[0]], name: parts[0] };
+      }
+      if (parts.length === 3 && parts[0] === "entities") {
+        const en = (data.entities || []).find((x) => x.id === parts[1] || x.name === parts[1]);
+        if (!en) throw new JdcError("NOT_FOUND", `Entity "${parts[1]}" not found.`);
+        en[parts[2]] ||= [];
+        return { list: en[parts[2]], name: parts[2] };
+      }
+      throw new JdcError("INVALID_INPUT", `Unknown collection "${collection}".`);
+    };
+    const findIdx = (list, id) => {
+      const i = list.findIndex((x) => x.id === id || (x.name && x.name === id));
+      if (i < 0) throw new JdcError("NOT_FOUND", `"${id}" not found.`);
+      return i;
+    };
+    for (const op of ops) {
+      if (op.op === "set") {
+        if (["id", "type", "formatVersion"].includes(op.key)) throw new JdcError("INVALID_INPUT", `"${op.key}" cannot be changed.`);
+        if (op.value === null) delete data[op.key]; else data[op.key] = op.value;
+      } else if (op.op === "add") {
+        const { list, name } = getList(op.collection);
+        const value = { ...(op.value || {}) };
+        if (!value.id) value.id = newId(prefixes[name] || "x");
+        if (list.some((x) => x.id === value.id)) throw new JdcError("ALREADY_EXISTS", `Id "${value.id}" already exists in ${op.collection}.`);
+        if (name === "entities") { value.fields ||= []; for (const f of value.fields) if (!f.id) f.id = newId("f"); }
+        if (name === "nodes") { value.x ??= 0; value.y ??= 0; value.kind ||= "box"; }
+        list.push(value);
+        created.push({ collection: op.collection, id: value.id });
+      } else if (op.op === "update") {
+        const { list } = getList(op.collection);
+        const i = findIdx(list, op.id);
+        for (const [k, v] of Object.entries(op.set || {})) {
+          if (k === "id") continue;
+          if (v === null) delete list[i][k]; else list[i][k] = v;
+        }
+      } else if (op.op === "remove") {
+        const { list, name } = getList(op.collection);
+        const i = findIdx(list, op.id);
+        const removedId = list[i].id;
+        list.splice(i, 1);
+        if (name === "nodes") {
+          data.edges = (data.edges || []).filter((e) => e.from !== removedId && e.to !== removedId);
+          for (const n of data.nodes) if (n.parent === removedId) delete n.parent;
+        }
+        if (name === "entities") data.relationships = (data.relationships || []).filter((r) => r.from?.entity !== removedId && r.to?.entity !== removedId);
+      } else {
+        throw new JdcError("INVALID_INPUT", `Unknown op "${op.op}". Use set, add, update or remove.`);
+      }
+    }
+    const errors = validate(SCHEMAS[entry.type], data);
+    if (errors.length) throw new JdcError("INVALID_INPUT", "The result does not match the schema; nothing was saved.", { errors });
+    if (actor !== "ui") rejectNewErrors(entry.type, entry.data, data);
+    await this.writeRaw(entry.path, Buffer.from(JSON.stringify(data, null, 2) + "\n"), { actor, ifRevision });
+    return { item: await this.readItem(entry.path), created };
+  }
+
+  /** Move a file to .jdc/trash. Refuses when other items point at it unless force is set. */
+  async deleteItem(idOrPath, { ifRevision, force } = {}, actor) {
+    const entry = this.resolve(idOrPath);
+    if (ifRevision && entry.rev !== ifRevision) throw new JdcError("REVISION_CONFLICT", `"${entry.path}" changed since revision ${ifRevision}.`, { currentRevision: entry.rev });
+    if (["jdc.json", "links.json"].includes(entry.path)) throw new JdcError("PERMISSION_DENIED", `${entry.path} is required by the workspace.`);
+    if (entry.id && !force) {
+      const { incoming } = this.linksFor(entry.id);
+      if (incoming.length) throw new JdcError("BROKEN_REFERENCE", `${incoming.length} item(s) point to "${entry.title}". Remove those links first, or pass force to delete anyway.`, { incoming });
+    }
+    const trashDir = path.join(this.root, ".jdc", "trash");
+    await fs.mkdir(trashDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const name = `${stamp}__${path.basename(entry.path)}`;
+    await fs.rename(path.join(this.root, entry.path), path.join(trashDir, name));
+    await fs.writeFile(path.join(trashDir, `${name}.jdc-trash.json`), JSON.stringify({ originalPath: entry.path, id: entry.id, deletedAt: new Date().toISOString(), actor }, null, 2));
+    this.removeFromIndex(entry.path);
+    this.selfWrites.set(entry.path, "deleted");
+    this.emit({ type: "removed", path: entry.path, id: entry.id, actor });
+    this.emit({ type: "tree" });
+    return { trashed: name, path: entry.path };
+  }
+
+  async listTrash() {
+    const dir = path.join(this.root, ".jdc", "trash");
+    const names = await fs.readdir(dir).catch(() => []);
+    const out = [];
+    for (const n of names.filter((x) => x.endsWith(".jdc-trash.json")).sort().reverse()) {
+      const info = JSON.parse(await fs.readFile(path.join(dir, n), "utf8").catch(() => "{}"));
+      out.push({ name: n.replace(/\.jdc-trash\.json$/, ""), ...info });
+    }
+    return out;
+  }
+
+  async restoreTrash(name, actor) {
+    const dir = path.join(this.root, ".jdc", "trash");
+    const metaPath = path.join(dir, `${path.basename(name)}.jdc-trash.json`);
+    const info = JSON.parse(await fs.readFile(metaPath, "utf8").catch(() => { throw new JdcError("NOT_FOUND", `Nothing in trash named "${name}".`); }));
+    let target = info.originalPath;
+    if (await exists(path.join(this.root, target))) {
+      const ext = target.match(/(\.board\.json|\.erd\.json|\.[^./]+)$/)?.[0] || "";
+      target = await this.uniquePath(path.posix.dirname(target) === "." ? "" : path.posix.dirname(target), path.posix.basename(target, ext) + "-restored", ext);
+    }
+    const bytes = await fs.readFile(path.join(dir, path.basename(name)));
+    await this.writeRaw(target, bytes, { actor });
+    await fs.rm(path.join(dir, path.basename(name)), { force: true });
+    await fs.rm(metaPath, { force: true });
+    return { restored: target };
+  }
+
+  /** Rename or move a file or folder inside the workspace. Ids do not change, so id links keep working. */
+  async move(fromRel, toRel_, actor) {
+    const fromAbs = await safeResolve(this.root, fromRel);
+    const toAbs = await safeResolve(this.root, toRel_);
+    if (!(await exists(fromAbs))) throw new JdcError("NOT_FOUND", `"${fromRel}" does not exist.`);
+    if (await exists(toAbs)) throw new JdcError("ALREADY_EXISTS", `"${toRel_}" already exists.`);
+    await fs.mkdir(path.dirname(toAbs), { recursive: true });
+    await fs.rename(fromAbs, toAbs);
+    await this.scan();
+    this.emit({ type: "moved", from: toRel(this.root, fromAbs), to: toRel(this.root, toAbs), actor });
+    this.emit({ type: "tree" });
+    return { from: toRel(this.root, fromAbs), to: toRel(this.root, toAbs) };
+  }
+
+  async mkdir(rel) {
+    const abs = await safeResolve(this.root, rel);
+    await fs.mkdir(abs, { recursive: true });
+    for (let d = toRel(this.root, abs); d && d !== "."; d = path.posix.dirname(d)) this.dirs.add(d);
+    this.emit({ type: "tree" });
+    return { path: toRel(this.root, abs) };
+  }
+
+  async readFileBytes(rel) {
+    const abs = await safeResolve(this.root, rel);
+    return fs.readFile(abs).catch(() => { throw new JdcError("NOT_FOUND", `"${rel}" does not exist.`); });
+  }
+
+  // ------------------------------------------------------------------ links
+
+  async saveLinks(mutate, actor) {
+    const entry = this.index.get("links.json");
+    const doc = entry?.data && Array.isArray(entry.data.links) ? structuredClone(entry.data) : { formatVersion: FORMAT_VERSION, links: [] };
+    const result = mutate(doc.links);
+    await this.writeRaw("links.json", Buffer.from(JSON.stringify(doc, null, 2) + "\n"), { actor, ifRevision: entry?.rev });
+    return result;
+  }
+
+  async addLink({ from, type, to, note }, actor) {
+    if (!LINK_TYPES.includes(type)) throw new JdcError("INVALID_INPUT", `Link type must be one of: ${LINK_TYPES.join(", ")}.`);
+    const a = this.resolve(from), b = this.resolve(to);
+    if (!a.id || !b.id) throw new JdcError("INVALID_INPUT", "Both ends must be items with ids.");
+    if (a.id === b.id) throw new JdcError("INVALID_INPUT", "An item cannot link to itself.");
+    return this.saveLinks((links) => {
+      const dupe = links.find((l) => l.from === a.id && l.to === b.id && l.type === type);
+      if (dupe) return dupe;
+      const link = { id: newId("lnk"), from: a.id, type, to: b.id, ...(note ? { note } : {}) };
+      links.push(link);
+      return link;
+    }, actor);
+  }
+
+  async removeLink(id, actor) {
+    return this.saveLinks((links) => {
+      const i = links.findIndex((l) => l.id === id);
+      if (i < 0) throw new JdcError("NOT_FOUND", `No link "${id}".`);
+      return links.splice(i, 1)[0];
+    }, actor);
+  }
+
+  // ------------------------------------------------------------------ history
+
+  async history(idOrPath) {
+    const entry = this.resolve(idOrPath);
+    const dir = path.join(this.root, ".jdc", "history", entry.path.replace(/\//g, "__"));
+    const names = await fs.readdir(dir).catch(() => []);
+    return names.sort().reverse().map((n) => {
+      const [stamp, rev, actor] = n.replace(/\.[^.]+$/, "").split("__");
+      const when = stamp.replace(/^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/, "$1T$2:$3:$4.$5Z");
+      return { version: n, savedAt: when, rev, replacedBy: actor };
+    });
+  }
+
+  async readHistory(idOrPath, version) {
+    const entry = this.resolve(idOrPath);
+    const file = path.join(this.root, ".jdc", "history", entry.path.replace(/\//g, "__"), path.basename(version));
+    const bytes = await fs.readFile(file).catch(() => { throw new JdcError("NOT_FOUND", `No history version "${version}".`); });
+    return { path: entry.path, version, content: bytes.toString("utf8") };
+  }
+
+  async restoreHistory(idOrPath, version, actor) {
+    const { path: rel, content } = await this.readHistory(idOrPath, version);
+    await this.writeRaw(rel, Buffer.from(content), { actor });
+    return this.readItem(rel);
+  }
+}

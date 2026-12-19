@@ -1,0 +1,73 @@
+/**
+ * Helpers shared by the system-design board and the ERD canvas:
+ * undo/redo history, debounced autosave, and image export.
+ *
+ * Autosave: canvases save ~600 ms after the last structural change (move end,
+ * resize end, add, delete, edit in the inspector). Each save sends the
+ * revision it started from; a refused save becomes a conflict banner.
+ *
+ * Export: renders the whole diagram (not just the visible part) to PNG or SVG
+ * with html-to-image, then either downloads it or stores it in assets/.
+ */
+import { useCallback, useRef } from 'react'
+import { toPng, toSvg } from 'html-to-image'
+import { getNodesBounds, getViewportForBounds, type Node } from '@xyflow/react'
+import { api } from '../api'
+
+export function useUndo<T>(limit = 60) {
+  const undo = useRef<T[]>([])
+  const redo = useRef<T[]>([])
+  return {
+    push(snapshot: T) { undo.current.push(snapshot); if (undo.current.length > limit) undo.current.shift(); redo.current = [] },
+    undo(current: T): T | null { const prev = undo.current.pop(); if (prev === undefined) return null; redo.current.push(current); return prev },
+    redo(current: T): T | null { const next = redo.current.pop(); if (next === undefined) return null; undo.current.push(current); return next },
+    canUndo: () => undo.current.length > 0,
+    canRedo: () => redo.current.length > 0,
+  }
+}
+
+export function useDebounced(fn: () => void, ms: number) {
+  const t = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const f = useRef(fn)
+  f.current = fn
+  const schedule = useCallback(() => { if (t.current) clearTimeout(t.current); t.current = setTimeout(() => { t.current = null; f.current() }, ms) }, [ms])
+  const flush = useCallback(() => { if (t.current) { clearTimeout(t.current); t.current = null; f.current() } }, [])
+  return { schedule, flush, pending: () => t.current !== null }
+}
+
+export async function exportDiagram(container: HTMLElement | null, nodes: Node[], format: 'png' | 'svg', baseName: string, saveToAssets: boolean, background: string) {
+  const viewportEl = container?.querySelector('.react-flow__viewport') as HTMLElement | null
+  if (!viewportEl || !nodes.length) throw new Error('Nothing to export yet.')
+  const bounds = getNodesBounds(nodes)
+  const pad = 40
+  const width = Math.min(8000, Math.ceil(bounds.width + pad * 2))
+  const height = Math.min(8000, Math.ceil(bounds.height + pad * 2))
+  const vp = getViewportForBounds(bounds, width, height, 0.1, 2, 0.05)
+  const opts = {
+    backgroundColor: background, width, height, pixelRatio: 2,
+    style: { width: `${width}px`, height: `${height}px`, transform: `translate(${vp.x}px, ${vp.y}px) scale(${vp.zoom})` },
+    filter: (el: HTMLElement) => !(el.classList?.contains('react-flow__resize-control') || el.classList?.contains('react-flow__handle')),
+  }
+  // Edges are drawn in a separate SVG layer inside the viewport, so exporting the viewport keeps connectors.
+  const dataUrl = format === 'png' ? await toPng(viewportEl, opts) : await toSvg(viewportEl, opts)
+  const fileName = `${baseName}.${format}`
+  if (saveToAssets) {
+    const target = `assets/${fileName}`
+    if (format === 'png') await api.writeBinary(target, dataUrl.split(',')[1])
+    else await api.writeFile(target, decodeURIComponent(dataUrl.split(',')[1]))
+    return target
+  }
+  const a = document.createElement('a')
+  a.href = dataUrl
+  a.download = fileName
+  a.click()
+  return fileName
+}
+
+export function download(name: string, text: string, type = 'text/plain') {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([text], { type }))
+  a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}

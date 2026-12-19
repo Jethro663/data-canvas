@@ -1,0 +1,104 @@
+# J-D-C — Jethro's Design Canvas
+
+A local design workspace for software projects. You write design documents, draw system diagrams and model databases in a VS Code-style app in your browser. Everything is saved as plain Markdown and JSON in **one folder** you can copy, zip, put in Git or open in any editor.
+
+While the app runs, coding agents such as Claude Code or Codex can read, search, create, change and delete items in that folder through a small command-line tool, `jdc`. The app shows their changes as they happen and protects unsaved work from being overwritten.
+
+## What it does
+
+| Area | What you get |
+| --- | --- |
+| Documents | Markdown files with **Read**, **Source** (code editor), **Split** (source + live preview) and **Write** (Word-like rich text with toolbar, tables, checklists and images) modes. Type, status and tags live in the file's frontmatter. Outline, `[[item-id]]` links and Markdown links between items. Templates for requirements, decisions, API specs, test plans, UI plans, meeting notes and glossaries. |
+| System design boards | Drag-and-drop canvas: services, databases, clients, queues, storage, external systems, actors, decisions, notes, groups and trust boundaries. Labelled connectors, alignment, undo/redo, templates, and cards that link to documents. Export PNG, SVG or Mermaid. |
+| ERDs | Entities with typed fields, primary/unique/not-null flags and foreign keys. Draw a relationship by dragging between fields; crow's-foot notation; one-to-one, one-to-many and many-to-many (with a "create join table" helper). Problems list (missing primary key, broken references). Export MySQL DDL, Mermaid, a Markdown document, PNG or SVG. |
+| VS Code shell | Explorer with drag-and-drop, quick open (`Ctrl+P`), command palette (`Ctrl+Shift+P`), search (`Ctrl+Shift+F`), tabs, split editor (`Ctrl+\`), links, problems, history and trash panels, dark and light themes. |
+| Safety | Every overwrite keeps the previous version in `.jdc/history/`; deletes go to `.jdc/trash/`. If a file changes on disk while you have unsaved edits, you choose: compare, load theirs or keep yours. |
+| Agents | The `jdc` CLI, an `AGENTS.md` written into each workspace, an on/off switch for agent access and a log of recent changes by you, agents or other programs. |
+
+## Run it
+
+You need [Node.js](https://nodejs.org/) 20 or newer. Nothing else is installed globally. The first run installs packages and builds the app (about a minute); later runs start at once.
+
+**Linux / macOS**
+
+```sh
+./start.sh                       # opens the last workspace, or a welcome screen
+./start.sh ~/designs/my-project  # open (or create) this folder as a workspace
+./start.sh --rebuild             # rebuild the app after pulling changes
+```
+
+**Windows** — double-click `start.bat`, or from a terminal:
+
+```bat
+start.bat C:\designs\my-project
+```
+
+The app opens in your browser at `http://127.0.0.1:4848/` (or the next free port). It only listens on your own computer. Stop it with `Ctrl+C` in the terminal.
+
+Options: `--port 4900`, `--no-open` (do not open a browser), `--init` (make the folder a workspace without asking), `--name "My project"`.
+
+Try the sample: `./start.sh examples/sample-design` (a sign-in feature with a requirement, decision, API spec, test plan, system board and ERD).
+
+## The workspace folder
+
+```
+my-project/
+  jdc.json              workspace name and format version
+  AGENTS.md             instructions for coding agents (written once, never overwritten)
+  links.json            typed links between items (implements, tests, depends_on ...)
+  docs/*.md             documents, with id/title/type/status/tags frontmatter
+  boards/*.board.json   system design boards
+  models/*.erd.json     ERDs
+  assets/               images used by documents and exported diagrams
+  .jdc/history/         previous versions (safe to delete to save space)
+  .jdc/trash/           deleted files, restorable from the Trash panel
+```
+
+You can open any existing folder. Markdown files without J-D-C frontmatter still open and can be given an id later; unknown files are left alone. Item ids never change, so links survive renames and moves.
+
+## Let a coding agent work in it
+
+1. Start the app on the workspace.
+2. Open the **Agents** panel (robot icon) and copy the prompt into Claude Code, Codex or another agent. It points the agent to the workspace's `AGENTS.md` and the `jdc` command.
+
+The agent then uses commands such as:
+
+```sh
+jdc status
+jdc search "password reset"
+jdc item get doc-signin01                       # content, revision ("rev"), links
+jdc item create --type doc --title "Reset flow" --kind requirement
+jdc item meta doc-signin01 --status approved
+jdc item patch board-signin01 --if-revision <rev> --ops '[{"op":"add","collection":"nodes","value":{"kind":"queue","label":"Email queue"}}]'
+jdc link add doc-test01 tests doc-signin01
+jdc problems
+```
+
+Use the full path to `jdc` (Linux/macOS) or `jdc.cmd` (Windows) in this folder; the Agents panel shows it. Every command prints JSON. Writes must pass the revision the agent last read, so an agent never silently overwrites newer work; structural mistakes such as an edge to a missing node are refused before anything is saved. Turning agent access off in the Agents panel blocks the CLI immediately.
+
+An agent can also edit the files directly. The app notices and records those changes, but the CLI is safer because it validates first.
+
+## Develop
+
+```sh
+npm ci
+npm start -- <workspace> --no-open   # API + built UI on :4848
+npm run dev                          # Vite dev server with hot reload; proxies /api to :4848
+npm run build                        # type-check and build the UI into dist/
+npm test                             # workspace rule tests (Node's built-in runner)
+npm run lint
+```
+
+| Path | Purpose |
+| --- | --- |
+| `server/` | Local service (plain Node, no framework): workspace index and file watcher, schemas and checks, HTTP API and live events. |
+| `bin/jdc.mjs`, `jdc`, `jdc.cmd` | Agent CLI. Finds the running app through a runtime file in the system temp folder. |
+| `src/` | React UI: `shell/` (explorer, panels, dialogs), `editors/` (document, board, ERD, file, history). |
+| `tests/` | Service tests. |
+| `docs/archive/phase-0-tauri/` | Notes from the earlier Tauri prototype, kept for reference. |
+
+Settings you might change: default port (`--port` or `JDC_PORT`), where the runtime file lives (`JDC_RUNTIME_DIR`), file-size and file-count limits and history depth (constants at the top of `server/workspace.mjs`), document templates (`src/templates.ts`), and the agent guide text (`server/agents-guide.mjs`).
+
+Known limits: tested on Linux with Chromium-based browsers; Windows scripts are written for `cmd.exe` but not yet tested on a Windows machine. Write mode can reformat some Markdown (for example list markers and HTML comments); the app warns before switching and Source mode always keeps exact text. One app instance per workspace.
+
+See [the product plan and roadmap](J-D-C%20-%20Jethros%20Design%20Canvas%20-%20Complete%20Product%20and%20Engineering%20Plan.md) for feature status and next steps. MIT licensed; see [CONTRIBUTING.md](CONTRIBUTING.md).

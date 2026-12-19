@@ -1,0 +1,117 @@
+/**
+ * Browser client for the local J-D-C service.
+ *
+ * The UI talks to the same API as the `jdc` CLI. It first fetches a UI token
+ * from /api/session (only same-origin pages can read it), then sends it on
+ * every request. Live changes, including outside edits by agents or other
+ * editors, arrive over a Server-Sent Events stream and are fanned out to
+ * whatever panels and editors subscribed with `onEvent`.
+ */
+
+export type ItemType = 'doc' | 'board' | 'erd' | 'file' | 'workspace' | 'links'
+
+export interface Entry {
+  id: string | null
+  path: string
+  type: ItemType
+  title: string
+  kind: string | null
+  status: string | null
+  tags: string[]
+  rev: string
+  size: number
+  mtime: number
+  errors: string[]
+  problemCount: number
+}
+
+export interface LinkRow { id?: string; from: string; to: string; type: string; note?: string; explicit?: boolean; implicit?: boolean; toTitle?: string | null; fromTitle?: string | null }
+
+export interface Problem { path: string; id: string | null; severity: 'error' | 'warning' | 'info'; message: string; target?: string }
+
+export interface ItemDetail extends Entry {
+  content?: string
+  body?: string
+  frontmatter?: Record<string, unknown>
+  data?: any
+  binary?: boolean
+  problems: Omit<Problem, 'path' | 'id'>[]
+  links?: { outgoing: LinkRow[]; incoming: LinkRow[] }
+}
+
+export interface WorkspaceInfo { root: string; name: string; initialized: boolean; manifest: any; truncated: boolean; watching: boolean; watchError: string | null }
+export interface Status { app: string; version: string; agentAccess: boolean; workspace: WorkspaceInfo | null; recent: string[]; cli: string; platform: string; url: string }
+export interface Tree { dirs: string[]; files: Entry[] }
+export interface ServerEvent { type: 'hello' | 'changed' | 'removed' | 'moved' | 'tree' | 'workspace' | 'access'; path?: string; id?: string; rev?: string; actor?: 'ui' | 'agent' | 'outside' | 'app'; from?: string; to?: string; enabled?: boolean; at?: string }
+
+export class ApiError extends Error {
+  code: string
+  extra: any
+  constructor(code: string, message: string, extra: any) { super(message); this.code = code; this.extra = extra }
+}
+
+let token = ''
+async function ensureToken() {
+  if (!token) token = (await (await fetch('/api/session')).json()).token
+  return token
+}
+
+export async function call<T = any>(method: string, route: string, body?: unknown): Promise<T> {
+  const t = await ensureToken()
+  const res = await fetch(route, { method, headers: { 'X-JDC-Token': t, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new ApiError(data?.error?.code || 'IO_ERROR', data?.error?.message || `HTTP ${res.status}`, data?.error)
+  return data as T
+}
+
+const enc = encodeURIComponent
+export const api = {
+  status: () => call<Status>('GET', '/api/status'),
+  workspace: () => call<WorkspaceInfo & { tree: Tree }>('GET', '/api/workspace'),
+  open: (path: string, opts: { init?: boolean; create?: boolean; name?: string } = {}) => call<WorkspaceInfo>('POST', '/api/workspace/open', { path, ...opts }),
+  init: (name?: string) => call<WorkspaceInfo>('POST', '/api/workspace/init', { name }),
+  listDir: (path?: string) => call<{ path: string; parent: string | null; dirs: string[]; isWorkspace: boolean; home: string; roots: string[] }>('GET', `/api/fs/list${path ? `?path=${enc(path)}` : ''}`),
+  tree: () => call<Tree>('GET', '/api/tree'),
+  item: (id: string) => call<ItemDetail>('GET', `/api/items/${enc(id)}`),
+  create: (input: { type: 'doc' | 'board' | 'erd'; title: string; path?: string; kind?: string; content?: string; data?: any }) => call<ItemDetail>('POST', '/api/items', input),
+  update: (id: string, body: { ifRevision?: string; content?: string; data?: any; meta?: Record<string, unknown> }) => call<ItemDetail>('PUT', `/api/items/${enc(id)}`, body),
+  remove: (id: string, force = false) => call('DELETE', `/api/items/${enc(id)}${force ? '?force=1' : ''}`),
+  history: (id: string) => call<{ version: string; savedAt: string; rev: string; replacedBy: string }[]>('GET', `/api/items/${enc(id)}/history`),
+  historyVersion: (id: string, version: string) => call<{ content: string }>('GET', `/api/items/${enc(id)}/history?version=${enc(version)}`),
+  restore: (id: string, version: string) => call<ItemDetail>('POST', `/api/items/${enc(id)}/restore`, { version }),
+  search: (q: string, type?: string) => call<(Entry & { score: number; matches: string[] })[]>('GET', `/api/search?q=${enc(q)}${type ? `&type=${type}` : ''}`),
+  problems: () => call<Problem[]>('GET', '/api/problems'),
+  links: () => call<LinkRow[]>('GET', '/api/links'),
+  addLink: (from: string, type: string, to: string) => call<LinkRow>('POST', '/api/links', { from, type, to }),
+  removeLink: (id: string) => call('DELETE', `/api/links/${enc(id)}`),
+  writeFile: (path: string, content: string, ifRevision?: string) => call<Entry>('PUT', '/api/file', { path, content, ifRevision }),
+  writeBinary: (path: string, base64: string) => call<Entry>('PUT', '/api/file', { path, base64 }),
+  readText: async (path: string) => { const t = await ensureToken(); const r = await fetch(`/api/file?path=${enc(path)}&token=${t}`); if (!r.ok) throw new Error(`Cannot read ${path}`); return r.text() },
+  move: (from: string, to: string) => call('POST', '/api/file/move', { from, to }),
+  mkdir: (path: string) => call('POST', '/api/file/mkdir', { path }),
+  deleteFile: (path: string, force = false) => call('DELETE', `/api/file?path=${enc(path)}${force ? '&force=1' : ''}`),
+  trash: () => call<{ name: string; originalPath: string; deletedAt: string; actor: string }[]>('GET', '/api/trash'),
+  restoreTrash: (name: string) => call('POST', '/api/trash/restore', { name }),
+  setAccess: (enabled: boolean) => call<{ agentAccess: boolean }>('POST', '/api/access', { enabled }),
+  activity: () => call<ServerEvent[]>('GET', '/api/activity'),
+  schemas: () => call<{ types: string[]; enums: { statuses: string[]; docKinds: string[]; nodeKinds: string[]; linkTypes: string[] } }>('GET', '/api/schemas'),
+}
+
+/** URL for an image or other workspace file, usable in <img src>. */
+export function fileUrl(path: string) { return `/api/file?path=${enc(path)}&token=${token}` }
+export async function initToken() { await ensureToken() }
+
+// ---------------------------------------------------------------- live events
+type Listener = (e: ServerEvent) => void
+const listeners = new Set<Listener>()
+export function onEvent(fn: Listener) { listeners.add(fn); return () => { listeners.delete(fn) } }
+
+/** Open the SSE stream; reconnects automatically (EventSource does) and reports connection state. */
+export async function connectEvents(onState: (connected: boolean) => void) {
+  const t = await ensureToken()
+  const es = new EventSource(`/api/events?token=${t}`)
+  es.onopen = () => onState(true)
+  es.onerror = () => onState(false)
+  es.onmessage = (m) => { try { const e = JSON.parse(m.data) as ServerEvent; listeners.forEach((fn) => fn(e)) } catch { /* ignore */ } }
+  return () => es.close()
+}

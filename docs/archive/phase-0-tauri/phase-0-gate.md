@@ -1,0 +1,17 @@
+# Phase 0 gate evidence
+
+Status: in progress. The Linux development machine has produced a working unsigned spike, but setup has not been independently reproduced on a clean machine and the release-specific dependency review is incomplete. This table records evidence against section 10 of the product plan without treating later features as implemented.
+
+| Phase 0 requirement | Current evidence | Remaining uncertainty |
+| --- | --- | --- |
+| Standalone repository, license, contribution policy, README and agent guidance | Git repository initialized in this folder; `LICENSE`, `CONTRIBUTING.md`, `README.md`, and `AGENTS.md` exist. | No initial commit or remote is required by this local experiment; none has been created. |
+| Product scope and architecture decisions | Root product plan and `docs/decisions/0001-local-first-foundation.md`. | Decisions remain provisional as later spikes expose constraints. |
+| Tauri/Rust, React/TypeScript, packaging and local access | Frontend build and Rust tests pass; unsigned Linux `.deb` built; desktop temporary-file and native folder-preview interactions tested. | Folder preview lists names only, not workspace creation or file editing. The package has not been installed or tested on another machine. |
+| Canvas and Markdown prototypes | Canvas movement, grouping, keyboard linking, synthetic scale and export tests; source and Tiptap round-trip experiments. | The tested PNG export loses connector pixels; rich Markdown conversion changes comments and frontmatter. Neither is suitable for production saving/export. |
+| Vocabulary, sample, schema version strategy and accessibility baseline | `docs/vocabulary.md`, `samples/authentication`, `schemas/experimental-v1`, and `docs/accessibility-baseline.md`. | The sample is not a supported workspace format. No accessibility conformance or screen-reader audit is claimed. |
+| Dependency licenses, maintained libraries and tradeoffs | `docs/dependency-inventory.json` and `docs/dependency-review.md` record declared metadata, provisional library choices and known tradeoffs. | A later local package includes the project license, but shipped components, third-party notices and source-availability obligations require a release-specific review. The bundler directive warning remains open. |
+| Gate: opens, closes and runs offline | `tests/desktop-offline-smoke.sh` and `tests/desktop-folder-offline-smoke.sh` passed with the app in a network namespace containing only a disabled loopback interface. | Desktop, portal and accessibility services remained reachable through host Unix sockets; this is not proof that every workflow or host service was offline. |
+| Gate: documented platform/toolchain steps reproducible | README records Linux packages, tested versions and commands; `npm ci`, build and tests have passed again on the development machine. The clean-container context-copy rules have unit tests, and its Dockerfile configuration check passes; the latter does not perform a build. | A clean independent machine has not reproduced those steps. Other platforms have not been verified. |
+| Gate: library tradeoffs and unresolved choices recorded | Dependency review and Phase 0 notes record the Tiptap data-loss results, React Flow candidate and export limits. | Choosing a production editor, complete whiteboard implementation and export mechanism remains future work. |
+
+See `docs/phase-0.md` for test commands and follow-up work. The product plan's Phase 1 and later gates are separate and remain unfulfilled.

@@ -1,0 +1,507 @@
+/**
+ * Entity-relationship diagram editor for *.erd.json files.
+ *
+ * The file stores meaning (entities, fields, keys, relationships with
+ * cardinality on both ends) plus each entity's x/y position; see
+ * server/schemas.mjs "erd". Edges on the canvas are derived from
+ * relationships, so moving an entity never changes the model.
+ *
+ * Canvas: drag from a field's side dot to another entity's field to create a
+ * many-to-one relationship (the source field becomes a foreign key). Ends are
+ * drawn in crow's-foot notation: bar = one, fork = many, circle = optional.
+ * The inspector edits entities, fields and relationships. Exports: MySQL DDL,
+ * Mermaid erDiagram, PNG/SVG. Problems (dangling keys, duplicate names) come
+ * from the service's validation and are listed in the inspector.
+ */
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ReactFlow, ReactFlowProvider, Background, Controls, MiniMap, Handle, Position, ConnectionMode, getSmoothStepPath,
+  useNodesState, useReactFlow, type Node, type Edge, type NodeProps, type EdgeProps, type Connection, type NodeChangeset,
+} from '@xyflow/react'
+import '@xyflow/react/dist/style.css'
+import { api } from '../api'
+import { useApp, type Tab } from '../state'
+import { useItem } from '../useItem'
+import { ConflictBanner, DeletedBanner } from './Conflict'
+import { useUndo, useDebounced, exportDiagram, download } from './flowShared'
+import { Icon } from '../icons'
+
+type Field = { id: string; name: string; type?: string; nullable?: boolean; pk?: boolean; unique?: boolean; default?: string; references?: { entity: string; field?: string }; note?: string; [k: string]: unknown }
+type Index = { id: string; name?: string; fields: string[]; unique?: boolean }
+type Entity = { id: string; name: string; description?: string; x?: number; y?: number; color?: string; fields: Field[]; indexes?: Index[]; [k: string]: unknown }
+type End = { entity: string; field?: string; cardinality: 'one' | 'many'; optional?: boolean }
+type Rel = { id: string; name?: string; note?: string; from: End; to: End; [k: string]: unknown }
+type ErdMeta = { formatVersion: number; id: string; type: 'erd'; title: string; description?: string; status?: string; [k: string]: unknown }
+type Erd = ErdMeta & { entities: Entity[]; relationships: Rel[] }
+type ENode = Node<{ raw: Entity; selField?: string }, 'entity'>
+type REdge = Edge<{ rel: Rel }, 'rel'>
+
+const TYPES = ['bigint unsigned', 'bigint', 'int', 'smallint', 'tinyint(1)', 'varchar(255)', 'char(36)', 'text', 'longtext', 'boolean', 'date', 'datetime', 'timestamp', 'decimal(10,2)', 'float', 'json', 'uuid', 'enum(...)', 'blob']
+const SNAP: [number, number] = [10, 10]
+const DELETE_KEYS = ['Delete', 'Backspace']
+const PRO = { hideAttribution: true }
+
+const newId = (p: string) => `${p}-${Math.random().toString(36).slice(2, 10)}`
+
+export function ErdEditor(props: { tab: Tab; active: boolean }) {
+  return <ReactFlowProvider><ErdInner {...props} /></ReactFlowProvider>
+}
+
+const ErdCtx = createContext<{ selectField: (entity: string, field: string) => void }>(null as never)
+
+function ErdInner({ tab }: { tab: Tab; active: boolean }) {
+  const app = useApp()
+  const rf = useReactFlow<ENode, REdge>()
+  const dirtyRef = useRef(false)
+  const { item, incoming, deleted, version, save, acceptIncoming, keepMine, error } = useItem(tab.path, () => dirtyRef.current)
+  const [nodes, setNodes, onNodesChangeBase] = useNodesState<ENode>([])
+  const [rels, setRels] = useState<Rel[]>([])
+  const [meta, setMeta] = useState<ErdMeta>({} as ErdMeta)
+  const [sel, setSel] = useState<{ entity?: string; field?: string; rel?: string }>({})
+  const changed = useRef(false)
+  const lastSnap = useRef<Erd | null>(null)
+  const undo = useUndo<Erd>()
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const fitted = useRef(false)
+
+  const entities = useMemo(() => nodes.map((n) => n.data.raw), [nodes])
+  const entById = useMemo(() => new Map(entities.map((e) => [e.id, e])), [entities])
+
+  const toData = useCallback((): Erd => ({
+    ...meta,
+    entities: nodes.map((n) => ({ ...n.data.raw, x: Math.round(n.position.x), y: Math.round(n.position.y) })),
+    relationships: rels,
+  } as Erd), [meta, nodes, rels])
+
+  const applyData = useCallback((d: Erd) => {
+    const { entities: es = [], relationships = [], ...rest } = d
+    setMeta(rest as ErdMeta)
+    setNodes(es.map((e, i) => ({ id: e.id, type: 'entity', position: { x: e.x ?? (i % 4) * 280, y: e.y ?? Math.floor(i / 4) * 260 }, data: { raw: e } })))
+    setRels(relationships)
+  }, [setNodes])
+
+  useEffect(() => {
+    if (!item?.data) return
+    applyData(item.data as Erd)
+    lastSnap.current = item.data as Erd
+    dirtyRef.current = false
+    app.setDirty(tab.key, false)
+    // Frame the diagram once, after the first load (later reloads keep the user's viewport).
+    if (!fitted.current) { fitted.current = true; setTimeout(() => rf.fitView({ padding: 0.12, maxZoom: 1.2 }), 80) }
+  }, [version]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const doSave = useCallback(async () => {
+    if (!dirtyRef.current) return
+    const data = toData()
+    try {
+      await save((rev) => api.update(tab.path, { ifRevision: rev, data }))
+      if (JSON.stringify(lastSnap.current) === JSON.stringify(data)) { dirtyRef.current = false; app.setDirty(tab.key, false) }
+    } catch (e) { app.toast(`Save failed: ${(e as Error).message}`, 'error') }
+  }, [toData, save, tab.path, tab.key, app])
+  const saver = useDebounced(doSave, 600)
+  useEffect(() => { app.registerSaver(tab.key, async () => saver.flush()); return () => app.registerSaver(tab.key, null) }, [app, tab.key, saver])
+
+  const commit = useCallback(() => { changed.current = true }, [])
+  useEffect(() => {
+    if (!changed.current) return
+    changed.current = false
+    const data = toData()
+    if (lastSnap.current && JSON.stringify(lastSnap.current) === JSON.stringify(data)) return
+    if (lastSnap.current) undo.push(lastSnap.current)
+    lastSnap.current = data
+    dirtyRef.current = true
+    app.setDirty(tab.key, true)
+    if (!incoming) saver.schedule()
+  })
+
+  const restore = (d: Erd | null) => { if (!d) return; applyData(d); lastSnap.current = d; dirtyRef.current = true; app.setDirty(tab.key, true); saver.schedule() }
+
+  const onNodesChange = useCallback((changes: NodeChangeset<ENode>) => {
+    const removed = changes.toArray().filter((c) => c.type === 'remove').map((c) => (c as { id: string }).id)
+    onNodesChangeBase(changes)
+    if (removed.length) setRels((rs) => rs.filter((r) => !removed.includes(r.from.entity) && !removed.includes(r.to.entity)))
+    if (changes.toArray().some((c) => (c.type === 'position' && !c.dragging && c.position) || c.type === 'remove')) commit()
+  }, [onNodesChangeBase, commit])
+
+  const updateEntity = useCallback((id: string, fn: (e: Entity) => Entity) => {
+    setNodes((ns) => ns.map((n) => (n.id === id ? { ...n, data: { ...n.data, raw: fn(n.data.raw) } } : n)))
+    commit()
+  }, [setNodes, commit])
+  const updateRel = useCallback((id: string, fn: (r: Rel) => Rel) => { setRels((rs) => rs.map((r) => (r.id === id ? fn(r) : r))); commit() }, [commit])
+
+  const addEntity = () => {
+    const c = rf.screenToFlowPosition({ x: (wrapRef.current?.getBoundingClientRect().left ?? 0) + (wrapRef.current?.clientWidth ?? 600) / 2, y: (wrapRef.current?.getBoundingClientRect().top ?? 0) + 120 })
+    let n = 1
+    while (entities.some((e) => e.name === `table_${n}`)) n++
+    const e: Entity = { id: newId('ent'), name: `table_${n}`, fields: [{ id: newId('f'), name: 'id', type: 'bigint unsigned', pk: true, nullable: false }] }
+    setNodes((ns) => [...ns.map((x) => ({ ...x, selected: false })), { id: e.id, type: 'entity', position: { x: Math.round(c.x - 105), y: Math.round(c.y) }, data: { raw: e }, selected: true }])
+    setSel({ entity: e.id })
+    commit()
+  }
+
+  /** Dragging between field dots creates a many-to-one relationship and marks the source field as a foreign key. */
+  const onConnect = useCallback((c: Connection) => {
+    if (!c.source || !c.target) return
+    const fieldOf = (h?: string | null) => (h && !h.startsWith('h-') ? h.replace(/-(l|r)$/, '') : undefined)
+    const fromField = fieldOf(c.sourceHandle), toField = fieldOf(c.targetHandle)
+    const target = entById.get(c.target)
+    const toPk = toField ?? target?.fields.find((f) => f.pk)?.id
+    const rel: Rel = { id: newId('rel'), from: { entity: c.source, ...(fromField ? { field: fromField } : {}), cardinality: 'many' }, to: { entity: c.target, ...(toPk ? { field: toPk } : {}), cardinality: 'one' } }
+    setRels((rs) => [...rs, rel])
+    if (fromField) updateEntity(c.source, (e) => ({ ...e, fields: e.fields.map((f) => (f.id === fromField && !f.references ? { ...f, references: { entity: c.target!, ...(toPk ? { field: toPk } : {}) } } : f)) }))
+    setSel({ rel: rel.id })
+    commit()
+  }, [entById, updateEntity, commit])
+
+  const edges: REdge[] = useMemo(() => {
+    const pos = new Map(nodes.map((n) => [n.id, n.position.x + (n.measured?.width ?? 220) / 2]))
+    return rels.filter((r) => pos.has(r.from.entity) && pos.has(r.to.entity)).map((r) => {
+      const self = r.from.entity === r.to.entity
+      const right = self || pos.get(r.from.entity)! <= pos.get(r.to.entity)!
+      const sSide = right ? 'r' : 'l', tSide = self ? 'r' : right ? 'l' : 'r'
+      const hasField = (end: End) => end.field && entById.get(end.entity)?.fields.some((f) => f.id === end.field)
+      return {
+        id: r.id, type: 'rel', source: r.from.entity, target: r.to.entity,
+        sourceHandle: hasField(r.from) ? `${r.from.field}-${sSide}` : `h-${sSide}`,
+        targetHandle: hasField(r.to) ? `${r.to.field}-${tSide}` : `h-${tSide}`,
+        selected: sel.rel === r.id, data: { rel: r },
+      }
+    })
+  }, [rels, nodes, entById, sel.rel])
+
+  const deleteRel = (id: string) => { setRels((rs) => rs.filter((r) => r.id !== id)); setSel({}); commit() }
+
+  /** Replace a many-to-many relationship by a join entity with two foreign keys. */
+  const makeJoin = (r: Rel) => {
+    const a = entById.get(r.from.entity), b = entById.get(r.to.entity)
+    if (!a || !b) return
+    const pkA = a.fields.find((f) => f.pk), pkB = b.fields.find((f) => f.pk)
+    const fa: Field = { id: newId('f'), name: `${a.name.replace(/s$/, '')}_id`, type: pkA?.type || 'bigint unsigned', pk: true, nullable: false, references: { entity: a.id, ...(pkA ? { field: pkA.id } : {}) } }
+    const fb: Field = { id: newId('f'), name: `${b.name.replace(/s$/, '')}_id`, type: pkB?.type || 'bigint unsigned', pk: true, nullable: false, references: { entity: b.id, ...(pkB ? { field: pkB.id } : {}) } }
+    const j: Entity = { id: newId('ent'), name: [a.name, b.name].sort().map((s) => s.replace(/s$/, '')).join('_') + 's', fields: [fa, fb] }
+    const na = nodes.find((n) => n.id === a.id)!, nb = nodes.find((n) => n.id === b.id)!
+    setNodes((ns) => [...ns, { id: j.id, type: 'entity', position: { x: Math.round((na.position.x + nb.position.x) / 2), y: Math.round(Math.max(na.position.y, nb.position.y) + 220) }, data: { raw: j } }])
+    setRels((rs) => [...rs.filter((x) => x.id !== r.id),
+      { id: newId('rel'), from: { entity: j.id, field: fa.id, cardinality: 'many' }, to: { entity: a.id, ...(pkA ? { field: pkA.id } : {}), cardinality: 'one' } },
+      { id: newId('rel'), from: { entity: j.id, field: fb.id, cardinality: 'many' }, to: { entity: b.id, ...(pkB ? { field: pkB.id } : {}), cardinality: 'one' } }])
+    setSel({ entity: j.id })
+    commit()
+  }
+
+  const autoLayout = () => {
+    // Simple layered layout: entities referenced by many others go left, their dependants to the right.
+    const depth = new Map<string, number>()
+    const visit = (id: string, seen: Set<string>): number => {
+      if (depth.has(id)) return depth.get(id)!
+      if (seen.has(id)) return 0
+      seen.add(id)
+      const parents = rels.filter((r) => r.from.entity === id && r.to.entity !== id && r.to.cardinality === 'one').map((r) => r.to.entity)
+      const d = parents.length ? 1 + Math.max(...parents.map((p) => visit(p, seen))) : 0
+      depth.set(id, d)
+      return d
+    }
+    entities.forEach((e) => visit(e.id, new Set()))
+    const cols = new Map<number, string[]>()
+    for (const e of entities) { const d = depth.get(e.id) ?? 0; cols.set(d, [...(cols.get(d) ?? []), e.id]) }
+    setNodes((ns) => ns.map((n) => {
+      const d = depth.get(n.id) ?? 0
+      const row = cols.get(d)!.indexOf(n.id)
+      let y = 0
+      for (const id of cols.get(d)!.slice(0, row)) y += (entById.get(id)?.fields.length ?? 3) * 22 + 90
+      return { ...n, position: { x: d * 320, y } }
+    }))
+    commit()
+    setTimeout(() => rf.fitView({ duration: 300 }), 50)
+  }
+
+  const sql = () => {
+    const q = (s: string) => `\`${s}\``
+    const out: string[] = []
+    for (const e of entities) {
+      const lines = e.fields.map((f) => `  ${q(f.name)} ${(f.type || 'varchar(255)').toUpperCase()}${f.nullable === false || f.pk ? ' NOT NULL' : ' NULL'}${f.default ? ` DEFAULT ${f.default}` : ''}${f.unique && !f.pk ? ' UNIQUE' : ''}`)
+      const pks = e.fields.filter((f) => f.pk)
+      if (pks.length) lines.push(`  PRIMARY KEY (${pks.map((f) => q(f.name)).join(', ')})`)
+      for (const ix of e.indexes ?? []) lines.push(`  ${ix.unique ? 'UNIQUE ' : ''}KEY ${q(ix.name || `${e.name}_${ix.fields.join('_')}_idx`)} (${ix.fields.map((fid) => q(e.fields.find((f) => f.id === fid)?.name ?? fid)).join(', ')})`)
+      for (const f of e.fields.filter((x) => x.references)) {
+        const t = entById.get(f.references!.entity)
+        const tf = t?.fields.find((x) => x.id === f.references!.field) ?? t?.fields.find((x) => x.pk)
+        if (t && tf) lines.push(`  CONSTRAINT ${q(`${e.name}_${f.name}_fk`)} FOREIGN KEY (${q(f.name)}) REFERENCES ${q(t.name)} (${q(tf.name)})`)
+      }
+      out.push(`CREATE TABLE ${q(e.name)} (\n${lines.join(',\n')}\n);`)
+    }
+    return `-- Generated by J-D-C from ${tab.path}. Review before use.\n\n${out.join('\n\n')}\n`
+  }
+
+  const mermaid = () => {
+    const name = (id: string) => (entById.get(id)?.name ?? id).replace(/[^\w-]/g, '_')
+    const L = { one: ['||', '|o'], many: ['}|', '}o'] }, R = { one: ['||', 'o|'], many: ['|{', 'o{'] }
+    const lines = ['erDiagram']
+    for (const r of rels) lines.push(`  ${name(r.from.entity)} ${L[r.from.cardinality][r.from.optional ? 1 : 0]}--${R[r.to.cardinality][r.to.optional ? 1 : 0]} ${name(r.to.entity)} : ${JSON.stringify(r.name || 'relates')}`)
+    for (const e of entities) {
+      lines.push(`  ${name(e.id)} {`)
+      for (const f of e.fields) lines.push(`    ${(f.type || 'string').replace(/[^\w]/g, '_')} ${f.name.replace(/[^\w-]/g, '_')}${f.pk ? ' PK' : f.references ? ' FK' : f.unique ? ' UK' : ''}`)
+      lines.push('  }')
+    }
+    return lines.join('\n')
+  }
+
+  const doExport = async (kind: string) => {
+    const base = tab.path.split('/').pop()!.replace(/\.erd\.json$/, '')
+    try {
+      if (kind === 'sql') { download(`${base}.sql`, sql()); return }
+      if (kind === 'mermaid') { await navigator.clipboard?.writeText('```mermaid\n' + mermaid() + '\n```\n').catch(() => {}); app.toast('Mermaid erDiagram copied to the clipboard.', 'info'); return }
+      if (kind === 'mermaid-doc') {
+        const created = await api.create({ type: 'doc', title: `${meta.title} (ERD)`, content: `# ${meta.title} (ERD)\n\nGenerated from [${tab.path}](../${tab.path}).\n\n\`\`\`mermaid\n${mermaid()}\n\`\`\`\n\n\`\`\`sql\n${sql()}\`\`\`\n` })
+        app.openPath(created.path)
+        return
+      }
+      const [format, where] = kind.split(':')
+      const bg = getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim() || '#fff'
+      const out = await exportDiagram(wrapRef.current, nodes, format as 'png', base, where === 'assets', bg)
+      app.toast(where === 'assets' ? `Saved ${out}` : `Downloaded ${out}`, 'info')
+    } catch (e) { app.toast(`Export failed: ${(e as Error).message}`, 'error') }
+  }
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const mod = e.ctrlKey || e.metaKey
+    if ((e.target as HTMLElement).closest('input,textarea,select')) return
+    if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); restore(undo.undo(toData())) }
+    else if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); restore(undo.redo(toData())) }
+    else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); saver.flush() }
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && sel.rel) { e.preventDefault(); deleteRel(sel.rel) }
+  }
+
+  const onNodeClick = useCallback((_e: unknown, n: ENode) => setSel((s) => (s.entity === n.id ? s : { entity: n.id })), [])
+  const onEdgeClick = useCallback((_e: unknown, ed: REdge) => setSel((s) => (s.rel === ed.id ? s : { rel: ed.id })), [])
+  const onPaneClick = useCallback(() => setSel((s) => (s.entity || s.rel ? {} : s)), [])
+  const nodeTypes = useMemo(() => ({ entity: EntityNode }), [])
+  const edgeTypes = useMemo(() => ({ rel: RelEdge }), [])
+  const ctx = useMemo(() => ({ selectField: (entity: string, field: string) => setSel({ entity, field }) }), [])
+  const selEntity = sel.entity ? entById.get(sel.entity) : undefined
+  const selRel = sel.rel ? rels.find((r) => r.id === sel.rel) : undefined
+
+  // Highlight the field chosen in the inspector on the canvas.
+  useEffect(() => { setNodes((ns) => ns.map((n) => (n.data.selField !== (n.id === sel.entity ? sel.field : undefined) ? { ...n, data: { ...n.data, selField: n.id === sel.entity ? sel.field : undefined } } : n))) }, [sel.entity, sel.field, setNodes])
+
+  if (error && !item) return <div className="empty">Could not open {tab.path}: {error}</div>
+  if (!item) return <div className="empty">Loading…</div>
+
+  return (
+    <ErdCtx.Provider value={ctx}>
+      <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onKeyDown={onKeyDown}>
+        {deleted && <DeletedBanner onRecreate={() => api.writeFile(tab.path, JSON.stringify(toData(), null, 2) + '\n')} />}
+        {incoming && <ConflictBanner mine={JSON.stringify(toData(), null, 2)} theirs={JSON.stringify(incoming.data, null, 2)} onTheirs={acceptIncoming} onMine={() => { keepMine(); saver.schedule() }} />}
+        {item.errors.length > 0 && <div className="banner err">This ERD file has errors: {item.errors.join('; ')}</div>}
+        <div className="toolbar">
+          <button className="tb" title="Undo (Ctrl+Z)" onClick={() => restore(undo.undo(toData()))}><Icon name="undo" /></button>
+          <button className="tb" title="Redo (Ctrl+Shift+Z)" onClick={() => restore(undo.redo(toData()))}><Icon name="redo" /></button>
+          <span className="sep" />
+          <button className="tb" onClick={addEntity} title="Add entity"><Icon name="plus" /> Entity</button>
+          <button className="tb" onClick={autoLayout} title="Arrange entities by their references"><Icon name="layout" /> Arrange</button>
+          <span className="grow" />
+          <span className="muted small">{entities.length} entities · {rels.length} relationships · {dirtyRef.current ? 'Saving…' : 'Saved'}</span>
+          <select aria-label="Export" value="" onChange={(e) => e.target.value && doExport(e.target.value)}>
+            <option value="">Export…</option>
+            <option value="sql">SQL DDL (MySQL)</option>
+            <option value="mermaid">Copy as Mermaid</option>
+            <option value="mermaid-doc">New document with Mermaid + SQL</option>
+            <option value="png:download">PNG (download)</option><option value="svg:download">SVG (download)</option>
+            <option value="png:assets">PNG into assets/</option>
+          </select>
+          <button className="tb" title="History" onClick={() => app.openPath(tab.path, { view: 'history' })}><Icon name="history" /></button>
+        </div>
+        <div className="canvas-wrap">
+          <div className="canvas" ref={wrapRef}>
+            <ReactFlow<ENode, REdge>
+              nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
+              onNodesChange={onNodesChange} onConnect={onConnect}
+              onNodeClick={onNodeClick} onEdgeClick={onEdgeClick} onPaneClick={onPaneClick}
+              connectionMode={ConnectionMode.Loose} deleteKeyCode={DELETE_KEYS}
+              forceColorMode={app.theme} minZoom={0.1} maxZoom={2.5} snapToGrid snapGrid={SNAP}
+              proOptions={PRO}
+            >
+              <Background gap={20} />
+              <Controls />
+              <MiniMap pannable zoomable />
+            </ReactFlow>
+          </div>
+          <aside className="inspector" aria-label="Inspector">
+            {selEntity ? <EntityInspector key={selEntity.id} e={selEntity} all={entities} selField={sel.field} onSelField={(f) => setSel({ entity: selEntity.id, field: f })} update={(fn) => updateEntity(selEntity.id, fn)}
+                onAddRel={(rel) => { setRels((rs) => (rs.some((r) => r.from.entity === rel.from.entity && r.from.field === rel.from.field) ? rs : [...rs, rel])); commit() }}
+                onDelete={() => { rf.deleteElements({ nodes: [{ id: selEntity.id }] }); setSel({}) }} />
+              : selRel ? <RelInspector r={selRel} all={entities} update={(fn) => updateRel(selRel.id, fn)} onDelete={() => deleteRel(selRel.id)} onJoin={() => makeJoin(selRel)} />
+              : (
+                <div>
+                  <h4>Model</h4>
+                  <div className="f"><label>Title</label><input className="input" value={meta.title ?? ''} onChange={(e) => setMeta((m) => ({ ...m, title: e.target.value }))} onBlur={commit} /></div>
+                  <div className="f"><label>Status</label><select className="input" value={meta.status ?? ''} onChange={(e) => { setMeta((m) => ({ ...m, status: e.target.value || undefined })); commit() }}>{['', 'draft', 'proposed', 'approved', 'implemented', 'outdated', 'archived'].map((s) => <option key={s} value={s}>{s || '—'}</option>)}</select></div>
+                  <div className="f"><label>Description</label><textarea className="input" rows={3} value={meta.description ?? ''} onChange={(e) => setMeta((m) => ({ ...m, description: e.target.value }))} onBlur={commit} /></div>
+                  <div className="actions"><button className="btn small" onClick={addEntity}>Add entity</button></div>
+                  <div className="hint">Select an entity to edit its fields. Drag from a field's side dot to a field of another entity to create a foreign key (many → one). Click a relationship line to set cardinality.</div>
+                  <h4>Entities</h4>
+                  <div className="problems-list">{entities.map((e) => <div key={e.id} onClick={() => { setSel({ entity: e.id }); const n = nodes.find((x) => x.id === e.id); if (n) rf.setCenter(n.position.x + 110, n.position.y + 60, { duration: 300, zoom: 1 }) }}><Icon name="entity" />{e.name}<span className="muted" style={{ marginLeft: 'auto' }}>{e.fields.length}</span></div>)}</div>
+                </div>
+              )}
+            {item.problems.length > 0 && <><h4 style={{ marginTop: 12 }}>Problems ({item.problems.length})</h4><div className="problems-list">{item.problems.map((p, i) => <div key={i} className={`sev-${p.severity}`} onClick={() => { if (p.target && entById.has(p.target)) setSel({ entity: p.target }); else if (p.target) setSel({ rel: p.target }) }}><Icon name={p.severity} /><span style={{ color: 'var(--text)' }}>{p.message}</span></div>)}</div></>}
+          </aside>
+        </div>
+      </div>
+    </ErdCtx.Provider>
+  )
+}
+
+const EntityNode = memo(function EntityNode({ data, id }: NodeProps<ENode>) {
+  const ctx = useContext(ErdCtx)
+  const e = data.raw
+  const head = e.color ? { background: `color-mix(in srgb, ${e.color} 30%, var(--node))` } : undefined
+  return (
+    <div className="ent" style={e.color ? { borderColor: e.color } : undefined}>
+      <div className="ehead" style={head}>
+        <span>{e.name}</span><span className="cnt">{e.fields.length}</span>
+        <Handle id="h-l" type="source" position={Position.Left} />
+        <Handle id="h-r" type="source" position={Position.Right} />
+      </div>
+      {e.fields.map((f) => (
+        <div key={f.id} className={`frow${data.selField === f.id ? ' sel' : ''}`} onClick={() => ctx.selectField(id, f.id)}>
+          <span className={`key${f.references && !f.pk ? ' fk' : ''}`}>{f.pk ? 'PK' : f.references ? 'FK' : f.unique ? 'UQ' : ''}</span>
+          <span className={`nm${f.nullable === false && !f.pk ? ' nn' : ''}${f.unique ? ' uq' : ''}`}>{f.name}</span>
+          <span className="ty">{f.type || ''}</span>
+          <Handle id={`${f.id}-l`} type="source" position={Position.Left} />
+          <Handle id={`${f.id}-r`} type="source" position={Position.Right} />
+        </div>
+      ))}
+      {e.description && <div className="efoot">{e.description}</div>}
+    </div>
+  )
+})
+
+/** Relationship line with crow's-foot ends drawn directly in the edge SVG (so exports include them). */
+function RelEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, selected }: EdgeProps<REdge>) {
+  const [path, lx, ly] = getSmoothStepPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition, offset: 24, borderRadius: 6 })
+  const r = data!.rel
+  const color = selected ? 'var(--focus)' : 'var(--muted)'
+  const dir = (p: Position) => (p === Position.Left ? [-1, 0] : p === Position.Right ? [1, 0] : p === Position.Top ? [0, -1] : [0, 1])
+  const glyph = (x: number, y: number, p: Position, end: End) => {
+    const [dx, dy] = dir(p), [px, py] = [-dy, dx]
+    const at = (d: number, s = 0) => `${x + dx * d + px * s},${y + dy * d + py * s}`
+    const bar = (d: number) => <path d={`M${at(d, -7)}L${at(d, 7)}`} />
+    const ring = (d: number) => <circle cx={x + dx * d} cy={y + dy * d} r={4.5} fill="var(--canvas)" />
+    return end.cardinality === 'many'
+      ? <g stroke={color} strokeWidth={1.5} fill="none"><path d={`M${at(14)}L${at(0, -8)}M${at(14)}L${at(0, 8)}M${at(14)}L${at(0)}`} />{end.optional ? ring(22) : bar(19)}</g>
+      : <g stroke={color} strokeWidth={1.5} fill="none">{bar(9)}{end.optional ? ring(19) : bar(15)}</g>
+  }
+  return (
+    <g>
+      <path id={id} d={path} fill="none" stroke={color} strokeWidth={selected ? 2 : 1.5} className="react-flow__edge-path" />
+      <path d={path} fill="none" stroke="transparent" strokeWidth={18} className="react-flow__edge-interaction" />
+      {glyph(sourceX, sourceY, sourcePosition, r.from)}
+      {glyph(targetX, targetY, targetPosition, r.to)}
+      {r.name && <g transform={`translate(${lx},${ly})`}><rect x={-r.name.length * 3.4 - 6} y={-10} width={r.name.length * 6.8 + 12} height={20} rx={4} fill="var(--canvas)" stroke="var(--border)" /><text textAnchor="middle" dominantBaseline="central" fontSize={11} fill="var(--text)">{r.name}</text></g>}
+    </g>
+  )
+}
+
+function EntityInspector({ e, all, selField, onSelField, update, onAddRel, onDelete }: { e: Entity; all: Entity[]; selField?: string; onSelField: (f: string) => void; update: (fn: (e: Entity) => Entity) => void; onAddRel: (r: Rel) => void; onDelete: () => void }) {
+  const [name, setName] = useState(e.name)
+  const [desc, setDesc] = useState(e.description ?? '')
+  useEffect(() => { setName(e.name); setDesc(e.description ?? '') }, [e.name, e.description])
+  const setField = (fid: string, patch: Partial<Field>) => update((x) => ({ ...x, fields: x.fields.map((f) => { if (f.id !== fid) return f; const n = { ...f, ...patch }; for (const k of Object.keys(patch)) if ((patch as Record<string, unknown>)[k] === undefined) delete (n as Record<string, unknown>)[k]; return n }) }))
+  const move = (i: number, d: number) => update((x) => { const fs = [...x.fields]; const j = i + d; if (j < 0 || j >= fs.length) return x; [fs[i], fs[j]] = [fs[j], fs[i]]; return { ...x, fields: fs } })
+  const cardRefs = useRef(new Map<string, HTMLDivElement>())
+  useEffect(() => { if (selField) cardRefs.current.get(selField)?.scrollIntoView({ block: 'nearest' }) }, [selField])
+  return (
+    <div>
+      <h4>Entity <span className="muted mono" style={{ textTransform: 'none' }}>{e.id}</span></h4>
+      <div className="f"><label>Name</label><input className="input" value={name} onChange={(ev) => setName(ev.target.value)} onBlur={() => name.trim() && name !== e.name && update((x) => ({ ...x, name: name.trim() }))} /></div>
+      <div className="f"><label>Description</label><textarea className="input" rows={2} value={desc} onChange={(ev) => setDesc(ev.target.value)} onBlur={() => desc !== (e.description ?? '') && update((x) => ({ ...x, description: desc || undefined }))} /></div>
+      <div className="f"><label>Colour</label><div style={{ display: 'flex', gap: 4 }}>{['', '#3794ff', '#89d185', '#cca700', '#f14c4c', '#b180d7', '#4ec9b0'].map((c) => <button key={c || 'none'} aria-label={c || 'Default colour'} onClick={() => update((x) => ({ ...x, color: c || undefined }))} style={{ width: 22, height: 22, borderRadius: 4, cursor: 'pointer', border: `2px solid ${(e.color ?? '') === c ? 'var(--focus)' : 'var(--border)'}`, background: c || 'var(--node)' }} />)}</div></div>
+      <h4 style={{ marginTop: 10 }}>Fields <button className="btn small" onClick={() => { const f = { id: newId('f'), name: `field_${e.fields.length + 1}`, type: 'varchar(255)', nullable: true }; update((x) => ({ ...x, fields: [...x.fields, f] })); onSelField(f.id) }}>+ Field</button></h4>
+      <datalist id="jdc-types">{TYPES.map((t) => <option key={t} value={t} />)}</datalist>
+      {e.fields.map((f, i) => {
+        const target = f.references ? all.find((x) => x.id === f.references!.entity) : undefined
+        return (
+          <div key={f.id} ref={(el) => { if (el) cardRefs.current.set(f.id, el) }} className={`field-card${selField === f.id ? ' sel' : ''}`} onFocus={() => onSelField(f.id)}>
+            <div className="top">
+              <FieldInput value={f.name} onCommit={(v) => v && setField(f.id, { name: v })} aria-label="Field name" />
+              <FieldInput value={f.type ?? ''} list="jdc-types" onCommit={(v) => setField(f.id, { type: v || undefined })} aria-label="Type" placeholder="type" />
+              <button className="icon-btn" title="Delete field" onClick={() => update((x) => ({ ...x, fields: x.fields.filter((y) => y.id !== f.id) }))}><Icon name="close" /></button>
+            </div>
+            <div className="flags">
+              <label className="check"><input type="checkbox" checked={!!f.pk} onChange={(ev) => setField(f.id, { pk: ev.target.checked || undefined, ...(ev.target.checked ? { nullable: false } : {}) })} />PK</label>
+              <label className="check"><input type="checkbox" checked={f.nullable === false || !!f.pk} disabled={!!f.pk} onChange={(ev) => setField(f.id, { nullable: !ev.target.checked })} />Not null</label>
+              <label className="check"><input type="checkbox" checked={!!f.unique} onChange={(ev) => setField(f.id, { unique: ev.target.checked || undefined })} />Unique</label>
+              <span style={{ marginLeft: 'auto' }}><button className="icon-btn" style={{ display: 'inline-grid' }} title="Move up" onClick={() => move(i, -1)}>↑</button><button className="icon-btn" style={{ display: 'inline-grid' }} title="Move down" onClick={() => move(i, 1)}>↓</button></span>
+            </div>
+            <div className="more">
+              <FieldInput value={f.default ?? ''} onCommit={(v) => setField(f.id, { default: v || undefined })} placeholder="default" aria-label="Default" />
+              <select aria-label="References entity" value={f.references?.entity ?? ''} onChange={(ev) => {
+                const t = all.find((x) => x.id === ev.target.value)
+                if (!t) { setField(f.id, { references: undefined }); return }
+                const pk = t.fields.find((x) => x.pk)
+                setField(f.id, { references: { entity: t.id, ...(pk ? { field: pk.id } : {}) } })
+                onAddRel({ id: newId('rel'), from: { entity: e.id, field: f.id, cardinality: 'many', optional: f.nullable !== false }, to: { entity: t.id, ...(pk ? { field: pk.id } : {}), cardinality: 'one' } })
+              }}>
+                <option value="">no foreign key</option>
+                {all.map((x) => <option key={x.id} value={x.id}>→ {x.name}</option>)}
+              </select>
+              {target && <select style={{ gridColumn: '2' }} aria-label="References field" value={f.references?.field ?? ''} onChange={(ev) => setField(f.id, { references: { entity: target.id, ...(ev.target.value ? { field: ev.target.value } : {}) } })}>
+                <option value="">(any key)</option>{target.fields.map((x) => <option key={x.id} value={x.id}>.{x.name}</option>)}
+              </select>}
+            </div>
+          </div>
+        )
+      })}
+      <h4 style={{ marginTop: 10 }}>Indexes <button className="btn secondary small" onClick={() => {
+        const names = window.prompt('Fields for the new index (comma-separated names)', e.fields.find((f) => f.id === selField)?.name ?? '')
+        if (!names) return
+        const ids = names.split(',').map((s) => s.trim()).map((n) => e.fields.find((f) => f.name === n)?.id).filter(Boolean) as string[]
+        if (!ids.length) return
+        update((x) => ({ ...x, indexes: [...(x.indexes ?? []), { id: newId('idx'), fields: ids, unique: window.confirm('Unique index?') || undefined }] }))
+      }}>+ Index</button></h4>
+      {(e.indexes ?? []).map((ix) => <div key={ix.id} className="pad small" style={{ display: 'flex', gap: 6 }}><span className="grow">{ix.unique ? 'UNIQUE ' : ''}({ix.fields.map((fid) => e.fields.find((f) => f.id === fid)?.name ?? '?').join(', ')})</span><button className="icon-btn" title="Remove index" onClick={() => update((x) => ({ ...x, indexes: (x.indexes ?? []).filter((y) => y.id !== ix.id) }))}><Icon name="close" /></button></div>)}
+      <div className="actions"><button className="btn danger small" onClick={onDelete}>Delete entity</button></div>
+    </div>
+  )
+}
+
+function FieldInput({ value, onCommit, ...rest }: { value: string; onCommit: (v: string) => void } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
+  const [v, setV] = useState(value)
+  useEffect(() => setV(value), [value])
+  return <input {...rest} value={v} onChange={(e) => setV(e.target.value)} onBlur={() => v !== value && onCommit(v.trim())} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
+}
+
+function RelInspector({ r, all, update, onDelete, onJoin }: { r: Rel; all: Entity[]; update: (fn: (r: Rel) => Rel) => void; onDelete: () => void; onJoin: () => void }) {
+  const [name, setName] = useState(r.name ?? '')
+  useEffect(() => setName(r.name ?? ''), [r.id, r.name])
+  const end = (which: 'from' | 'to') => {
+    const en = r[which]
+    const ent = all.find((x) => x.id === en.entity)
+    const set = (patch: Partial<End>) => update((x) => ({ ...x, [which]: { ...x[which], ...patch } }))
+    return (
+      <div className="f">
+        <label>{which === 'from' ? 'From' : 'To'}</label>
+        <div className="row2">
+          <select className="input" value={en.entity} onChange={(e) => set({ entity: e.target.value, field: undefined })}>{all.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+          <select className="input" value={en.field ?? ''} onChange={(e) => set({ field: e.target.value || undefined })}><option value="">(entity)</option>{ent?.fields.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</select>
+          <select className="input" value={en.cardinality} onChange={(e) => set({ cardinality: e.target.value as 'one' })}><option value="one">one</option><option value="many">many</option></select>
+          <label className="check"><input type="checkbox" checked={!!en.optional} onChange={(e) => set({ optional: e.target.checked || undefined })} />optional</label>
+        </div>
+      </div>
+    )
+  }
+  const a = all.find((x) => x.id === r.from.entity)?.name, b = all.find((x) => x.id === r.to.entity)?.name
+  return (
+    <div>
+      <h4>Relationship</h4>
+      <div className="hint">Each {a} relates to {r.to.optional ? 'zero or ' : ''}{r.to.cardinality === 'one' ? 'one' : 'many'} {b}; each {b} relates to {r.from.optional ? 'zero or ' : ''}{r.from.cardinality === 'one' ? 'one' : 'many'} {a}.</div>
+      <div className="f"><label>Name</label><input className="input" value={name} placeholder="e.g. has, belongs to" onChange={(e) => setName(e.target.value)} onBlur={() => name !== (r.name ?? '') && update((x) => ({ ...x, name: name || undefined }))} /></div>
+      {end('from')}
+      {end('to')}
+      <div className="actions">
+        <button className="btn secondary small" onClick={() => update((x) => ({ ...x, from: x.to, to: x.from }))}>Swap ends</button>
+        {r.from.cardinality === 'many' && r.to.cardinality === 'many' && <button className="btn small" onClick={onJoin}>Create join table</button>}
+        <button className="btn danger small" onClick={onDelete}>Delete</button>
+      </div>
+    </div>
+  )
+}

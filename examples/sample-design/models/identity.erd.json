@@ -1,0 +1,36 @@
+{
+  "formatVersion": 1,
+  "id": "erd-identity01",
+  "type": "erd",
+  "title": "Identity",
+  "status": "proposed",
+  "description": "People, roles and sessions.",
+  "entities": [
+    { "id": "users", "name": "users", "x": 0, "y": 0, "fields": [
+      { "id": "u_id", "name": "id", "type": "bigint unsigned", "pk": true, "nullable": false },
+      { "id": "u_email", "name": "email", "type": "varchar(255)", "unique": true, "nullable": false },
+      { "id": "u_name", "name": "name", "type": "varchar(255)", "nullable": false },
+      { "id": "u_password", "name": "password", "type": "varchar(255)", "nullable": true, "note": "Null for Google-only accounts" },
+      { "id": "u_invited", "name": "invited_by", "type": "bigint unsigned", "nullable": true, "references": { "entity": "users", "field": "u_id" } }
+    ] },
+    { "id": "roles", "name": "roles", "x": 640, "y": 0, "fields": [
+      { "id": "r_id", "name": "id", "type": "bigint unsigned", "pk": true, "nullable": false },
+      { "id": "r_name", "name": "name", "type": "varchar(50)", "unique": true, "nullable": false }
+    ] },
+    { "id": "user_roles", "name": "user_roles", "x": 320, "y": 20, "fields": [
+      { "id": "ur_user", "name": "user_id", "type": "bigint unsigned", "pk": true, "nullable": false, "references": { "entity": "users", "field": "u_id" } },
+      { "id": "ur_role", "name": "role_id", "type": "bigint unsigned", "pk": true, "nullable": false, "references": { "entity": "roles", "field": "r_id" } }
+    ] },
+    { "id": "sessions", "name": "sessions", "x": 0, "y": 260, "fields": [
+      { "id": "s_id", "name": "id", "type": "varchar(255)", "pk": true, "nullable": false },
+      { "id": "s_user", "name": "user_id", "type": "bigint unsigned", "nullable": true, "references": { "entity": "users", "field": "u_id" } },
+      { "id": "s_activity", "name": "last_activity", "type": "int", "nullable": false }
+    ], "indexes": [ { "id": "idx1", "fields": ["s_user"] } ] }
+  ],
+  "relationships": [
+    { "id": "rel1", "name": "has", "from": { "entity": "user_roles", "field": "ur_user", "cardinality": "many" }, "to": { "entity": "users", "field": "u_id", "cardinality": "one" } },
+    { "id": "rel2", "name": "grants", "from": { "entity": "user_roles", "field": "ur_role", "cardinality": "many" }, "to": { "entity": "roles", "field": "r_id", "cardinality": "one" } },
+    { "id": "rel3", "name": "owns", "from": { "entity": "sessions", "field": "s_user", "cardinality": "many", "optional": true }, "to": { "entity": "users", "field": "u_id", "cardinality": "one" } },
+    { "id": "rel4", "name": "invited", "from": { "entity": "users", "field": "u_invited", "cardinality": "many", "optional": true }, "to": { "entity": "users", "field": "u_id", "cardinality": "one", "optional": true } }
+  ]
+}
