@@ -11,6 +11,8 @@
  * runs with Node.js alone.
  */
 
+import { needsPrefix, TEXT_PREFIX } from "./erd-sql.mjs";
+
 export const FORMAT_VERSION = 1;
 
 export const STATUSES = ["draft", "proposed", "approved", "implemented", "outdated", "archived"];
@@ -95,7 +97,17 @@ export const SCHEMAS = {
             },
             indexes: {
               type: "array",
-              items: { type: "object", required: ["id", "fields"], properties: { id, name: { type: "string" }, fields: { type: "array", items: id }, unique: { type: "boolean" } } },
+              description: "Indexes on this entity. Exported to MySQL DDL as KEY, UNIQUE KEY or FULLTEXT KEY.",
+              items: {
+                type: "object", required: ["id", "fields"],
+                properties: {
+                  id, name: { type: "string", description: "Index name in SQL; generated from the table and columns when empty." },
+                  fields: { type: "array", items: id, description: "Field ids, in index column order." },
+                  unique: { type: "boolean" },
+                  type: { type: "string", enum: ["index", "fulltext"], description: "\"fulltext\" for a MySQL FULLTEXT index; ordinary otherwise." },
+                  note: { type: "string" },
+                },
+              },
             },
           },
         },
@@ -192,6 +204,7 @@ export function checkSemantics(type, data) {
         if (fnames.has(fl)) out.push({ severity: "error", message: `Entity "${en.name}" has two fields named "${f.name}".`, target: en.id });
         fnames.add(fl);
       }
+      checkIndexes(en, out);
       if (!(en.fields || []).some((f) => f.pk)) out.push({ severity: "info", message: `Entity "${en.name}" has no primary key yet.`, target: en.id });
     }
     for (const en of data.entities || []) {
@@ -213,4 +226,43 @@ export function checkSemantics(type, data) {
     }
   }
   return out;
+}
+
+/**
+ * Checks for one entity's indexes, added to `out` as problems.
+ * Errors block agent edits (see rejectNewErrors in workspace.mjs); warnings and
+ * info are advice shown in the editor and the Problems panel.
+ *   - error: an index lists a field the entity does not have
+ *   - error: two indexes share a name (MySQL names are unique per table), or one is named PRIMARY
+ *   - warning: an index has no fields, or lists the same field twice
+ *   - warning: a full-text index is also marked unique (MySQL has no unique full-text index)
+ *   - info: an index repeats the primary key or another index, or indexes a TEXT/BLOB
+ *     column (the DDL export then uses a prefix length)
+ */
+function checkIndexes(en, out) {
+  const fields = new Map((en.fields || []).map((f) => [f.id, f]));
+  const names = new Set();
+  const seen = new Map();
+  const pkKey = (en.fields || []).filter((f) => f.pk).map((f) => f.id).join(",");
+  for (const ix of en.indexes || []) {
+    const label = ix.name || `(${(ix.fields || []).map((fid) => fields.get(fid)?.name ?? fid).join(", ")})`;
+    const where = `Index ${label} on "${en.name}"`;
+    const list = ix.fields || [];
+    if (!list.length) out.push({ severity: "warning", message: `${where} has no fields.`, target: en.id });
+    for (const fid of list) if (!fields.has(fid)) out.push({ severity: "error", message: `${where} lists missing field "${fid}".`, target: en.id });
+    if (new Set(list).size !== list.length) out.push({ severity: "warning", message: `${where} lists the same field twice.`, target: en.id });
+    if (ix.name) {
+      const lower = ix.name.trim().toLowerCase();
+      if (lower === "primary") out.push({ severity: "error", message: `${where}: "PRIMARY" is reserved for the primary key.`, target: en.id });
+      else if (names.has(lower)) out.push({ severity: "error", message: `Entity "${en.name}" has two indexes named "${ix.name}".`, target: en.id });
+      names.add(lower);
+    }
+    if (ix.type === "fulltext" && ix.unique) out.push({ severity: "warning", message: `${where} is full-text and unique; MySQL has no unique full-text index.`, target: en.id });
+    const key = `${ix.type === "fulltext" ? "ft" : "bt"}:${list.join(",")}`;
+    if (list.length && ix.type !== "fulltext" && list.join(",") === pkKey) out.push({ severity: "info", message: `${where} repeats the primary key.`, target: en.id });
+    else if (list.length && seen.has(key)) out.push({ severity: "info", message: `${where} repeats index ${seen.get(key)}.`, target: en.id });
+    if (list.length && !seen.has(key)) seen.set(key, label);
+    if (ix.type !== "fulltext" && list.some((fid) => needsPrefix(fields.get(fid)?.type)))
+      out.push({ severity: "info", message: `${where} includes a TEXT/BLOB column; the MySQL export indexes its first ${TEXT_PREFIX} characters.`, target: en.id });
+  }
 }

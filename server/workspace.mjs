@@ -589,7 +589,8 @@ export class Workspace {
    *   { op: "set", key, value }                       top-level field (title, description, status ...)
    *   { op: "add", collection, value }                 append; id generated when missing
    *   { op: "update", collection, id, set }            shallow merge; a null value removes that key
-   *   { op: "remove", collection, id }                 remove; connected edges/relationships go too
+   *   { op: "remove", collection, id }                 remove; connected edges/relationships go too,
+   *                                                    and a removed field leaves its entity's indexes
    * collection: "nodes", "edges", "entities", "relationships",
    *             "entities/<entityId>/fields", "entities/<entityId>/indexes".
    * Returns the updated item and the ids created by "add" ops.
@@ -651,6 +652,11 @@ export class Workspace {
           for (const n of data.nodes) if (n.parent === removedId) delete n.parent;
         }
         if (name === "entities") data.relationships = (data.relationships || []).filter((r) => r.from?.entity !== removedId && r.to?.entity !== removedId);
+        // A removed field also leaves every index of its entity; indexes left empty go too.
+        if (name === "fields") {
+          const en = (data.entities || []).find((x) => x.fields === list);
+          if (en?.indexes) en.indexes = en.indexes.map((ix) => ({ ...ix, fields: (ix.fields || []).filter((f) => f !== removedId) })).filter((ix) => ix.fields.length);
+        }
       } else {
         throw new JdcError("INVALID_INPUT", `Unknown op "${op.op}". Use set, add, update or remove.`);
       }
