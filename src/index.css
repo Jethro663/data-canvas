@@ -374,6 +374,14 @@ kbd { background: var(--input); border: 1px solid var(--border); border-radius: 
 .pad { padding: 8px 12px; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
+/* ERD index editor: ordered column list inside an index card */
+.index-cols { list-style: none; margin: 4px 0 0; padding: 0; font-size: 12px; }
+.index-cols li { display: flex; align-items: center; gap: 4px; padding: 1px 2px; border-radius: 3px; }
+.index-cols li:nth-child(even) { background: rgba(127,127,127,.06); }
+.index-cols li.missing { color: var(--err); }
+.index-cols li .grow { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.index-cols li .icon-btn { display: inline-grid; }
+.index-cols li .icon-btn:disabled { opacity: .35; cursor: default; }
 
 /* ---------- workspace graph view (editors/GraphView.tsx) ---------- */
 .graph-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }

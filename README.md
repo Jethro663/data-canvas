@@ -25,7 +25,7 @@ While it runs, coding agents such as Claude Code or Codex can read, search, crea
 | --- | --- |
 | Documents | Markdown files with **Read**, **Source** (code editor), **Split** (source + live preview) and **Write** (Word-like rich text with toolbar, tables, checklists and images) modes. Type, status and tags live in the file's frontmatter. Outline, `[[item-id]]` links and Markdown links between items. Templates for requirements, decisions, API specs, test plans, UI plans, meeting notes and glossaries. |
 | System design boards | Drag-and-drop canvas: services, databases, clients, queues, storage, external systems, actors, decisions, notes, groups and trust boundaries. Labelled connectors, alignment, undo/redo, copy/paste between boards, templates, and cards that link to documents. A keyboard object list (Alt+O) lets you select, rename, connect and delete without a mouse. Export PNG, SVG or Mermaid. |
-| ERDs | Entities with typed fields, primary/unique/not-null flags and foreign keys. Draw a relationship by dragging between fields; crow's-foot notation; one-to-one, one-to-many and many-to-many (with a "create join table" helper). Problems list (missing primary key, broken references). Export MySQL DDL, Mermaid, a Markdown document, PNG or SVG. |
+| ERDs | Entities with typed fields, primary/unique/not-null flags and foreign keys. Draw a relationship by dragging between fields; crow's-foot notation; one-to-one, one-to-many and many-to-many (with a "create join table" helper). Indexes (ordinary, unique, full-text) with ordered columns. Problems list (missing primary key, broken references, bad indexes). Export MySQL DDL (also `jdc item sql <erd>`), Mermaid, a Markdown document, PNG or SVG. |
 | VS Code shell | Explorer with drag-and-drop, quick open (`Ctrl+P`), command palette (`Ctrl+Shift+P`), search (`Ctrl+Shift+F`), tabs, split editor (`Ctrl+\`), links, problems, history and trash panels, dark and light themes. |
 | Workspace graph | One canvas showing every document, board and ERD and how they link: typed links from `links.json` plus `[[id]]` mentions, Markdown links and board cards. Filter by type, focus on one item to see what it touches (1 to 3 links away), spot broken links and unlinked items, double-click to open. Export PNG or SVG. |
 | Safety | Every overwrite keeps the previous version in `.jdc/history/`; deletes go to `.jdc/trash/`. If a file changes on disk while you have unsaved edits, you choose: compare, load theirs or keep yours. |
@@ -86,6 +86,7 @@ jdc item get doc-signin01                       # content, revision ("rev"), lin
 jdc item create --type doc --title "Reset flow" --kind requirement
 jdc item meta doc-signin01 --status approved
 jdc item patch board-signin01 --if-revision <rev> --ops '[{"op":"add","collection":"nodes","value":{"kind":"queue","label":"Email queue"}}]'
+jdc item sql erd-identity01 > identity.sql      # MySQL DDL, indexes included
 jdc link add doc-test01 tests doc-signin01
 jdc graph --focus doc-signin01 --depth 2         # everything within two links of the requirement
 jdc problems

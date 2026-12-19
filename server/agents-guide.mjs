@@ -18,7 +18,7 @@ People edit it in the J-D-C app; coding agents may read and change it too.
 | \`jdc.json\` | Workspace manifest. Do not change \`id\` or \`formatVersion\`. |
 | \`docs/*.md\` | Documents. Frontmatter: \`id\`, \`title\`, \`type\` (doc, requirement, decision, api, test-plan, ui-plan, note, glossary, meeting), \`status\` (draft, proposed, approved, implemented, outdated, archived), \`tags\`. |
 | \`boards/*.board.json\` | System design canvases: \`nodes\` (id, kind, label, x, y, width?, height?, parent?, ref?) and \`edges\` (id, from, to, label?). |
-| \`models/*.erd.json\` | ERDs: \`entities\` (id, name, fields[], x, y) with fields (id, name, type, pk, nullable, unique, default, references{entity, field}) and \`relationships\` (from/to: entity, field?, cardinality one|many, optional). |
+| \`models/*.erd.json\` | ERDs: \`entities\` (id, name, fields[], x, y) with fields (id, name, type, pk, nullable, unique, default, references{entity, field}), optional \`indexes\` (id, name?, fields[] = field ids in column order, unique?, type? "fulltext") and \`relationships\` (from/to: entity, field?, cardinality one|many, optional). |
 | \`links.json\` | Typed links between item ids: requires, depends_on, implements, documents, tests, uses, references, decided_by, related_to. |
 | \`assets/\` | Images used by documents. |
 | \`.jdc/\` | App data: history/ (previous versions), trash/ (deleted files). Do not edit. |
@@ -48,7 +48,9 @@ ${cliCommand} schema get board
 
 Patch ops for boards and ERDs: \`set\` {key, value}; \`add\` {collection, value};
 \`update\` {collection, id, set}; \`remove\` {collection, id}. Collections:
-\`nodes\`, \`edges\`, \`entities\`, \`relationships\`, \`entities/<entityId>/fields\`.
+\`nodes\`, \`edges\`, \`entities\`, \`relationships\`, \`entities/<entityId>/fields\`,
+\`entities/<entityId>/indexes\`. Removing a field also removes it from its entity's indexes.
+\`${cliCommand} item sql <erd-id>\` prints MySQL DDL for an ERD, indexes included.
 
 If the app is closed (\`APP_UNAVAILABLE\`), you may edit the files directly.
 You may also edit files directly while it runs; the app reloads them live.

@@ -14,6 +14,7 @@
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { erdToMysql } from "../server/erd-sql.mjs";
 
 const RUNTIME_FILE = path.join(process.env.JDC_RUNTIME_DIR || path.join(os.tmpdir(), `jdc-${os.userInfo().username}`), "runtime.json");
 
@@ -33,6 +34,7 @@ const HELP = `jdc — work with the running J-D-C app (all output is JSON)
   jdc item patch <id> [--if-revision R] (--ops JSON | --ops-file F)
   jdc item delete <id> [--if-revision R] [--force]
   jdc item history <id> | jdc item restore <id> <version>
+  jdc item sql <erd-id|path>                   MySQL DDL for an ERD (tables, keys, indexes); prints SQL, not JSON
 
   jdc search <query> [--type T] [--limit N]
   jdc link list | jdc link add <from> <type> <to> [--note N] | jdc link remove <link-id>
@@ -48,7 +50,8 @@ Use "-" as a file name to read from stdin. Patch ops:
   {"op":"set","key":"title","value":"..."}
   {"op":"add","collection":"nodes","value":{"kind":"service","label":"API","x":100,"y":80}}
   {"op":"update","collection":"entities/<entityId>/fields","id":"<fieldId>","set":{"nullable":false}}
-  {"op":"remove","collection":"edges","id":"<edgeId>"}`;
+  {"op":"remove","collection":"edges","id":"<edgeId>"}
+  {"op":"add","collection":"entities/<entityId>/indexes","value":{"name":"users_email_idx","fields":["<fieldId>"],"unique":true}}`;
 
 function parseArgs(argv) {
   const pos = [];
@@ -157,6 +160,13 @@ async function main() {
         return out(await api("POST", `/api/items/${enc(id)}/patch`, { ifRevision: typeof opts["if-revision"] === "string" ? opts["if-revision"] : undefined, ops: Array.isArray(ops) ? ops : [ops] }));
       }
       if (sub === "delete") { need(); return out(await api("DELETE", `/api/items/${enc(id)}?${typeof opts["if-revision"] === "string" ? `ifRevision=${enc(opts["if-revision"])}&` : ""}${opts.force ? "force=1" : ""}`)); }
+      if (sub === "sql") {
+        need();
+        const item = await api("GET", `/api/items/${enc(id)}`);
+        if (item.type !== "erd") fail("INVALID_INPUT", `"${id}" is a ${item.type}, not an ERD.`);
+        process.stdout.write(erdToMysql(item.data, item.path));
+        return;
+      }
       if (sub === "history") { need(); return out(await api("GET", `/api/items/${enc(id)}/history${rest[1] ? `?version=${enc(rest[1])}` : ""}`)); }
       if (sub === "restore") { need(); if (!rest[1]) fail("INVALID_INPUT", "Usage: jdc item restore <id> <version>"); return out(await api("POST", `/api/items/${enc(id)}/restore`, { version: rest[1] })); }
       return fail("INVALID_INPUT", `Unknown item command "${sub}". Run jdc help.`);

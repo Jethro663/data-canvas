@@ -118,7 +118,7 @@ The design and code are original. Third-party libraries are listed in section 5.
 | Draw a relationship by dragging from one field to another (sets the foreign key) | Built | Many-to-one by default |
 | Crow's-foot notation, cardinality and optionality on both ends, self-relations | Built | |
 | Many-to-many with a "create join table" helper; composite primary keys | Built | |
-| Indexes | Partial | Stored in the file and exported; no editor UI yet |
+| Indexes: ordinary, unique and full-text, with ordered columns | Built | Edited in the entity inspector; checked (missing fields, duplicate names, repeats); exported to MySQL DDL, also via `jdc item sql` |
 | Checks: duplicate names, missing primary key, broken references, many-to-many warning | Built | Shown in the editor and the Problems panel |
 | Auto-arrange, undo/redo, autosave | Built | |
 | Export MySQL DDL, Mermaid erDiagram, a Markdown document, PNG, SVG | Built | DDL is a starting point, not a migration |
@@ -322,7 +322,7 @@ Phases 0 to 4 of the original plan are covered by version 0.1.0, in the web-app 
 1. Run on Windows and macOS and fix what breaks.
 2. Have Claude Code and Codex run the end-to-end agent scenario themselves; record the results.
 3. Board: lock, distribute and layer order (copy/paste and the object list are done).
-4. ERD: an index editor and SQL import.
+4. ERD: SQL import (the index editor is done).
 5. ~~Workspace graph view~~ (done) and a traceability report.
 
 ### Later
@@ -337,7 +337,7 @@ Phases 0 to 4 of the original plan are covered by version 0.1.0, in the web-app 
 
 | Layer | What exists |
 |---|---|
-| Service tests (`npm test`) | 13 tests: create and search, stale revision refused, patch validation and cascade, protected delete and trash, history on overwrite, frontmatter round trip, workspace graph (links, mentions, board cards, broken targets, focus depth), and board copy/paste rules (`tests/board-clipboard.test.mjs`) |
+| Service tests (`npm test`) | 17 tests: create and search, stale revision refused, patch validation and cascade, protected delete and trash, history on overwrite, frontmatter round trip, workspace graph (links, mentions, board cards, broken targets, focus depth), board copy/paste rules (`tests/board-clipboard.test.mjs`), and ERD index DDL export, checks and field-removal cascade (`tests/erd-indexes.test.mjs`) |
 | Type check and build (`npm run build`) | Passes |
 | Lint (`npm run lint`) | No errors; style warnings remain |
 | Browser test | Run by hand against the sample workspace: documents in all modes, board, ERD, agent edits, conflict banner, access switch, light theme |
@@ -373,5 +373,5 @@ Still to add: UI component tests, an automated browser test, Windows/macOS runs,
 1. Run `start.bat` and the CLI on Windows.
 2. Ask Claude Code to follow `AGENTS.md` on the sample workspace and record the commands and results.
 3. Add board lock, distribute and layer order.
-4. Add an ERD index editor.
+4. ~~Add an ERD index editor.~~ Done.
 5. ~~Add a workspace graph panel.~~ Done: graph tab, impact focus and `jdc graph`. Next: a traceability report.
