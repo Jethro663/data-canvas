@@ -11,6 +11,15 @@
  * become document cards linked by id), connect nodes from their edge handles,
  * double-click to rename, drag a node into a group/boundary to nest it.
  * Changes autosave; Ctrl+Z / Ctrl+Shift+Z undo and redo.
+ *
+ * Copy/paste: Ctrl+C / Ctrl+X / Ctrl+V copy, cut and paste the selected
+ * shapes (with anything nested in them and the connections between them) as
+ * JSON text, so they can go to another board or tab. Rules live in
+ * boardClipboard.mjs. Pasting plain text adds a note.
+ *
+ * Object list (toolbar "Objects", Alt+O): a keyboard and screen-reader
+ * alternative to the canvas that lists every shape and connection and lets you
+ * select, rename, connect and delete without a mouse.
  */
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -25,6 +34,7 @@ import { ConflictBanner, DeletedBanner } from './Conflict'
 import { useUndo, useDebounced, exportDiagram, download } from './flowShared'
 import { Icon } from '../icons'
 import { BOARD_TEMPLATES } from '../templates'
+import { copySelection, parseClipboard, pasteNodes, payloadBounds, type BoardClipboard } from './boardClipboard.mjs'
 
 type BNode = { id: string; kind: string; label?: string; text?: string; x: number; y: number; width?: number; height?: number; parent?: string; ref?: string; color?: string; [k: string]: unknown }
 type BEdge = { id: string; from: string; to: string; label?: string; style?: 'solid' | 'dashed'; arrow?: 'end' | 'both' | 'none'; fromHandle?: string; toHandle?: string; [k: string]: unknown }
@@ -55,6 +65,13 @@ const PRO = { hideAttribution: true }
 const EDGE_DEFAULTS = { type: 'smoothstep' }
 
 const newId = (p: string) => `${p}-${Math.random().toString(36).slice(2, 10)}`
+/** True when a key or clipboard event comes from a text field, which keeps its normal behaviour. */
+const isTyping = (t: EventTarget | null) => !!(t as HTMLElement | null)?.closest?.('input,textarea,select,[contenteditable="true"]')
+/** How far each repeated paste on the same board moves, so copies don't stack exactly on top of each other. */
+const PASTE_STEP = 30
+/** Longest plain text that pasting turns into a note. */
+const MAX_PASTED_TEXT = 2000
+const LIST_PREF = 'jdc.board.objectList'
 
 /** Parents must come before their children for React Flow. */
 function orderByParent(list: BNode[]) {
@@ -95,6 +112,10 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
   const undo = useUndo<Board>()
   const wrapRef = useRef<HTMLDivElement>(null)
   const fitted = useRef(false)
+  const [showList, setShowList] = useState(() => localStorage.getItem(LIST_PREF) === '1')
+  const listRef = useRef<HTMLUListElement>(null)
+  // Which clipboard text was pasted last and how many times, for the paste offset.
+  const pasteCount = useRef<{ text: string; n: number }>({ text: '', n: 0 })
 
   const toData = useCallback((): Board => ({
     ...meta,
@@ -208,9 +229,12 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
     return best
   }, [nodes, absPos])
 
+  /** Canvas coordinates of the middle of the visible area. */
+  const viewCenter = useCallback(() => rf.screenToFlowPosition({ x: (wrapRef.current?.getBoundingClientRect().left ?? 0) + (wrapRef.current?.clientWidth ?? 600) / 2, y: (wrapRef.current?.getBoundingClientRect().top ?? 0) + (wrapRef.current?.clientHeight ?? 400) / 2 }), [rf])
+
   const addNode = useCallback((kind: string, at?: { x: number; y: number }, extra: Partial<BNode> = {}) => {
     const s = SIZE[kind] ?? SIZE.box
-    const center = at ?? rf.screenToFlowPosition({ x: (wrapRef.current?.getBoundingClientRect().left ?? 0) + (wrapRef.current?.clientWidth ?? 600) / 2, y: (wrapRef.current?.getBoundingClientRect().top ?? 0) + (wrapRef.current?.clientHeight ?? 400) / 2 })
+    const center = at ?? viewCenter()
     let x = center.x - s.w / 2, y = center.y - s.h / 2
     const parent = CONTAINERS.has(kind) ? null : containerAt(center)
     if (parent) { const p = absPos(parent.id); x -= p.x; y -= p.y }
@@ -222,7 +246,7 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
       return CONTAINERS.has(kind) ? [next[next.length - 1], ...next.slice(0, -1)] : next
     })
     commit()
-  }, [rf, nodes, setNodes, commit, containerAt, absPos])
+  }, [nodes, setNodes, commit, containerAt, absPos, viewCenter])
 
   // Re-parent a node when it is dropped into / out of a group or boundary.
   const onNodeDragStop = useCallback((_e: unknown, node: RFNode) => {
@@ -304,6 +328,79 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
     setTimeout(() => rf.fitView({ duration: 300 }), 50)
   }
 
+  // ---- copy / paste (clipboard events reach this board when focus is inside it)
+  const readOnly = !!item?.errors.length
+  const onCopyOrCut = (e: React.ClipboardEvent, cut: boolean) => {
+    if (isTyping(e.target) || !sel.nodes.length) return
+    const clip = copySelection(toData(), sel.nodes)
+    if (!clip) return
+    e.preventDefault()
+    const text = JSON.stringify(clip, null, 2)
+    e.clipboardData.setData('text/plain', text)
+    // After a cut the first paste lands in place; after a copy it is offset.
+    pasteCount.current = { text, n: cut ? -1 : 0 }
+    const what = `${clip.nodes.length} shape${clip.nodes.length === 1 ? '' : 's'}`
+    if (cut && !readOnly) { rf.deleteElements({ nodes: sel.nodes.map((id) => ({ id })) }); app.toast(`Cut ${what}.`, 'info') }
+    else app.toast(`Copied ${what}.`, 'info')
+  }
+
+  const onPaste = (e: React.ClipboardEvent) => {
+    if (isTyping(e.target) || readOnly) return
+    const text = e.clipboardData.getData('text/plain')
+    const clip = parseClipboard(text) as BoardClipboard<BNode, BEdge> | null
+    if (!clip) {
+      const plain = text.trim()
+      if (plain) { e.preventDefault(); addNode('note', undefined, { label: plain.slice(0, MAX_PASTED_TEXT) }) }
+      return
+    }
+    e.preventDefault()
+    let offset: { x: number; y: number }
+    if (clip.source && clip.source === meta.id) {
+      const n = pasteCount.current.text === text ? pasteCount.current.n + 1 : 1
+      pasteCount.current = { text, n }
+      offset = { x: PASTE_STEP * n, y: PASTE_STEP * n }
+    } else {
+      // From another board: centre the pasted shapes in the current view.
+      const b = payloadBounds(clip), c = viewCenter()
+      offset = { x: c.x - (b.x + b.width / 2), y: c.y - (b.y + b.height / 2) }
+    }
+    const pasted = pasteNodes(clip, { offset, newId, takenIds: new Set(nodes.map((n) => n.id)) })
+    const ids = new Set([...nodes.map((n) => n.id), ...pasted.nodes.map((n) => n.id)])
+    const added = orderByParent(pasted.nodes).map((n) => ({ ...toRFNode(n, ids), selected: !n.parent }))
+    setNodes((cur) => [...cur.map((n) => ({ ...n, selected: false })), ...added])
+    setEdges((cur) => [...cur.map((x) => ({ ...x, selected: false })), ...pasted.edges.map(toRFEdge)])
+    commit()
+    app.toast(`Pasted ${pasted.nodes.length} shape${pasted.nodes.length === 1 ? '' : 's'}.`, 'info')
+  }
+
+  // ---- selection from the object list
+  /** Select one shape or connection (or add/remove a shape with `toggle`), and bring a shape into view. */
+  const selectObject = (kind: 'node' | 'edge', id: string, toggle = false) => {
+    const nextNodes = kind === 'node' ? (toggle ? (sel.nodes.includes(id) ? sel.nodes.filter((x) => x !== id) : [...sel.nodes, id]) : [id]) : []
+    setNodes((ns) => ns.map((n) => ({ ...n, selected: nextNodes.includes(n.id) })))
+    setEdges((es) => es.map((x) => ({ ...x, selected: kind === 'edge' && x.id === id })))
+    setSel({ nodes: nextNodes, edges: kind === 'edge' ? [id] : [] })
+    const n = kind === 'node' ? nodes.find((x) => x.id === id) : nodes.find((x) => x.id === edges.find((ed) => ed.id === id)?.source)
+    if (n) { const p = absPos(n.id); rf.setCenter(p.x + (n.width ?? 0) / 2, p.y + (n.height ?? 0) / 2, { zoom: rf.getZoom() }) }
+  }
+  const selectAll = () => {
+    setNodes((ns) => ns.map((n) => ({ ...n, selected: true })))
+    setEdges((es) => es.map((x) => ({ ...x, selected: false })))
+  }
+  const connect = (from: string, to: string, label: string) => {
+    const raw: BEdge = { id: newId('e'), from, to, ...(label ? { label } : {}) }
+    setEdges((es) => [...es, toRFEdge(raw)])
+    commit()
+    const name = (id: string) => nodes.find((n) => n.id === id)?.data.raw.label || id
+    app.toast(`Connected ${name(from)} to ${name(to)}.`, 'info')
+  }
+  const toggleList = (focus: boolean) => {
+    const next = focus ? true : !showList
+    setShowList(next)
+    localStorage.setItem(LIST_PREF, next ? '1' : '0')
+    if (next && focus) setTimeout(() => listRef.current?.focus(), 0)
+  }
+
   const mermaid = () => {
     const d = toData()
     const shape = (n: BNode) => { const l = JSON.stringify(n.label || n.kind); return n.kind === 'database' ? `[(${l})]` : n.kind === 'decision' ? `{${l}}` : n.kind === 'actor' ? `([${l}])` : n.kind === 'queue' ? `[[${l}]]` : n.kind === 'external' ? `>${l}]` : `[${l}]` }
@@ -344,6 +441,8 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
     else if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicate() }
     else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); saver.flush() }
     else if (mod && e.key.toLowerCase() === 'g') { e.preventDefault(); groupSelection() }
+    else if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); selectAll() }
+    else if (e.altKey && e.key.toLowerCase() === 'o') { e.preventDefault(); toggleList(true) }
   }
 
   const onSelectionChange = useCallback(({ nodes: n, edges: e }: { nodes: RFNode[]; edges: RFEdge[] }) => {
@@ -358,7 +457,7 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
 
   return (
     <BoardCtx.Provider value={ctx}>
-      <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onKeyDown={onKeyDown}>
+      <div className="board-root" tabIndex={-1} onKeyDown={onKeyDown} onCopy={(e) => onCopyOrCut(e, false)} onCut={(e) => onCopyOrCut(e, true)} onPaste={onPaste}>
         {deleted && <DeletedBanner onRecreate={() => api.writeFile(tab.path, JSON.stringify(toData(), null, 2) + '\n')} />}
         {incoming && <ConflictBanner mine={JSON.stringify(toData(), null, 2)} theirs={JSON.stringify(incoming.data, null, 2)} onTheirs={acceptIncoming} onMine={() => { keepMine(); saver.schedule() }} />}
         {item.errors.length > 0 && <div className="banner err">This board file has errors and is shown read-only until fixed: {item.errors.join('; ')}</div>}
@@ -375,6 +474,8 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
           <button className="tb" title="Align top" onClick={() => align('top')} disabled={selectedNodes.length < 2}>⤒</button>
           <button className="tb" title="Center horizontally" onClick={() => align('hcenter')} disabled={selectedNodes.length < 2}>↔</button>
           <button className="tb" title="Center vertically" onClick={() => align('vcenter')} disabled={selectedNodes.length < 2}>↕</button>
+          <span className="sep" />
+          <button className={`tb${showList ? ' on' : ''}`} title="Object list (Alt+O): every shape and connection, usable from the keyboard" aria-pressed={showList} onClick={() => toggleList(false)}><Icon name="list" /> Objects</button>
           <label className="check small"><input type="checkbox" checked={snap} onChange={(e) => setSnap(e.target.checked)} /> Snap</label>
           <span className="grow" />
           <span className="muted small">{dirtyRef.current ? 'Saving…' : 'Saved'}</span>
@@ -387,6 +488,15 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
           <button className="tb" title="History" onClick={() => app.openPath(tab.path, { view: 'history' })}><Icon name="history" /></button>
         </div>
         <div className="canvas-wrap">
+          {showList && (
+            <ObjectList
+              listRef={listRef} nodes={nodes} edges={edges} sel={sel} readOnly={readOnly} titleOf={ctx.titleOf}
+              onSelect={selectObject} onRename={(id, label) => updateNode(id, { label })} onConnect={connect}
+              onDelete={(kind, id) => rf.deleteElements(kind === 'node' ? { nodes: [{ id }] } : { edges: [{ id }] })}
+              onEdit={() => (document.querySelector('.inspector textarea, .inspector input') as HTMLElement | null)?.focus()}
+              onClose={() => toggleList(false)}
+            />
+          )}
           <div className="canvas" ref={wrapRef} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' }} onDrop={onDrop}>
             <ReactFlow<RFNode, RFEdge>
               nodes={nodes} edges={edges} nodeTypes={nodeTypes}
@@ -406,7 +516,7 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
           </div>
           <aside className="inspector" aria-label="Inspector">
             {selectedNodes.length === 1 ? <NodeInspector node={selectedNodes[0]} update={updateNode} onDelete={() => { rf.deleteElements({ nodes: [{ id: selectedNodes[0].id }] }) }} />
-              : selectedNodes.length > 1 ? <div><h4>{selectedNodes.length} nodes selected</h4><div className="actions"><button className="btn secondary small" onClick={groupSelection}>Group</button><button className="btn secondary small" onClick={duplicate}>Duplicate</button><button className="btn danger small" onClick={() => rf.deleteElements({ nodes: selectedNodes.map((n) => ({ id: n.id })) })}>Delete</button></div></div>
+              : selectedNodes.length > 1 ? <div><h4>{selectedNodes.length} nodes selected</h4><div className="hint">Ctrl+C copies them with the connections between them; paste with Ctrl+V here or on another board.</div><div className="actions"><button className="btn secondary small" onClick={groupSelection}>Group</button><button className="btn secondary small" onClick={duplicate}>Duplicate</button><button className="btn danger small" onClick={() => rf.deleteElements({ nodes: selectedNodes.map((n) => ({ id: n.id })) })}>Delete</button></div></div>
               : selectedEdge ? <EdgeInspector edge={selectedEdge} update={updateEdge} onDelete={() => rf.deleteElements({ edges: [{ id: selectedEdge.id }] })} onReverse={() => { setEdges((es) => es.map((e) => (e.id === selectedEdge.id ? toRFEdge({ ...e.data!.raw, id: e.id, from: e.target, to: e.source, fromHandle: e.targetHandle ?? undefined, toHandle: e.sourceHandle ?? undefined }) : e))); commit() }} />
               : (
                 <div>
@@ -422,7 +532,7 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
                       </button>
                     ))}
                   </div>
-                  <div className="hint">Connect: drag from a node's edge dot to another node. Rename: double-click. Nest: drag a node into a group or boundary. Link a document: drag it from the Explorer onto the canvas. Delete: select and press Delete.</div>
+                  <div className="hint">Connect: drag from a node's edge dot to another node. Rename: double-click. Nest: drag a node into a group or boundary. Link a document: drag it from the Explorer onto the canvas. Delete: select and press Delete. Copy, cut and paste: Ctrl+C, Ctrl+X, Ctrl+V (works between boards). Keyboard only: open the object list with Alt+O.</div>
                   {item.problems.length > 0 && <><h4>Problems</h4><div className="problems-list">{item.problems.map((p, i) => <div key={i} className={`sev-${p.severity}`}><Icon name={p.severity} />{p.message}</div>)}</div></>}
                 </div>
               )}
@@ -502,5 +612,143 @@ function EdgeInspector({ edge, update, onDelete, onReverse }: { edge: RFEdge; up
       <div className="f"><label>Arrows</label><select className="input" value={raw.arrow ?? 'end'} onChange={(e) => update(edge.id, { arrow: e.target.value as 'end' })}><option value="end">To target</option><option value="both">Both ends</option><option value="none">None</option></select></div>
       <div className="actions"><button className="btn secondary small" onClick={onReverse}>Reverse</button><button className="btn danger small" onClick={onDelete}>Delete</button></div>
     </div>
+  )
+}
+
+// ---------------------------------------------------------------- object list
+/**
+ * Non-visual view of the board: every shape (indented under its group or
+ * boundary) and every connection, in one keyboard-operable list box.
+ *
+ * Keys in the list: Up/Down/Home/End move and select (the canvas scrolls to the
+ * shape), Space adds or removes a shape from the selection, Enter jumps to the
+ * inspector to edit, F2 renames, Delete removes. Ctrl+C/X/V work as on the
+ * canvas. The form under the list connects two shapes without dragging.
+ */
+type Row = { key: string; kind: 'node' | 'edge'; id: string; depth: number; text: string; detail: string }
+
+function ObjectList(props: {
+  listRef: React.RefObject<HTMLUListElement | null>; nodes: RFNode[]; edges: RFEdge[]; sel: { nodes: string[]; edges: string[] }; readOnly: boolean
+  titleOf: (id: string) => string | undefined
+  onSelect: (kind: 'node' | 'edge', id: string, toggle?: boolean) => void; onRename: (id: string, label: string) => void
+  onConnect: (from: string, to: string, label: string) => void; onDelete: (kind: 'node' | 'edge', id: string) => void
+  onEdit: () => void; onClose: () => void
+}) {
+  const { nodes, edges, sel, readOnly, titleOf } = props
+  const nameOf = useCallback((n: RFNode | undefined) => (n ? n.data.raw.label || (n.data.raw.ref ? titleOf(n.data.raw.ref) : '') || `Unnamed ${n.data.raw.kind}` : '(missing)'), [titleOf])
+
+  const { shapeRows, edgeRows } = useMemo(() => {
+    const byParent = new Map<string, RFNode[]>()
+    const ids = new Set(nodes.map((n) => n.id))
+    for (const n of nodes) { const p = n.parentId && ids.has(n.parentId) ? n.parentId : ''; byParent.set(p, [...(byParent.get(p) ?? []), n]) }
+    const shapeRows: Row[] = []
+    const walk = (parent: string, depth: number, seen: Set<string>) => {
+      for (const n of byParent.get(parent) ?? []) {
+        if (seen.has(n.id)) continue
+        seen.add(n.id)
+        const inside = depth ? `, inside ${nameOf(nodes.find((x) => x.id === parent))}` : ''
+        shapeRows.push({ key: `n:${n.id}`, kind: 'node', id: n.id, depth, text: nameOf(n), detail: `${n.data.raw.kind}${inside}` })
+        walk(n.id, depth + 1, seen)
+      }
+    }
+    walk('', 0, new Set())
+    const edgeRows: Row[] = edges.map((e) => {
+      const raw = e.data?.raw
+      const from = nameOf(nodes.find((n) => n.id === e.source)), to = nameOf(nodes.find((n) => n.id === e.target))
+      const arrow = raw?.arrow === 'both' ? '↔' : raw?.arrow === 'none' ? '—' : '→'
+      return { key: `e:${e.id}`, kind: 'edge', id: e.id, depth: 0, text: `${from} ${arrow} ${to}`, detail: [raw?.label, raw?.style === 'dashed' ? 'dashed' : ''].filter(Boolean).join(', ') || 'connection' }
+    })
+    return { shapeRows, edgeRows }
+  }, [nodes, edges, nameOf])
+  const rows = useMemo(() => [...shapeRows, ...edgeRows], [shapeRows, edgeRows])
+
+  const isSelected = (r: Row) => (r.kind === 'node' ? sel.nodes.includes(r.id) : sel.edges.includes(r.id))
+  const [activeKey, setActiveKey] = useState<string | null>(null)
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const [draft, setDraft] = useState('')
+  const [from, setFrom] = useState('')
+  const [to, setTo] = useState('')
+  const [label, setLabel] = useState('')
+  // When the selection changes (on the canvas or here), move the active row to it,
+  // and prefill the connect form when exactly two shapes are selected.
+  const [seenSel, setSeenSel] = useState(sel)
+  if (seenSel !== sel) {
+    setSeenSel(sel)
+    const k = sel.nodes.length ? `n:${sel.nodes[sel.nodes.length - 1]}` : sel.edges.length ? `e:${sel.edges[0]}` : null
+    if (k) setActiveKey(k)
+    if (sel.nodes.length === 2) { setFrom(sel.nodes[0]); setTo(sel.nodes[1]) }
+  }
+  const active = Math.max(0, rows.findIndex((r) => r.key === activeKey))
+  const current = rows[active]
+  useEffect(() => { if (current) document.getElementById(`obj-${current.key}`)?.scrollIntoView({ block: 'nearest' }) }, [current])
+
+  const move = (i: number) => { if (!rows.length) return; const next = rows[Math.max(0, Math.min(rows.length - 1, i))]; setActiveKey(next.key); props.onSelect(next.kind, next.id) }
+  const onKey = (e: React.KeyboardEvent) => {
+    if (renaming || e.ctrlKey || e.metaKey || e.altKey) return
+    const r = current
+    if (e.key === 'ArrowDown') { e.preventDefault(); move(active + 1) }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); move(active - 1) }
+    else if (e.key === 'Home') { e.preventDefault(); move(0) }
+    else if (e.key === 'End') { e.preventDefault(); move(rows.length - 1) }
+    else if (!r) return
+    else if (e.key === ' ') { e.preventDefault(); props.onSelect(r.kind, r.id, r.kind === 'node') }
+    else if (e.key === 'Enter') { e.preventDefault(); if (!isSelected(r)) props.onSelect(r.kind, r.id); setTimeout(props.onEdit, 0) }
+    else if (e.key === 'F2' && r.kind === 'node' && !readOnly) { e.preventDefault(); setDraft(nodes.find((n) => n.id === r.id)?.data.raw.label ?? ''); setRenaming(r.id) }
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && !readOnly) {
+      e.preventDefault()
+      // Keep focus on a neighbouring row once this one is gone.
+      setActiveKey((rows[active + 1] ?? rows[active - 1])?.key ?? null)
+      props.onDelete(r.kind, r.id)
+    }
+    else if (e.key === 'Escape') { e.preventDefault(); props.onClose() }
+    else return
+    e.stopPropagation()
+  }
+  const finishRename = (save: boolean) => {
+    if (save && renaming) props.onRename(renaming, draft)
+    setRenaming(null)
+    setTimeout(() => props.listRef.current?.focus(), 0)
+  }
+
+  const renderRow = (r: Row) => {
+    const i = rows.indexOf(r)
+    return (
+      <li key={r.key} id={`obj-${r.key}`} role="option" aria-selected={isSelected(r)} className={`${isSelected(r) ? 'sel ' : ''}${i === active ? 'active' : ''}`} style={{ paddingLeft: 10 + r.depth * 14 }}
+        onClick={(e) => { setActiveKey(r.key); props.onSelect(r.kind, r.id, (e.ctrlKey || e.metaKey || e.shiftKey) && r.kind === 'node'); props.listRef.current?.focus() }}>
+        {renaming === r.id
+          ? <input className="input" autoFocus aria-label="New label" value={draft} onFocus={(e) => e.target.select()} onChange={(e) => setDraft(e.target.value)} onBlur={() => finishRename(true)} onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); finishRename(true) } if (e.key === 'Escape') { e.preventDefault(); finishRename(false) } }} />
+          : <><span className="t">{r.text}</span> <span className="d">{r.detail}</span></>}
+      </li>
+    )
+  }
+
+  // Connect form: defaults to the first two selected shapes, when there are two.
+  const shapeOpts = shapeRows.map((r) => <option key={r.id} value={r.id}>{'  '.repeat(r.depth)}{r.text} ({r.detail.split(',')[0]})</option>)
+  const valid = !!from && !!to && from !== to && nodes.some((n) => n.id === from) && nodes.some((n) => n.id === to)
+
+  return (
+    <aside className="objlist" aria-label="Object list">
+      <h4>Objects <span className="muted" style={{ textTransform: 'none' }}>{shapeRows.length} shapes, {edgeRows.length} connections</span>
+        <button className="tb" title="Close object list" aria-label="Close object list" onClick={props.onClose}>×</button></h4>
+      <ul ref={props.listRef} role="listbox" aria-multiselectable="true" aria-label="Shapes and connections" tabIndex={0}
+        aria-activedescendant={current ? `obj-${current.key}` : undefined} onKeyDown={onKey}>
+        {!rows.length && <li className="empty-row">This board is empty. Add a shape from the inspector.</li>}
+        {shapeRows.length > 0 && <li role="presentation" className="grp">Shapes</li>}
+        {shapeRows.map(renderRow)}
+        {edgeRows.length > 0 && <li role="presentation" className="grp">Connections</li>}
+        {edgeRows.map(renderRow)}
+      </ul>
+      <div className="hint">Arrows move, Space adds to the selection, Enter edits, F2 renames, Delete removes, Ctrl+C / Ctrl+V copy and paste, Esc closes.</div>
+      {!readOnly && shapeRows.length > 1 && (
+        <form className="connect" aria-label="Connect two shapes" onSubmit={(e) => { e.preventDefault(); if (valid) { props.onConnect(from, to, label.trim()); setLabel('') } }}>
+          <h4>Connect</h4>
+          <div className="f"><label htmlFor="obj-from">From</label><select id="obj-from" className="input" value={from} onChange={(e) => setFrom(e.target.value)}><option value="">Choose a shape…</option>{shapeOpts}</select></div>
+          <div className="f"><label htmlFor="obj-to">To</label><select id="obj-to" className="input" value={to} onChange={(e) => setTo(e.target.value)}><option value="">Choose a shape…</option>{shapeOpts}</select></div>
+          <div className="f"><label htmlFor="obj-label">Label (optional)</label><input id="obj-label" className="input" value={label} placeholder="e.g. HTTPS" onChange={(e) => setLabel(e.target.value)} /></div>
+          <div className="actions"><button className="btn secondary small" type="submit" disabled={!valid}>Add connection</button></div>
+        </form>
+      )}
+    </aside>
   )
 }

@@ -247,6 +247,27 @@ kbd { background: var(--input); border: 1px solid var(--border); border-radius: 
 
 /* canvas (boards + ERD) */
 .canvas-wrap { flex: 1; display: flex; min-height: 0; }
+.board-root { display: flex; flex-direction: column; flex: 1; min-height: 0; outline: none; }
+.objlist { width: 250px; border-right: 1px solid var(--border); background: var(--side); overflow: auto; flex-shrink: 0; display: flex; flex-direction: column; }
+.objlist h4 { margin: 0; padding: 6px 8px 6px 12px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; border-bottom: 1px solid var(--border); display: flex; gap: 6px; align-items: center; justify-content: space-between; }
+.objlist [role=listbox] { list-style: none; margin: 0; padding: 2px 0; outline: none; }
+.objlist [role=listbox]:focus-visible { box-shadow: inset 0 0 0 1px var(--focus); }
+.objlist li { padding: 3px 10px; cursor: pointer; display: flex; gap: 6px; align-items: baseline; font-size: 12px; min-height: 22px; }
+.objlist li:hover { background: var(--hover); }
+.objlist li.sel { background: var(--selected); }
+.objlist [role=listbox]:focus li.active { outline: 1px solid var(--focus); outline-offset: -1px; }
+.objlist li .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; max-width: 80%; }
+.objlist li .d { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
+.objlist li.grp { cursor: default; color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: .05em; padding-top: 8px; }
+.objlist li.grp:hover, .objlist li.empty-row:hover { background: none; }
+.objlist li.empty-row { cursor: default; color: var(--muted); white-space: normal; }
+.objlist li .input { height: 22px; width: 100%; }
+.objlist .hint { padding: 8px 12px; color: var(--muted); font-size: 11px; }
+.objlist .connect { border-top: 1px solid var(--border); padding-bottom: 12px; }
+.objlist .connect h4 { border-bottom: 0; }
+.objlist .f { padding: 4px 12px 0; }
+.objlist .f > label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+.objlist .actions { padding: 8px 12px 0; }
 .canvas { flex: 1; position: relative; min-width: 0; background: var(--canvas); }
 .inspector { width: 290px; border-left: 1px solid var(--border); background: var(--side); overflow: auto; padding: 0 0 20px; flex-shrink: 0; }
 .inspector h4 { margin: 0; padding: 8px 12px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
