@@ -105,8 +105,9 @@ The design and code are original. Third-party libraries are listed in section 5.
 | Templates: blank, web app, flow | Built | |
 | Doc cards: drag a document from the explorer; the card links by id | Built | |
 | Export PNG, SVG, Mermaid; save image into `assets/` | Built | |
-| Copy/paste between boards, lock, distribute, layer order | Not yet | |
-| Keyboard-only object list (non-visual alternative) | Not yet | |
+| Copy, cut and paste (Ctrl+C/X/V), including between boards; select all (Ctrl+A) | Built | Copies nested shapes and the connections between copied shapes as JSON text. Pasting plain text adds a note |
+| Lock, distribute, layer order | Not yet | |
+| Keyboard-only object list (non-visual alternative) | Built | Toolbar "Objects" or Alt+O: select, rename, connect and delete from the keyboard. Not yet tested with a screen reader |
 | JSON Canvas import/export, PDF export | Not yet | |
 
 ### 4.4 ERD and data modelling
@@ -318,7 +319,7 @@ Phases 0 to 4 of the original plan are covered by version 0.1.0, in the web-app 
 
 1. Run on Windows and macOS and fix what breaks.
 2. Have Claude Code and Codex run the end-to-end agent scenario themselves; record the results.
-3. Board: copy/paste, lock, distribute, layer order, and a keyboard-accessible object list.
+3. Board: lock, distribute and layer order (copy/paste and the object list are done).
 4. ERD: an index editor and SQL import.
 5. Workspace graph view and a traceability report.
 
@@ -334,7 +335,7 @@ Phases 0 to 4 of the original plan are covered by version 0.1.0, in the web-app 
 
 | Layer | What exists |
 |---|---|
-| Service tests (`npm test`) | 6 tests: create and search, stale revision refused, patch validation and cascade, protected delete and trash, history on overwrite, frontmatter round trip |
+| Service tests (`npm test`) | 12 tests: create and search, stale revision refused, patch validation and cascade, protected delete and trash, history on overwrite, frontmatter round trip, and board copy/paste rules (`tests/board-clipboard.test.mjs`) |
 | Type check and build (`npm run build`) | Passes |
 | Lint (`npm run lint`) | No errors; style warnings remain |
 | Browser test | Run by hand against the sample workspace: documents in all modes, board, ERD, agent edits, conflict banner, access switch, light theme |
@@ -369,6 +370,6 @@ Still to add: UI component tests, an automated browser test, Windows/macOS runs,
 
 1. Run `start.bat` and the CLI on Windows.
 2. Ask Claude Code to follow `AGENTS.md` on the sample workspace and record the commands and results.
-3. Add a board copy/paste and an object list.
+3. Add board lock, distribute and layer order.
 4. Add an ERD index editor.
 5. Add a workspace graph panel.
