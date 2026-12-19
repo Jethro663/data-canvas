@@ -374,3 +374,24 @@ kbd { background: var(--input); border: 1px solid var(--border); border-radius: 
 .pad { padding: 8px 12px; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
+
+/* ---------- workspace graph view (editors/GraphView.tsx) ---------- */
+.graph-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.gfilter { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; padding: 0 4px; cursor: pointer; white-space: nowrap; }
+.gfilter input { margin: 0; accent-color: var(--gcolor, var(--accent)); }
+/* Card size is set inline from NODE_W / NODE_H in graphLayout.ts. */
+.gnode { display: flex; align-items: center; gap: 8px; padding: 0 10px; background: var(--node); color: var(--node-text); border: 1px solid var(--node-border); border-left: 4px solid var(--gcolor); border-radius: 6px; font-size: 12px; transition: opacity .15s; cursor: pointer; }
+.gnode.t-missing { border-style: dashed; border-color: var(--err); background: color-mix(in srgb, var(--err) 8%, var(--node)); }
+.gnode.dim { opacity: .2; }
+.gnode.hit { box-shadow: 0 0 0 2px var(--warn); }
+.gnode.sel { box-shadow: 0 0 0 2px var(--focus); }
+.gnode .gicon { color: var(--gcolor); display: grid; flex-shrink: 0; }
+.gnode .gtext { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.gnode .gtitle { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gnode .gsub { font-size: 11px; opacity: .7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gnode .gwarn { color: var(--warn); display: grid; }
+.ghandle { opacity: 0 !important; pointer-events: none; top: 50% !important; left: 50% !important; }
+.glink { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; background: none; border: 0; padding: 3px 12px; cursor: pointer; color: var(--text); }
+.glink:hover, .glink:focus-visible { background: var(--hover); }
+.glink .chip.implicit { border-style: dashed; }
+.gdot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }

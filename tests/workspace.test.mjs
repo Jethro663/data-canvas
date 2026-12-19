@@ -96,3 +96,31 @@ test("frontmatter edits keep unknown keys and the body", () => {
   assert.equal(meta.status, "approved");
   assert.equal(body.trim(), "# Body");
 });
+
+test("builds the workspace graph from typed links, [[id]] mentions and board cards", async () => {
+  const { ws, done } = await freshWorkspace();
+  try {
+    const req = await ws.createItem({ type: "doc", title: "Requirement" }, "ui");
+    const api = await ws.createItem({ type: "doc", title: "API", content: `# API\n\nSee [[${req.id}]] and [[${req.id}]] again, and [[doc-gone]].\n` }, "ui");
+    const board = await ws.createItem({ type: "board", title: "System", data: { nodes: [{ id: "n1", kind: "doc", label: "Req", ref: req.id, x: 0, y: 0 }], edges: [] } }, "ui");
+    const lonely = await ws.createItem({ type: "erd", title: "Model" }, "ui");
+    await ws.addLink({ from: api.id, type: "implements", to: req.id }, "ui");
+
+    const g = ws.graph();
+    const node = (k) => g.nodes.find((n) => n.key === k);
+    assert.equal(node(req.id).degree, 3);
+    assert.equal(node(lonely.id).degree, 0);
+    assert.ok(node("doc-gone").missing, "a broken [[id]] shows up as a missing node");
+    const mention = g.edges.find((e) => e.from === api.id && e.to === req.id && e.implicit);
+    assert.equal(mention.count, 2, "repeated mentions fold into one edge");
+    assert.ok(g.edges.some((e) => e.from === api.id && e.to === req.id && e.explicit && e.type === "implements"));
+    assert.ok(g.edges.some((e) => e.from === board.id && e.to === req.id && e.via.includes("board card")));
+
+    const focused = ws.graph({ focus: board.id, depth: 1 });
+    assert.deepEqual(focused.nodes.map((n) => n.key).sort(), [board.id, req.id].sort());
+    assert.equal(focused.focus, board.id);
+    assert.equal(ws.graph({ focus: board.id, depth: 2 }).nodes.length, 3, "depth 2 reaches the API doc through the requirement");
+    assert.equal(ws.graph({ focus: board.id, depth: 3 }).nodes.length, 4, "depth 3 also reaches the API doc's broken mention");
+    assert.ok(ws.graph({ implicit: false }).edges.every((e) => e.explicit));
+  } finally { await done(); }
+});

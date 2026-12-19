@@ -73,6 +73,7 @@ const P: Record<string, ReactElement> = {
   group: <><rect x="3" y="3" width="18" height="18" rx="2" strokeDasharray="3 3" /><rect x="7" y="9" width="10" height="8" rx="1" /></>,
   entity: <><rect x="4" y="4" width="16" height="16" rx="1" /><path d="M4 9h16M8 13h8M8 16h5" /></>,
   key: <><circle cx="8" cy="15" r="4" /><path d="m11 12 8-8M16 7l2 2" /></>,
+  graph: <><circle cx="6" cy="6" r="2.5" /><circle cx="18" cy="8" r="2.5" /><circle cx="9" cy="18" r="2.5" /><path d="M8.4 6.5l7.2 1M7 8.3l1.4 7.3M16.4 10l-5.6 6.2" /></>,
   logo: <><rect x="3" y="3" width="8" height="8" rx="2" /><rect x="13" y="13" width="8" height="8" rx="2" /><path d="M11 7h4a2 2 0 0 1 2 2v4" /></>,
 }
 
