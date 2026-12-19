@@ -53,6 +53,7 @@ export default function App() {
   const [toasts, setToasts] = useState<Toast[]>([])
   const savers = useRef(new Map<string, () => Promise<void>>())
   const layoutLoaded = useRef<string | null>(null)
+  const openPathRef = useRef<(path: string) => void>(() => {})
 
   useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem('jdc:theme', theme) }, [theme])
 
@@ -69,6 +70,15 @@ export default function App() {
   const refresh = useCallback(async () => {
     const s = await api.status()
     setStatus(s)
+    // Restore this workspace's tabs the first time we see it.
+    const root = s.workspace?.root ?? null
+    if (root && layoutLoaded.current !== root) {
+      layoutLoaded.current = root
+      let saved: { groups?: Group[]; focused?: number } | null = null
+      try { saved = JSON.parse(localStorage.getItem(`jdc:layout:${root}`) || 'null') } catch { /* ignore */ }
+      if (saved?.groups?.length) { setGroups(saved.groups); setFocused(Math.min(saved.focused ?? 0, saved.groups.length - 1)) }
+      else { setGroups([{ tabs: [], active: null }]); setFocused(0) }
+    }
     if (s.workspace) {
       const [t, p] = await Promise.all([api.tree(), api.problems()])
       setTree(t)
@@ -104,27 +114,21 @@ export default function App() {
     }
   }), [refresh, toast])
 
-  // Restore / persist tabs per workspace.
+  // Persist tabs per workspace (restored in refresh).
   const root = status?.workspace?.root ?? null
-  useEffect(() => {
-    if (!root || layoutLoaded.current === root) return
-    layoutLoaded.current = root
-    try {
-      const saved = JSON.parse(localStorage.getItem(`jdc:layout:${root}`) || 'null')
-      if (saved?.groups?.length) { setGroups(saved.groups); setFocused(Math.min(saved.focused ?? 0, saved.groups.length - 1)); return }
-    } catch { /* ignore */ }
-    setGroups([{ tabs: [], active: null }])
-    setFocused(0)
-  }, [root])
   useEffect(() => { if (root && layoutLoaded.current === root) localStorage.setItem(`jdc:layout:${root}`, JSON.stringify({ groups, focused })) }, [groups, focused, root])
-  // Drop tabs whose files vanished while the app was closed.
-  useEffect(() => {
-    if (!tree.files.length && !tree.dirs.length) return
-    setGroups((gs) => {
-      const next = gs.map((g) => { const tabs = g.tabs.filter((t) => t.path === GRAPH_PATH || entries.has(t.path) || dirty.has(t.key)); return { tabs, active: tabs.some((t) => t.key === g.active) ? g.active : tabs[tabs.length - 1]?.key ?? null } })
-      return JSON.stringify(next) === JSON.stringify(gs) ? gs : next
-    })
-  }, [tree]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Drop tabs whose files vanished while the app was closed. Runs once per new
+  // tree, during render (React's "adjust state when a prop changes" pattern).
+  const [prunedTree, setPrunedTree] = useState(tree)
+  if (prunedTree !== tree) {
+    setPrunedTree(tree)
+    if (tree.files.length || tree.dirs.length) {
+      setGroups((gs) => {
+        const next = gs.map((g) => { const tabs = g.tabs.filter((t) => t.path === GRAPH_PATH || entries.has(t.path) || dirty.has(t.key)); return { tabs, active: tabs.some((t) => t.key === g.active) ? g.active : tabs[tabs.length - 1]?.key ?? null } })
+        return JSON.stringify(next) === JSON.stringify(gs) ? gs : next
+      })
+    }
+  }
 
   const openPath = useCallback((path: string, opts: { view?: Tab['view']; group?: number; anchor?: string } = {}) => {
     const view = opts.view ?? 'item'
@@ -144,8 +148,7 @@ export default function App() {
       return next
     })
   }, [focused])
-  const openPathRef = useRef(openPath)
-  openPathRef.current = openPath
+  useEffect(() => { openPathRef.current = openPath }, [openPath])
 
   const setDirty = useCallback((key: string, d: boolean) => setDirtySet((s) => { if (s.has(key) === d) return s; const n = new Set(s); if (d) n.add(key); else n.delete(key); return n }), [])
   const registerSaver = useCallback((key: string, fn: (() => Promise<void>) | null) => { if (fn) savers.current.set(key, fn); else savers.current.delete(key) }, [])
