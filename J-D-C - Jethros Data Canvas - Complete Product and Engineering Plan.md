@@ -140,7 +140,9 @@ The design and code are original. Third-party libraries are listed in section 5.
 | Links panel: outgoing and incoming links for the active item, including implicit ones from Markdown links, `[[id]]` and board cards | Built | |
 | Add and remove typed links in the UI and CLI | Built | |
 | Broken-link detection | Built | |
-| Visual graph of the whole workspace, impact view, traceability report export | Not yet | |
+| Visual graph of the whole workspace (`jdc graph`, graph tab) | Built | Typed links plus content references; broken links shown as red cards; filters, highlight, PNG/SVG export |
+| Impact view: focus on an item, 1 to 3 links away | Built | In the graph view and `jdc graph --focus <id> --depth N` |
+| Traceability report export | Not yet | |
 
 ### 4.7 Agent access
 
@@ -321,7 +323,7 @@ Phases 0 to 4 of the original plan are covered by version 0.1.0, in the web-app 
 2. Have Claude Code and Codex run the end-to-end agent scenario themselves; record the results.
 3. Board: lock, distribute and layer order (copy/paste and the object list are done).
 4. ERD: SQL import (the index editor is done).
-5. Workspace graph view and a traceability report.
+5. ~~Workspace graph view~~ (done) and a traceability report.
 
 ### Later
 
@@ -335,7 +337,7 @@ Phases 0 to 4 of the original plan are covered by version 0.1.0, in the web-app 
 
 | Layer | What exists |
 |---|---|
-| Service tests (`npm test`) | 16 tests: create and search, stale revision refused, patch validation and cascade, protected delete and trash, history on overwrite, frontmatter round trip, board copy/paste rules (`tests/board-clipboard.test.mjs`), and ERD index DDL export, checks and field-removal cascade (`tests/erd-indexes.test.mjs`) |
+| Service tests (`npm test`) | 17 tests: create and search, stale revision refused, patch validation and cascade, protected delete and trash, history on overwrite, frontmatter round trip, workspace graph (links, mentions, board cards, broken targets, focus depth), board copy/paste rules (`tests/board-clipboard.test.mjs`), and ERD index DDL export, checks and field-removal cascade (`tests/erd-indexes.test.mjs`) |
 | Type check and build (`npm run build`) | Passes |
 | Lint (`npm run lint`) | No errors; style warnings remain |
 | Browser test | Run by hand against the sample workspace: documents in all modes, board, ERD, agent edits, conflict banner, access switch, light theme |
@@ -372,4 +374,4 @@ Still to add: UI component tests, an automated browser test, Windows/macOS runs,
 2. Ask Claude Code to follow `AGENTS.md` on the sample workspace and record the commands and results.
 3. Add board lock, distribute and layer order.
 4. ~~Add an ERD index editor.~~ Done.
-5. Add a workspace graph panel.
+5. ~~Add a workspace graph panel.~~ Done: graph tab, impact focus and `jdc graph`. Next: a traceability report.

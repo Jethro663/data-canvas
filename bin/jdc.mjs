@@ -38,6 +38,8 @@ const HELP = `jdc — work with the running J-D-C app (all output is JSON)
 
   jdc search <query> [--type T] [--limit N]
   jdc link list | jdc link add <from> <type> <to> [--note N] | jdc link remove <link-id>
+  jdc graph [--focus <id|path>] [--depth N] [--no-implicit]
+                                               items as nodes, links as edges (--focus: only items within N links)
   jdc problems
   jdc file read <path> | jdc file write <path> (--content TEXT | --content-file F) [--if-revision R]
   jdc file move <from> <to> | jdc file mkdir <path>
@@ -173,6 +175,13 @@ async function main() {
       if (sub === "add") { const [from, type, to] = rest; if (!to) fail("INVALID_INPUT", "Usage: jdc link add <from> <type> <to>"); return out(await api("POST", "/api/links", { from, type, to, note: typeof opts.note === "string" ? opts.note : undefined })); }
       if (sub === "remove") return out(await api("DELETE", `/api/links/${enc(rest[0] || "")}`));
       return out(await api("GET", "/api/links"));
+    case "graph": {
+      const q = new URLSearchParams();
+      if (typeof opts.focus === "string") q.set("focus", opts.focus);
+      if (typeof opts.depth === "string") q.set("depth", opts.depth);
+      if (opts["no-implicit"]) q.set("implicit", "0");
+      return out(await api("GET", `/api/graph${q.size ? `?${q}` : ""}`));
+    }
     case "file":
       if (sub === "read") { if (!rest[0]) fail("INVALID_INPUT", "Usage: jdc file read <path>"); process.stdout.write(await api("GET", `/api/file?path=${enc(rest[0])}`, undefined, { raw: true })); return; }
       if (sub === "write") {
