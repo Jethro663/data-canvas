@@ -1,10 +1,25 @@
-# J-D-C — Jethro's Design Canvas
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="J-D-C: Jethro's Data Canvas" width="640">
+</p>
 
-A local design workspace for software projects. You write design documents, draw system diagrams and model databases in a VS Code-style app in your browser. Everything is saved as plain Markdown and JSON in **one folder** you can copy, zip, put in Git or open in any editor.
+```
+ ╔══════════════════════════════════════════════════════════════════════╗
+ ║  J-D-C  v0.1.0                                    640x480  16 COLORS ║
+ ║  One folder. Plain text. Your computer. That is the whole covenant.  ║
+ ╚══════════════════════════════════════════════════════════════════════╝
+```
 
-While the app runs, coding agents such as Claude Code or Codex can read, search, create, change and delete items in that folder through a small command-line tool, `jdc`. The app shows their changes as they happen and protects unsaved work from being overwritten.
+> *"An idiot admires complexity. A genius admires simplicity."* (Terry A. Davis)
+> So this program keeps your designs in **one folder** of plain Markdown and JSON.
+> Copy it. Zip it. Put it in Git. Open it in Notepad. It does not care. It is a folder.
 
-## What it does
+J-D-C is a local design workspace for software projects. You write design documents, draw system diagrams and model databases in a VS Code-style app in your browser. There is no cloud, no account, no telemetry. It listens on `127.0.0.1` and nowhere else, like a proper program.
+
+While it runs, coding agents such as Claude Code or Codex can read, search, create, change and delete items through a small command-line tool, `jdc`. The app shows their changes as they happen and refuses to let them trample your unsaved work. The machines serve the operator. Not the other way around.
+
+---
+
+## ▓▓ WHAT IT DOES ▓▓
 
 | Area | What you get |
 | --- | --- |
@@ -15,9 +30,9 @@ While the app runs, coding agents such as Claude Code or Codex can read, search,
 | Safety | Every overwrite keeps the previous version in `.jdc/history/`; deletes go to `.jdc/trash/`. If a file changes on disk while you have unsaved edits, you choose: compare, load theirs or keep yours. |
 | Agents | The `jdc` CLI, an `AGENTS.md` written into each workspace, an on/off switch for agent access and a log of recent changes by you, agents or other programs. |
 
-## Run it
+## ▓▓ RUN IT ▓▓
 
-You need [Node.js](https://nodejs.org/) 20 or newer. Nothing else is installed globally. The first run installs packages and builds the app (about a minute); later runs start at once.
+You need [Node.js](https://nodejs.org/) 20 or newer. That is the only commandment. Nothing else is installed globally. The first run installs packages and builds the app (about a minute); later runs start at once.
 
 **Linux / macOS**
 
@@ -39,7 +54,7 @@ Options: `--port 4900`, `--no-open` (do not open a browser), `--init` (make the 
 
 Try the sample: `./start.sh examples/sample-design` (a sign-in feature with a requirement, decision, API spec, test plan, system board and ERD).
 
-## The workspace folder
+## ▓▓ THE WORKSPACE FOLDER ▓▓
 
 ```
 my-project/
@@ -54,9 +69,9 @@ my-project/
   .jdc/trash/           deleted files, restorable from the Trash panel
 ```
 
-You can open any existing folder. Markdown files without J-D-C frontmatter still open and can be given an id later; unknown files are left alone. Item ids never change, so links survive renames and moves.
+You can open any existing folder. Markdown files without J-D-C frontmatter still open and can be given an id later; unknown files are left alone. Item ids never change, so links survive renames and moves. An id is forever.
 
-## Let a coding agent work in it
+## ▓▓ LET A CODING AGENT WORK IN IT ▓▓
 
 1. Start the app on the workspace.
 2. Open the **Agents** panel (robot icon) and copy the prompt into Claude Code, Codex or another agent. It points the agent to the workspace's `AGENTS.md` and the `jdc` command.
@@ -74,11 +89,11 @@ jdc link add doc-test01 tests doc-signin01
 jdc problems
 ```
 
-Use the full path to `jdc` (Linux/macOS) or `jdc.cmd` (Windows) in this folder; the Agents panel shows it. Every command prints JSON. Writes must pass the revision the agent last read, so an agent never silently overwrites newer work; structural mistakes such as an edge to a missing node are refused before anything is saved. Turning agent access off in the Agents panel blocks the CLI immediately.
+Use the full path to `jdc` (Linux/macOS) or `jdc.cmd` (Windows) in this folder; the Agents panel shows it. Every command prints JSON. Writes must pass the revision the agent last read, so an agent never silently overwrites newer work. No clobbering. Not on my watch; structural mistakes such as an edge to a missing node are refused before anything is saved. Turning agent access off in the Agents panel blocks the CLI immediately.
 
 An agent can also edit the files directly. The app notices and records those changes, but the CLI is safer because it validates first.
 
-## Develop
+## ▓▓ DEVELOP ▓▓
 
 ```sh
 npm ci
@@ -99,6 +114,22 @@ npm run lint
 
 Settings you might change: default port (`--port` or `JDC_PORT`), where the runtime file lives (`JDC_RUNTIME_DIR`), file-size and file-count limits and history depth (constants at the top of `server/workspace.mjs`), document templates (`src/templates.ts`), and the agent guide text (`server/agents-guide.mjs`).
 
-Known limits: tested on Linux with Chromium-based browsers; Windows scripts are written for `cmd.exe` but not yet tested on a Windows machine. Write mode can reformat some Markdown (for example list markers and HTML comments); the app warns before switching and Source mode always keeps exact text. One app instance per workspace.
+**Known limits** (honesty is a feature): tested on Linux with Chromium-based browsers; Windows scripts are written for `cmd.exe` but not yet tested on a Windows machine. Write mode can reformat some Markdown (for example list markers and HTML comments); the app warns before switching and Source mode always keeps exact text. One app instance per workspace.
 
-See [the product plan and roadmap](J-D-C%20-%20Jethros%20Design%20Canvas%20-%20Complete%20Product%20and%20Engineering%20Plan.md) for feature status and next steps. MIT licensed; see [CONTRIBUTING.md](CONTRIBUTING.md).
+## ▓▓ THE LAW ▓▓
+
+```
+  ┌──────────────────────────────────────────────────────────────┐
+  │ 1. Your files are yours. Plain text, readable in 100 years.  │
+  │ 2. Nothing is deleted. History and trash keep every version. │
+  │ 3. Agents ask with a revision, or they do not write at all.  │
+  │ 4. Localhost only. The network is not invited.               │
+  │ 5. Simple beats clever. Every time.                          │
+  └──────────────────────────────────────────────────────────────┘
+```
+
+See [the product plan and roadmap](J-D-C%20-%20Jethros%20Data%20Canvas%20-%20Complete%20Product%20and%20Engineering%20Plan.md) for feature status and next steps. MIT licensed; see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+```
+ C:/Home> Bye.
+```

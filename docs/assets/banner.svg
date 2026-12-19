@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="200" viewBox="0 0 640 200" font-family="'DejaVu Sans Mono','Courier New',monospace">
+  <rect width="640" height="200" fill="#FFFFFF"/>
+  <rect x="4" y="4" width="632" height="192" fill="none" stroke="#0000AA" stroke-width="4"/>
+  <rect x="12" y="12" width="616" height="20" fill="#0000AA"/>
+  <text x="20" y="27" fill="#FFFFFF" font-size="14" font-weight="bold">Term  J-D-C.HC.Z</text>
+  <text x="620" y="27" fill="#FFFFFF" font-size="14" font-weight="bold" text-anchor="end">[X]</text>
+  <text x="320" y="88" fill="#0000AA" font-size="48" font-weight="bold" text-anchor="middle">J-D-C</text>
+  <text x="320" y="122" fill="#AA0000" font-size="20" font-weight="bold" text-anchor="middle">JETHRO'S DATA CANVAS</text>
+  <text x="320" y="148" fill="#000000" font-size="13" text-anchor="middle">Documents. Diagrams. ERDs. One folder. No cloud. No nonsense.</text>
+  <g>
+    <rect x="12"  y="168" width="38.5" height="16" fill="#000000"/>
+    <rect x="50.5" y="168" width="38.5" height="16" fill="#0000AA"/>
+    <rect x="89"  y="168" width="38.5" height="16" fill="#00AA00"/>
+    <rect x="127.5" y="168" width="38.5" height="16" fill="#00AAAA"/>
+    <rect x="166" y="168" width="38.5" height="16" fill="#AA0000"/>
+    <rect x="204.5" y="168" width="38.5" height="16" fill="#AA00AA"/>
+    <rect x="243" y="168" width="38.5" height="16" fill="#AA5500"/>
+    <rect x="281.5" y="168" width="38.5" height="16" fill="#AAAAAA"/>
+    <rect x="320" y="168" width="38.5" height="16" fill="#555555"/>
+    <rect x="358.5" y="168" width="38.5" height="16" fill="#5555FF"/>
+    <rect x="397" y="168" width="38.5" height="16" fill="#55FF55"/>
+    <rect x="435.5" y="168" width="38.5" height="16" fill="#55FFFF"/>
+    <rect x="474" y="168" width="38.5" height="16" fill="#FF5555"/>
+    <rect x="512.5" y="168" width="38.5" height="16" fill="#FF55FF"/>
+    <rect x="551" y="168" width="38.5" height="16" fill="#FFFF55"/>
+    <rect x="589.5" y="168" width="38.5" height="16" fill="#FFFFFF" stroke="#0000AA"/>
+  </g>
+</svg>

@@ -1,6 +1,6 @@
-# J-D-C — Jethro’s Design Canvas: product and engineering plan
+# J-D-C — Jethro’s Data Canvas: product and engineering plan
 
-> Product name: **J-D-C — Jethro’s Design Canvas**. A standalone tool, not part of DLT; DLT-style sign-in is only sample content.
+> Product name: **J-D-C — Jethro’s Data Canvas**. A standalone tool, not part of DLT; DLT-style sign-in is only sample content.
 >
 > Status (2026-12-19): **version 0.1.0 is built and runs locally.** This plan describes what exists now and what is still to do. Each feature is marked **Built**, **Partial** or **Not yet**. "Built" means it exists and was exercised in a browser or by tests on Linux. It does not mean it was tested on every platform or audited for accessibility.
 >
