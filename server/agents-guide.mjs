@@ -7,7 +7,7 @@
 export function agentsGuide({ name, cliCommand }) {
   return `# ${name} — J-D-C design workspace
 
-This folder is a J-D-C (Jethro's Design Canvas) workspace: software design
+This folder is a J-D-C (Jethro's Data Canvas) workspace: software design
 documents, system diagrams and ERDs stored as plain Markdown and JSON.
 People edit it in the J-D-C app; coding agents may read and change it too.
 

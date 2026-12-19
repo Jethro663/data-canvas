@@ -135,7 +135,7 @@ export function Welcome({ recent, onPick, onOpenRecent, cli, hasWorkspace, onNew
   return (
     <div className="welcome">
       <h1>J-D-C</h1>
-      <div className="sub">Jethro's Design Canvas — documents, system diagrams and ERDs in one portable folder.</div>
+      <div className="sub">Jethro's Data Canvas — documents, system diagrams and ERDs in one portable folder.</div>
       <div className="cols">
         <div>
           <h3>Start</h3>

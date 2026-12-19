@@ -1,4 +1,4 @@
-# J-D-C — Jethro's Design Canvas
+# J-D-C — Jethro's Data Canvas
 
 A local design workspace for software projects. You write design documents, draw system diagrams and model databases in a VS Code-style app in your browser. Everything is saved as plain Markdown and JSON in **one folder** you can copy, zip, put in Git or open in any editor.
 
@@ -101,4 +101,4 @@ Settings you might change: default port (`--port` or `JDC_PORT`), where the runt
 
 Known limits: tested on Linux with Chromium-based browsers; Windows scripts are written for `cmd.exe` but not yet tested on a Windows machine. Write mode can reformat some Markdown (for example list markers and HTML comments); the app warns before switching and Source mode always keeps exact text. One app instance per workspace.
 
-See [the product plan and roadmap](J-D-C%20-%20Jethros%20Design%20Canvas%20-%20Complete%20Product%20and%20Engineering%20Plan.md) for feature status and next steps. MIT licensed; see [CONTRIBUTING.md](CONTRIBUTING.md).
+See [the product plan and roadmap](J-D-C%20-%20Jethros%20Data%20Canvas%20-%20Complete%20Product%20and%20Engineering%20Plan.md) for feature status and next steps. MIT licensed; see [CONTRIBUTING.md](CONTRIBUTING.md).
