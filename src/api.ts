@@ -27,6 +27,11 @@ export interface Entry {
 
 export interface LinkRow { id?: string; from: string; to: string; type: string; note?: string; explicit?: boolean; implicit?: boolean; toTitle?: string | null; fromTitle?: string | null }
 
+/** Workspace graph from GET /api/graph (see Workspace.graph in server/workspace.mjs). */
+export interface GraphNode { key: string; id: string | null; path: string | null; type: 'doc' | 'board' | 'erd' | 'missing'; title: string; kind: string | null; status: string | null; tags: string[]; problemCount: number; degree: number; missing?: boolean; distance?: number }
+export interface GraphEdge { key: string; from: string; to: string; type: string; explicit?: boolean; implicit?: boolean; linkId?: string | null; note?: string; count?: number; via?: string[] }
+export interface Graph { nodes: GraphNode[]; edges: GraphEdge[]; focus?: string; depth?: number }
+
 export interface Problem { path: string; id: string | null; severity: 'error' | 'warning' | 'info'; message: string; target?: string }
 
 export interface ItemDetail extends Entry {
@@ -81,6 +86,7 @@ export const api = {
   restore: (id: string, version: string) => call<ItemDetail>('POST', `/api/items/${enc(id)}/restore`, { version }),
   search: (q: string, type?: string) => call<(Entry & { score: number; matches: string[] })[]>('GET', `/api/search?q=${enc(q)}${type ? `&type=${type}` : ''}`),
   problems: () => call<Problem[]>('GET', '/api/problems'),
+  graph: (opts: { focus?: string; depth?: number; implicit?: boolean } = {}) => call<Graph>('GET', `/api/graph?${new URLSearchParams({ ...(opts.focus ? { focus: opts.focus, depth: String(opts.depth ?? 1) } : {}), ...(opts.implicit === false ? { implicit: '0' } : {}) })}`),
   links: () => call<LinkRow[]>('GET', '/api/links'),
   addLink: (from: string, type: string, to: string) => call<LinkRow>('POST', '/api/links', { from, type, to }),
   removeLink: (id: string) => call('DELETE', `/api/links/${enc(id)}`),

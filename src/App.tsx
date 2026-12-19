@@ -21,6 +21,8 @@ import { DocEditor } from './editors/DocEditor'
 import { BoardEditor } from './editors/BoardEditor'
 import { ErdEditor } from './editors/ErdEditor'
 import { FileEditor, HistoryView } from './editors/Other'
+import { GraphView } from './editors/GraphView'
+import { GRAPH_PATH } from './graphNav'
 import { DOC_TEMPLATES } from './templates'
 
 type Panel = 'explorer' | 'search' | 'links' | 'problems' | 'agents' | 'trash'
@@ -119,7 +121,7 @@ export default function App() {
   useEffect(() => {
     if (!tree.files.length && !tree.dirs.length) return
     setGroups((gs) => {
-      const next = gs.map((g) => { const tabs = g.tabs.filter((t) => entries.has(t.path) || dirty.has(t.key)); return { tabs, active: tabs.some((t) => t.key === g.active) ? g.active : tabs[tabs.length - 1]?.key ?? null } })
+      const next = gs.map((g) => { const tabs = g.tabs.filter((t) => t.path === GRAPH_PATH || entries.has(t.path) || dirty.has(t.key)); return { tabs, active: tabs.some((t) => t.key === g.active) ? g.active : tabs[tabs.length - 1]?.key ?? null } })
       return JSON.stringify(next) === JSON.stringify(gs) ? gs : next
     })
   }, [tree]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -201,6 +203,7 @@ export default function App() {
     { id: 'close', label: 'View: Close editor', hint: 'Alt+W', run: () => activeTab && closeTab(activeTab.key) },
     { id: 'split', label: 'View: Split editor right', hint: 'Ctrl+\\', run: splitRight },
     { id: 'history', label: 'File: Show history of current file', run: () => activeTab && openPath(activeTab.path, { view: 'history' }) },
+    { id: 'graph', label: 'View: Open workspace graph', run: () => openPath(GRAPH_PATH, { view: 'graph' }) },
     { id: 'sidebar', label: 'View: Toggle side bar', hint: 'Ctrl+B', run: () => setPanel((p) => (p ? null : 'explorer')) },
     { id: 'theme', label: `Preferences: Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`, run: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')) },
     ...PANELS.map((p) => ({ id: `show-${p.id}`, label: `View: Show ${p.label}`, hint: p.key, run: () => setPanel(p.id) })),
@@ -262,6 +265,7 @@ export default function App() {
 
   const renderEditor = (t: Tab, active: boolean) => {
     if (t.view === 'history') return <HistoryView tab={t} active={active} />
+    if (t.view === 'graph') return <GraphView tab={t} active={active} />
     const type = entries.get(t.path)?.type ?? (t.path.endsWith('.board.json') ? 'board' : t.path.endsWith('.erd.json') ? 'erd' : /\.(md|markdown)$/i.test(t.path) ? 'doc' : 'file')
     if (type === 'doc') return <DocEditor tab={t} active={active} />
     if (type === 'board') return <BoardEditor tab={t} active={active} />
@@ -296,6 +300,7 @@ export default function App() {
                   {p.id === 'problems' && problems.length > 0 && <span className="badge">{problems.length}</span>}
                 </button>
               ))}
+              <button title="Workspace graph" aria-label="Workspace graph" onClick={() => openPath(GRAPH_PATH, { view: 'graph' })}><Icon name="graph" /></button>
               <span className="spacer" />
               <button title="Commands (Ctrl+Shift+P)" aria-label="Commands" onClick={() => setPalette('commands')}><Icon name="gear" /></button>
             </nav>
@@ -314,15 +319,15 @@ export default function App() {
                   <div className="tabs" role="tablist">
                     {g.tabs.map((t) => {
                       const e = entries.get(t.path)
-                      const ic = fileIcon(t.path, e?.type)
-                      const name = t.view === 'history' ? `History: ${t.path.split('/').pop()}` : (e && ['doc', 'board', 'erd'].includes(e.type) ? e.title : t.path.split('/').pop())
+                      const ic = t.view === 'graph' ? { name: 'graph' as const, color: '#89d185' } : fileIcon(t.path, e?.type)
+                      const name = t.view === 'graph' ? 'Workspace graph' : t.view === 'history' ? `History: ${t.path.split('/').pop()}` : (e && ['doc', 'board', 'erd'].includes(e.type) ? e.title : t.path.split('/').pop())
                       return (
                         <div key={t.key} role="tab" aria-selected={g.active === t.key} className={`tab${g.active === t.key ? ' active' : ''}${dirty.has(t.key) ? ' dirty' : ''}`} title={t.path}
                           onClick={() => setGroups((gs) => gs.map((x, j) => (j === gi ? { ...x, active: t.key } : x)))}
                           onMouseDown={(ev) => { if (ev.button === 1) { ev.preventDefault(); closeTab(t.key, gi) } }}
-                          draggable onDragStart={(ev) => ev.dataTransfer.setData('application/jdc-path', t.path)}>
+                          draggable={t.view !== 'graph'} onDragStart={(ev) => ev.dataTransfer.setData('application/jdc-path', t.path)}>
                           <span className="ficon" style={{ color: ic.color }}><Icon name={t.view === 'history' ? 'history' : ic.name} /></span>
-                          <span className={`label${!e && t.view !== 'history' ? ' deleted' : ''}`}>{name}</span>
+                          <span className={`label${!e && t.view === 'item' ? ' deleted' : ''}`}>{name}</span>
                           <button className="x" aria-label={`Close ${name}`} onClick={(ev) => { ev.stopPropagation(); closeTab(t.key, gi) }}><span className="close"><Icon name="close" /></span><span className="dirtydot"><Icon name="dot" /></span></button>
                         </div>
                       )
@@ -335,6 +340,7 @@ export default function App() {
                   {(() => {
                     const t = g.tabs.find((x) => x.key === g.active)
                     if (!t) return null
+                    if (t.view === 'graph') return <div className="breadcrumbs"><span>Workspace graph</span></div>
                     const parts = t.path.split('/')
                     return <div className="breadcrumbs">{parts.map((p, i) => <span key={i} style={{ display: 'contents' }}>{i > 0 && <span className="sep">›</span>}<span>{p}</span></span>)}{entries.get(t.path)?.id && !entries.get(t.path)!.id!.startsWith('path:') && <span className="mono" style={{ marginLeft: 'auto', opacity: .7 }}>{entries.get(t.path)!.id}</span>}</div>
                   })()}

@@ -397,6 +397,92 @@ export class Workspace {
     return { outgoing: out, incoming: inbound };
   }
 
+  /**
+   * The whole workspace as a graph, for the graph view and `jdc graph`.
+   *
+   * Nodes are documents, boards and ERDs. An item without an id (a plain
+   * Markdown file) still appears, keyed "path:<relative path>", because
+   * relative Markdown links can point to it. A link whose target does not
+   * exist becomes a node with `missing: true`, so broken links stay visible.
+   *
+   * Edges are the explicit typed links in links.json plus the implicit
+   * "references" found in content (Markdown links, [[id]] mentions, board
+   * cards). Repeated implicit references between the same two items are
+   * folded into one edge with a `count`.
+   *
+   * Options:
+   *   focus  an item id or path: keep only items within `depth` links of it
+   *          (links followed in both directions), for an impact view.
+   *   depth  how many links away from `focus` to keep (default 1, max 10).
+   *   implicit  false to leave out the implicit references.
+   */
+  graph({ focus, depth = 1, implicit = true } = {}) {
+    const nodes = new Map();
+    const keyOf = (e) => e.id ?? `path:${e.path}`;
+    for (const e of this.index.values()) {
+      if (!["doc", "board", "erd"].includes(e.type)) continue;
+      nodes.set(keyOf(e), { key: keyOf(e), id: e.id, path: e.path, type: e.type, title: e.title, kind: e.kind, status: e.status, tags: e.tags, problemCount: e.problems.length + e.errors.length });
+    }
+    const missing = (key, label) => {
+      if (!nodes.has(key)) nodes.set(key, { key, id: null, path: null, type: "missing", title: label, kind: null, status: null, tags: [], problemCount: 0, missing: true });
+      return key;
+    };
+    const idKey = (id) => (nodes.has(id) ? id : missing(id, id));
+    const edges = [];
+    for (const l of this.links) {
+      if (!l || typeof l.from !== "string" || typeof l.to !== "string") continue;
+      edges.push({ key: l.id || `${l.from}>${l.type}>${l.to}`, from: idKey(l.from), to: idKey(l.to), type: l.type, explicit: true, linkId: l.id ?? null, ...(l.note ? { note: l.note } : {}) });
+    }
+    if (implicit) {
+      const folded = new Map();
+      for (const e of this.index.values()) {
+        if (!nodes.has(keyOf(e)) || !e.refs?.length) continue;
+        const from = keyOf(e);
+        for (const ref of e.refs) {
+          let to;
+          if (ref.kind === "id") to = idKey(ref.target);
+          else { const t = this.index.get(ref.target); to = t && nodes.has(keyOf(t)) ? keyOf(t) : missing(`missing:${ref.target}`, ref.target); }
+          if (to === from) continue;
+          const k = `${from}>references>${to}`;
+          const via = ref.via ? "board card" : ref.kind === "id" ? "[[id]] mention" : "Markdown link";
+          const seen = folded.get(k);
+          if (seen) { seen.count++; if (!seen.via.includes(via)) seen.via.push(via); continue; }
+          const edge = { key: k, from, to, type: "references", implicit: true, count: 1, via: [via] };
+          folded.set(k, edge);
+          edges.push(edge);
+        }
+      }
+    }
+    let keep = null;
+    let startKey = null;
+    const limit = Math.max(0, Math.min(10, Number.isFinite(Number(depth)) ? Number(depth) : 1));
+    if (focus) {
+      startKey = keyOf(this.resolve(focus));
+      const near = new Map();
+      for (const ed of edges) {
+        if (!near.has(ed.from)) near.set(ed.from, new Set());
+        if (!near.has(ed.to)) near.set(ed.to, new Set());
+        near.get(ed.from).add(ed.to);
+        near.get(ed.to).add(ed.from);
+      }
+      keep = new Map([[startKey, 0]]);
+      let frontier = [startKey];
+      for (let d = 1; d <= limit && frontier.length; d++) {
+        const next = [];
+        for (const k of frontier) for (const n of near.get(k) ?? []) if (!keep.has(n)) { keep.set(n, d); next.push(n); }
+        frontier = next;
+      }
+    }
+    const degree = new Map();
+    const outEdges = keep ? edges.filter((ed) => keep.has(ed.from) && keep.has(ed.to)) : edges;
+    for (const ed of outEdges) { degree.set(ed.from, (degree.get(ed.from) ?? 0) + 1); degree.set(ed.to, (degree.get(ed.to) ?? 0) + 1); }
+    const outNodes = [...nodes.values()]
+      .filter((n) => !keep || keep.has(n.key))
+      .map((n) => ({ ...n, degree: degree.get(n.key) ?? 0, ...(keep ? { distance: keep.get(n.key) } : {}) }))
+      .sort((a, b) => (a.path ?? "~").localeCompare(b.path ?? "~") || a.key.localeCompare(b.key));
+    return { nodes: outNodes, edges: outEdges, ...(startKey ? { focus: startKey, depth: limit } : {}) };
+  }
+
   async readItem(idOrPath) {
     const entry = this.resolve(idOrPath);
     const abs = path.join(this.root, entry.path);

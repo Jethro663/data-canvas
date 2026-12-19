@@ -41,6 +41,7 @@ ${cliCommand} item meta <id> --status approved --tags auth,login               #
 ${cliCommand} item patch <id> --if-revision <rev> --ops '[{"op":"add","collection":"nodes","value":{"kind":"service","label":"API","x":200,"y":80}}]'
 ${cliCommand} item delete <id> --if-revision <rev>                             # goes to .jdc/trash
 ${cliCommand} link add <from-id> implements <to-id>
+${cliCommand} graph --focus <id> --depth 2                                     # what an item touches, before changing or deleting it
 ${cliCommand} problems
 ${cliCommand} schema get board
 \`\`\`

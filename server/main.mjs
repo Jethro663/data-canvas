@@ -262,6 +262,11 @@ async function handleApi(req, res, url) {
   if (p === "/api/file/mkdir" && method === "POST") return send(res, 200, await ws.mkdir((await readBody(req)).path));
   if (p === "/api/file" && method === "DELETE") return send(res, 200, await ws.deleteItem(url.searchParams.get("path"), { force: url.searchParams.get("force") === "1" }, actor));
 
+  // Workspace graph: items as nodes, explicit and implicit links as edges.
+  if (p === "/api/graph" && method === "GET") {
+    return send(res, 200, ws.graph({ focus: url.searchParams.get("focus") || undefined, depth: url.searchParams.has("depth") ? Number(url.searchParams.get("depth")) : 1, implicit: url.searchParams.get("implicit") !== "0" }));
+  }
+
   // Links
   if (p === "/api/links" && method === "GET") return send(res, 200, ws.links);
   if (p === "/api/links" && method === "POST") return send(res, 201, await ws.addLink(await readBody(req), actor));

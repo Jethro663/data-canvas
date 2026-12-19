@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, onEvent, type Entry, type LinkRow, type Problem, type ServerEvent } from '../api'
 import { useApp } from '../state'
+import { showInGraph } from '../graphNav'
 import { Icon, fileIcon } from '../icons'
 import { DOC_TEMPLATES } from '../templates'
 
@@ -276,7 +277,8 @@ export function LinksPanel() {
         : !entry.id || entry.id.startsWith('path:') ? <div className="empty"><p>{entry.title} has no stable id yet, so typed links cannot point to it.</p>{entry.type === 'doc' && <p>Use “Add id” in its properties bar.</p>}</div>
         : (
           <div className="panel-body">
-            <div className="pad"><b>{entry.title}</b><div className="muted mono small">{entry.id}</div></div>
+            <div className="pad"><b>{entry.title}</b><div className="muted mono small">{entry.id}</div>
+              <button className="btn secondary small" style={{ marginTop: 6 }} title="Open the workspace graph focused on this item" onClick={() => showInGraph(app.openPath, entry.id!)}>Show in graph</button></div>
             <div className="section-head">Links to ({links?.outgoing.length ?? 0})</div>
             {links?.outgoing.map((l, i) => row(l, 'out', i))}
             <div className="section-head">Linked from ({links?.incoming.length ?? 0})</div>
