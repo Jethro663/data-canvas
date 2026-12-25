@@ -219,6 +219,7 @@ try {
 } catch (e) {
   // A picture of the whole screen shows what the app looked like when it failed.
   try { if (screenshot && !existsSync(screenshot)) captureScreen(screenshot); } catch { /* the failure below matters more */ }
+  if (windows) console.log(execFileSync("powershell.exe", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'data-canvas|webview2|jdc' } | Format-List Name, ProcessId, ParentProcessId, CommandLine; Get-Process | Where-Object MainWindowTitle | Format-Table Name, Id, MainWindowTitle; Get-NetTCPConnection -State Listen | Where-Object LocalPort -in 4848, 9339 | Format-Table"], { encoding: "utf8" }));
   throw e;
 } finally {
   try { if (pid) process.kill(pid); } catch { /* it has stopped */ }

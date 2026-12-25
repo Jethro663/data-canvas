@@ -232,6 +232,7 @@ try {
   same("announced changes made through the API", ...announced());
   onDisk((ws) => { fs.mkdirSync(path.join(ws, "docs/out/side"), { recursive: true }); fs.writeFileSync(path.join(ws, "docs/out/side/new.md"), "# Quokka\n"); });
   await waitFor("/api/search?q=quokka", (v) => v.length === 1);
+  await sleep(700); // changes in quick succession may be recorded as one, by either side
   onDisk((ws) => fs.appendFileSync(path.join(ws, "docs/out/side/new.md"), "\nwombat\n"));
   await waitFor("/api/search?q=wombat", (v) => v.length === 1);
   await send({ route: `/api/items/${enc("docs/out/side/new.md")}/history` });
