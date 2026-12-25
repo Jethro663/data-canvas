@@ -77,7 +77,6 @@ async function attach() {
   socket.onmessage = (m) => { const r = JSON.parse(m.data); waiting.get(r.id)?.(r.result); };
   const cdp = (method, params = {}) => new Promise((resolve) => { waiting.set(++id, resolve); socket.send(JSON.stringify({ id, method, params })); });
   page = {
-    plain: async (expression) => (await cdp("Runtime.evaluate", { expression, returnByValue: true, userGesture: false })).result.value,
     mouse: async (x, y) => { for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }); },
     evaluate: async (expression) => { const r = await cdp("Runtime.evaluate", { expression, returnByValue: true, userGesture: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description); return r.result.value; },
     screenshot: async () => (await cdp("Page.captureScreenshot")).data,
@@ -161,25 +160,9 @@ try {
     if (platform === "linux") assert(readdirSync(path.join(temp, "Downloads")).length === 1);
     step(`downloads are saved (${path.basename(saved)}) and the window says where`);
 
-    if (windows) {
-      // TEMPORARY: which downloads does WebView2 let through?
-      const toasts = () => page.evaluate("document.querySelector('.toasts').innerText + ' | dialogs: ' + [...document.querySelectorAll('.dialog')].map((d) => d.innerText).join()");
-      const saved = async (what, name) => { let ok = false; for (let i = 0; i < 80 && !ok; i++) { ok = (await toasts()).includes(name); await sleep(100); } console.log(`PROBE ${what}: ${ok ? "saved" : "NOT SAVED"}; ${JSON.stringify(await toasts())}`); };
-      const at = (selector, text) => page.evaluate(`(() => { const r = [...document.querySelectorAll('${selector}')].find((b) => b.innerText.includes('${text}')).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()`);
-      const exp = await at(".menu button", "Export"), brand = await at(".brand", "J-D-C");
-      const blob = (name) => page.plain(`(() => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['x'], { type: 'text/html' })); a.download = '${name}'; a.click(); return navigator.userActivation.isActive })()`);
-      const quiet = () => sleep(6000);
-      await page.mouse(...exp); await saved("1 real Export", "sign-in"); await quiet();
-      await page.mouse(...exp); await saved("2 real Export again", "sign-in"); await quiet();
-      await page.mouse(...brand); console.log("active", await blob("late1.html")); await saved("3 html right after a click", "late1"); await quiet();
-      await page.mouse(...brand); await sleep(7000); console.log("active", await blob("late2.sql")); await saved("4 sql 7 s after a click", "late2"); await quiet();
-      await page.mouse(...exp); await saved("5 real Export", "sign-in"); await quiet();
-      await page.mouse(...brand); await sleep(7000); console.log("active", await blob("late3.html")); await saved("6 html 7 s after a click", "late3"); await quiet();
-      await page.mouse(...exp); await saved("7 real Export", "sign-in"); await quiet();
-      await page.plain("void (() => { const f = window.fetch; window.fetch = async (...a) => { if (String(a[0]).startsWith('/api/graph')) await new Promise((r) => setTimeout(r, 7000)); return f(...a) } })()");
-      await page.mouse(...exp); await sleep(7000); await saved("8 real Export that takes 7 s", "sign-in"); await quiet();
-    }
-    await click(".menu button", "Export");
+    // WebView2 lets a page save one file per real mouse click, and the file above was the one it allows without.
+    if (page.mouse) await page.mouse(...await page.evaluate("(() => { const r = [...document.querySelectorAll('.menu button')].find((b) => b.innerText === 'Export').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()"));
+    else await click(".menu button", "Export");
     const exported = await until("the project export", () => page.evaluate("/Saved (.+\\.html)/.exec(document.body.innerText)?.[1]"), 20_000);
     const html = readFileSync(exported, "utf8");
     assert(html.trimEnd().endsWith("</html>") && html.includes("Sign-in requirement") && html.includes("user_roles"), "the exported file should be complete");
