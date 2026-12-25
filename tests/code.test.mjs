@@ -106,6 +106,9 @@ test("budgets are checked", () => {
 
 test("secrets are replaced; references to them stay", () => {
   const hidden = (s, rel = "a.ts") => redact(rel, s).text;
+  // A budget of tokens is a number, not a token.
+  for (const plain of ['TokenBudget = "unlimited"', 'token_count: "three hundred"']) assert.equal(hidden(plain), plain);
+  assert.equal(hidden('tokenLimitKey = "abcdef123"'), 'tokenLimitKey = "[removed]"');
   // Put together here, so that scanners of this repository do not take the samples for real keys.
   for (const key of ["AKIA" + "IOSFODNN7EXAMPLE", "ghp_" + "a1B2".repeat(9), "sk-" + "ant-api03-" + "a1B2c3D4".repeat(5)]) assert.equal(hidden(`use(${key})`), "use([removed])");
   assert.equal(hidden("url: postgres://me:pass1234@host/db", "a.yaml").includes("pass1234"), false);
@@ -119,11 +122,33 @@ test("names and imports are found in several languages", () => {
   const names = (rel, text) => symbolsOf(rel, text).map((s) => s.name);
   assert.deepEqual(names("a.rs", "pub(crate) async fn read_all() {}"), ["read_all"]);
   assert.deepEqual(names("a.py", "class A:\n    def go(self):"), ["A", "go"]);
-  const files = new ImportFinder(["src/lib.rs", "src/db/mod.rs", "app/a.py", "app/b.py", "web/src/x.ts", "web/src/y/index.ts"]);
+  const files = new ImportFinder(["src/lib.rs", "src/db/mod.rs", "app/a.py", "app/b.py", "web/src/x.ts", "web/src/y/index.ts"].map((path) => ({ path, text: "" })));
   assert.deepEqual(files.importsOf("src/lib.rs", "use crate::db::{Pool, self};"), ["src/db/mod.rs"]);
   assert.deepEqual(files.importsOf("app/a.py", "from .b import c"), ["app/b.py"]);
   assert.deepEqual(files.importsOf("web/src/x.ts", "import z from './y'\nimport react from 'react'"), ["web/src/y/index.ts"]);
 });
+
+test("C#, Java and Kotlin files use the files whose types they name", () => {
+  const code = Object.entries({
+    "Core/User.cs": "\uFEFFnamespace Shop.Core;\npublic sealed record User(int Id);\n",
+    "Core/Data/Store.cs": "namespace Shop.Core.Data;\npublic partial class Store { public User Find() => null; }\n",
+    "Other/User.cs": "namespace Other;\nclass User {}\n",
+    "App/Global.cs": "global using Shop.Core.Data;\n",
+    "App/Main.cs": "namespace App;\n// asks the User\nclass Main { Store s; }\n",
+    "App/Full.cs": "namespace App;\nclass Full { Shop.Core.User u; }\n",
+    "j/a/Order.java": "package a;\npublic class Order {}\n", "j/a/Cart.java": "package a;\nclass Cart { Order o; }\n", "j/b/Order.kt": "package b\ndata class Order(val id: Int)\n",
+  }).map(([path, text]) => ({ path, text }));
+  const files = new ImportFinder(code), of = (rel) => files.importsOf(rel, code.find((f) => f.path === rel).text);
+  assert.deepEqual(of("Core/Data/Store.cs"), ["Core/User.cs"], "a namespace around its own, and not the User of another project");
+  assert.deepEqual(of("App/Main.cs"), ["Core/Data/Store.cs"], "through a global using; a comment does not count");
+  assert.deepEqual(of("App/Full.cs"), ["Core/User.cs"]);
+  assert.deepEqual(of("j/a/Cart.java"), ["j/a/Order.java"]);
+});
+
+test("a pack leaves out code that matches only what the whole project is called", () => workspace(async (ws) => {
+  const found = ws.pack({ item: "doc-cart" }).included.filter((x) => x.section === "Matching code").map((x) => x.path);
+  assert.deepEqual(found, ["Shop.Core/Cart.cs"]);
+}, { "docs/cart.md": "---\nid: doc-cart\ntitle: Shop core cart\n---\nAdds things.\n", "Shop.Core/Cart.cs": "class Cart {}\n", ...Object.fromEntries(["Mail", "Tax", "Stock", "Price", "Login", "Report", "Theme", "Clock", "Audit"].map((n) => [`Shop.Core/${n}.cs`, `class ${n} {}\n`])) }));
 
 test(".gitignore rules decide which code is left out", () => {
   const ignored = gitignore([[".gitignore", "/dist\n*.gen.ts\n!keep.gen.ts\nlogs/\n"], ["web/.gitignore", "tmp\n"]]);

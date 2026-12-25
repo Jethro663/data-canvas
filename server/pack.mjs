@@ -111,18 +111,24 @@ function searchFor(ws, item, linked) {
   return { words: [...words].sort((a, b) => (a[0] < b[0] ? -1 : 1)), routes: [...routes].sort() };
 }
 
-/** Code files that fit the search, best first: [{ path, why, score }]. */
+/** Score of a file next to pinned code. Imports say more than a word or two in common. */
+const NEAR = 15;
+
+/** Code files that fit the search, best first: [{ path, why, score }]. `near` names files next to pinned code, with the reason. */
 function matchingCode(files, { words, routes }, near) {
   const known = files.map((f) => ({ ...f, low: f.text.toLowerCase() }));
   // A word that is in a third of all files says nothing about any of them.
   const common = new Set(words.filter(([w]) => known.length >= 9 && known.filter((f) => f.low.includes(w)).length * 3 > known.length).map(([w]) => w));
+  // The same for names and paths: in a project called Shop, "shop" is in every path.
+  for (const f of known) { f.inPath = wordsOf(f.path); f.names = wordsOf(symbolsOf(f.path, f.text).map((s) => s.name).join(" ")); }
+  const usual = (key) => new Set(words.filter(([w]) => known.length >= 9 && known.filter((f) => f[key].has(w)).length * 3 > known.length).map(([w]) => w));
+  const usualPath = usual("inPath"), usualNames = usual("names");
   const out = [];
   for (const f of known) {
-    const inPath = wordsOf(f.path), names = wordsOf(symbolsOf(f.path, f.text).map((s) => s.name).join(" "));
     const hits = [];
     let score = 0, strong = 0;
     for (const [w, weight] of words) {
-      const named = (inPath.has(w) ? 6 : 0) + (names.has(w) ? 4 : 0);
+      const named = (f.inPath.has(w) && !usualPath.has(w) ? 6 : 0) + (f.names.has(w) && !usualNames.has(w) ? 4 : 0);
       const text = !common.has(w) && f.low.includes(w) ? 1 : 0;
       if (!named && !text) continue;
       score += weight * (named + text);
@@ -130,8 +136,8 @@ function matchingCode(files, { words, routes }, near) {
       hits.push([w, weight * (named + text)]);
     }
     for (const r of routes) if (["\"", "'", "`"].some((q) => f.text.includes(q + r))) { score += 15; strong++; hits.push([r, 15]); }
-    if (near.has(f.path)) score += 6;
-    if (strong || near.has(f.path)) out.push({ path: f.path, score, why: hits.length ? `matches ${hits.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 4).map(([w]) => w).join(", ")}` : `imported by ${near.get(f.path)}` });
+    if (near.has(f.path)) score += NEAR;
+    if (strong || near.has(f.path)) out.push({ path: f.path, score, why: near.get(f.path) ?? `Found by search: matches ${hits.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 4).map(([w]) => w).join(", ")}` });
   }
   out.sort((a, b) => b.score - a.score || (a.path < b.path ? -1 : 1));
   const least = Math.max(6, Math.floor((out[0]?.score ?? 0) / 4));
@@ -234,12 +240,16 @@ export function buildPack(ws, { item: given, budget: givenBudget, mode = "build"
 
   if (mode !== "build") for (const t of impact.tests.files.slice(0, MAX_TEST_FILES)) placeCode("Tests", t.path, `Test: ${t.why}`, Math.floor(room / 4));
 
-  const code = ws.codeFiles(), finder = new ImportFinder(code.map((f) => f.path)), near = new Map();
-  for (const f of code) if (pins.some((p) => (p.now ?? p.path) === f.path)) for (const to of finder.importsOf(f.path, f.text)) if (!near.has(to)) near.set(to, f.path);
+  const code = ws.codeFiles(), finder = new ImportFinder(code), near = new Map();
+  const pinned = new Set(pins.map((p) => p.now ?? p.path));
+  for (const f of code) for (const to of finder.importsOf(f.path, f.text)) {
+    if (pinned.has(f.path) && !near.has(to)) near.set(to, `Imported by ${f.path}`);
+    if (pinned.has(to) && !isTest(to) && !near.has(f.path)) near.set(f.path, `Imports ${to}`);
+  }
   const search = searchFor(ws, item, [...linked.keys()].map(entryOf));
   // Settings and data files match words by accident; only pins bring those in.
   const pool = code.filter((f) => !isTest(f.path) && !done.has(f.path) && !/\.(json|ya?ml|toml|html)$/i.test(f.path));
-  for (const m of matchingCode(pool, search, near)) placeCode("Matching code", m.path, `Found by search: ${m.why}`, Math.floor(room / 4));
+  for (const m of matchingCode(pool, search, near)) placeCode("Matching code", m.path, m.why, Math.floor(room / 4));
 
   for (const [k, why] of mentioned) placeItem("Also mentioned", entryOf(k), why, Math.floor(room / 8));
 

@@ -1198,7 +1198,7 @@ impl Workspace {
     /// where it cannot help or the limit is reached; `cut` counts the latter.
     pub fn code_for_scan(&self) -> Value {
         let code = self.code_files();
-        let finder = ImportFinder::new(code.iter().map(|(path, _)| *path));
+        let finder = ImportFinder::new(&code);
         let (mut left, mut cut) = (MAX_SCAN_BYTES, 0);
         let files: Vec<Value> = code
             .iter()

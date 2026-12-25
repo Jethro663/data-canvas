@@ -42,7 +42,7 @@ export function buildImpact(ws, idOrPath) {
 
   // Who imports whom, from every code file.
   const code = ws.codeFiles();
-  const finder = new ImportFinder(code.map((f) => f.path));
+  const finder = new ImportFinder(code);
   const imports = new Map(), importers = new Map();
   for (const f of code) {
     const own = finder.importsOf(f.path, f.text);

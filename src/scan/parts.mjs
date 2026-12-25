@@ -110,13 +110,6 @@ function choose(files) {
   }
 }
 
-/** Which files a C# file uses: those that declare a namespace it names. The services do not follow C# imports. */
-function csharp(files) {
-  const spaces = new Map(), own = new Map();
-  for (const f of files) if (extOf(f.path) === ".cs") { const n = /\bnamespace\s+([\w.]+)/.exec(f.code)?.[1]; if (n) { own.set(f.path, n); spaces.set(n, [...(spaces.get(n) ?? []), f.path]); } }
-  return (f) => { const mine = own.get(f.path); return packagesOf(f).filter((n) => n !== mine).flatMap((n) => spaces.get(n) ?? []); };
-}
-
 /**
  * What connects the given parts. Used for a new board, and later with the
  * paths that are on a board to see whether they are still connected that way.
@@ -131,12 +124,12 @@ export function connections(files, paths, { routes, calls, engine }) {
     if (!old) out.set(key, { from, to, kind, n: 1, evidence });
     else { old.n++; if (old.kind === "HTTP" && kind === "imports") Object.assign(old, { kind, evidence }); }
   };
-  const program = files.filter((f) => isProgram(f.path)), at = new Map(program.map((f) => [f.path, partOf(paths, f.path)])), uses = csharp(program);
+  const program = files.filter((f) => isProgram(f.path)), at = new Map(program.map((f) => [f.path, partOf(paths, f.path)]));
   const engines = new Set();
   const plain = [];
   for (const f of program) {
     const from = at.get(f.path);
-    for (const to of extOf(f.path) === ".cs" ? uses(f) : f.imports) if (at.has(to)) add(from, at.get(to), "imports", `${f.path} imports ${to}`);
+    for (const to of f.imports) if (at.has(to)) add(from, at.get(to), "imports", `${f.path} imports ${to}`);
     for (const name of packagesOf(f)) {
       const lib = LIBRARIES.find(([re]) => re.test(name));
       if (!lib) continue;

@@ -638,7 +638,7 @@ export class Workspace {
    * where it cannot help or the limit is reached; `cut` counts the latter.
    */
   codeForScan() {
-    const code = this.codeFiles(), finder = new ImportFinder(code.map((f) => f.path));
+    const code = this.codeFiles(), finder = new ImportFinder(code);
     let left = MAX_SCAN_BYTES, cut = 0;
     const files = code.map(({ path: rel, text }) => {
       const useful = !NO_SCAN_TEXT.test(rel) || SCAN_ANYWAY.test(rel), size = this.index.get(rel).size;

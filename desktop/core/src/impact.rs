@@ -84,7 +84,7 @@ pub fn build(ws: &Workspace, id_or_path: &str) -> Result<Value> {
 
     // Who imports whom, from every code file.
     let code = ws.code_files();
-    let finder = ImportFinder::new(code.iter().map(|(p, _)| *p));
+    let finder = ImportFinder::new(&code);
     let mut imports: HashMap<&str, IndexSet<&str>> = HashMap::new();
     let mut importers: HashMap<&str, Vec<&str>> = HashMap::new();
     for (rel, text) in &code {

@@ -147,19 +147,25 @@ fn search_for(ws: &Workspace, item: &Entry, linked: &[&Entry]) -> Search {
     Search { words, routes }
 }
 
-/// Code files that fit the search, best first: path and reason.
-fn matching_code<'a>(files: &[(&'a str, &str)], search: &Search, near: &HashMap<&str, &str>) -> Vec<(&'a str, String)> {
+/// Score of a file next to pinned code. Imports say more than a word or two in common.
+const NEAR: usize = 15;
+
+/// Code files that fit the search, best first: path and reason. `near` names files next to pinned code, with the reason.
+fn matching_code<'a>(files: &[(&'a str, &str)], search: &Search, near: &HashMap<&str, String>) -> Vec<(&'a str, String)> {
     let known: Vec<(&str, &str, String)> = files.iter().map(|(p, t)| (*p, *t, t.to_lowercase())).collect();
     // A word that is in a third of all files says nothing about any of them.
     let common = |w: &str| known.len() >= 9 && known.iter().filter(|f| f.2.contains(w)).count() * 3 > known.len();
     let common: HashSet<&str> = search.words.iter().map(|(w, _)| w.as_str()).filter(|w| common(w)).collect();
+    // The same for names and paths: in a project called Shop, "shop" is in every path.
+    let in_paths: Vec<_> = known.iter().map(|(path, ..)| words_of(path)).collect();
+    let in_names: Vec<_> = known.iter().map(|(path, text, _)| words_of(&symbols_of(path, text).into_iter().map(|s| s.name).collect::<Vec<_>>().join(" "))).collect();
+    let usual = |sets: &[IndexSet<String>]| -> HashSet<&str> { search.words.iter().map(|(w, _)| w.as_str()).filter(|w| known.len() >= 9 && sets.iter().filter(|s| s.contains(*w)).count() * 3 > known.len()).collect() };
+    let (usual_path, usual_names) = (usual(&in_paths), usual(&in_names));
     let mut out: Vec<(usize, &str, String)> = Vec::new();
-    for (path, text, low) in &known {
-        let in_path = words_of(path);
-        let names = words_of(&symbols_of(path, text).into_iter().map(|s| s.name).collect::<Vec<_>>().join(" "));
+    for (i, (path, text, low)) in known.iter().enumerate() {
         let (mut score, mut strong, mut hits) = (0, 0, Vec::new());
         for (w, weight) in &search.words {
-            let named = usize::from(in_path.contains(w)) * 6 + usize::from(names.contains(w)) * 4;
+            let named = usize::from(in_paths[i].contains(w) && !usual_path.contains(w.as_str())) * 6 + usize::from(in_names[i].contains(w) && !usual_names.contains(w.as_str())) * 4;
             let in_text = usize::from(!common.contains(w.as_str()) && low.contains(w.as_str()));
             if named + in_text > 0 {
                 score += weight * (named + in_text);
@@ -173,11 +179,11 @@ fn matching_code<'a>(files: &[(&'a str, &str)], search: &Search, near: &HashMap<
             hits.push((Reverse(15), r));
         }
         let near = near.get(path);
-        score += near.map_or(0, |_| 6);
+        score += near.map_or(0, |_| NEAR);
         if strong > 0 || near.is_some() {
             hits.sort();
             let best: Vec<&str> = hits.iter().take(4).map(|(_, w)| *w).collect();
-            let why = if best.is_empty() { format!("imported by {}", near.unwrap_or(&"")) } else { format!("matches {}", best.join(", ")) };
+            let why = near.cloned().unwrap_or_else(|| format!("Found by search: matches {}", best.join(", ")));
             out.push((score, path, why));
         }
     }
@@ -357,17 +363,23 @@ pub fn build(ws: &Workspace, given: &str, budget: Option<&str>, mode: &str) -> R
 
     let code = ws.code_files();
     let files: Vec<(&str, &str)> = code.iter().map(|(p, t)| (*p, t.as_ref())).collect();
-    let finder = ImportFinder::new(files.iter().map(|(p, _)| *p));
-    let mut near: HashMap<&str, &str> = HashMap::new();
-    for (rel, text) in files.iter().filter(|(rel, _)| pins.iter().any(|p| p.place() == Some(rel))) {
+    let finder = ImportFinder::new(&files);
+    let mut near: HashMap<&str, String> = HashMap::new();
+    let pinned = |rel: &str| pins.iter().any(|p| p.place() == Some(rel));
+    for (rel, text) in &files {
         for to in finder.imports_of(rel, text) {
-            near.entry(to).or_insert(rel);
+            if pinned(rel) {
+                near.entry(to).or_insert_with(|| format!("Imported by {rel}"));
+            }
+            if pinned(to) && !is_test(to) {
+                near.entry(rel).or_insert_with(|| format!("Imports {to}"));
+            }
         }
     }
     // Settings and data files match words by accident; only pins bring those in.
     let pool: Vec<(&str, &str)> = files.iter().copied().filter(|(p, _)| !is_test(p) && !pack.done.contains(*p) && !matches!(ext_name(p).to_lowercase().as_str(), ".json" | ".yaml" | ".yml" | ".toml" | ".html")).collect();
     for (rel, why) in matching_code(&pool, &search_for(ws, item, &linked_entries), &near) {
-        pack.code("Matching code", rel, &format!("Found by search: {why}"), room / 4);
+        pack.code("Matching code", rel, &why, room / 4);
     }
     for (k, why) in &mentioned {
         if let Some(e) = entry_of(k) {
