@@ -91,10 +91,10 @@ export function Icon({ name, size, className, title }: { name: IconName | string
 
 /** Icon and accent colour for a file in the explorer and tabs. */
 export function fileIcon(path: string, type?: string): { name: IconName; color: string } {
-  if (type === 'board' || path.endsWith('.board.json')) return { name: 'board', color: '#4fc1ff' }
-  if (type === 'erd' || path.endsWith('.erd.json')) return { name: 'erd', color: '#c586c0' }
-  if (type === 'doc' || /\.(md|markdown)$/i.test(path)) return { name: 'doc', color: '#519aba' }
-  if (/\.json$/i.test(path)) return { name: 'json', color: '#cbcb41' }
-  if (/\.(png|jpe?g|gif|webp|svg)$/i.test(path)) return { name: 'image', color: '#a074c4' }
-  return { name: 'file', color: '#8f8f8f' }
+  if (type === 'board' || path.endsWith('.board.json')) return { name: 'board', color: 'var(--c-board)' }
+  if (type === 'erd' || path.endsWith('.erd.json')) return { name: 'erd', color: 'var(--c-erd)' }
+  if (type === 'doc' || /\.(md|markdown)$/i.test(path)) return { name: 'doc', color: 'var(--c-doc)' }
+  if (/\.json$/i.test(path)) return { name: 'json', color: 'var(--c-json)' }
+  if (/\.(png|jpe?g|gif|webp|svg)$/i.test(path)) return { name: 'image', color: 'var(--c-image)' }
+  return { name: 'file', color: 'var(--c-file)' }
 }

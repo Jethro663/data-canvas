@@ -11,8 +11,8 @@ export const GRAPH_PATH = 'jdc:graph'
 export const TRACE_PATH = 'jdc:traceability'
 /** Tab name and icon of each workspace-wide view, keyed by its path. */
 export const WORKSPACE_VIEWS: Record<string, { name: string; icon: string; color: string }> = {
-  [GRAPH_PATH]: { name: 'Workspace graph', icon: 'graph', color: '#89d185' },
-  [TRACE_PATH]: { name: 'Traceability', icon: 'trace', color: '#e2c08d' },
+  [GRAPH_PATH]: { name: 'Workspace graph', icon: 'graph', color: 'var(--c-graph)' },
+  [TRACE_PATH]: { name: 'Traceability', icon: 'trace', color: 'var(--c-trace)' },
 }
 export const FOCUS_EVENT = 'jdc:graph-focus'
 

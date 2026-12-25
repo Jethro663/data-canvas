@@ -343,7 +343,7 @@ const EntityNode = memo(function EntityNode({ data, id }: NodeProps<ENode>) {
   const head = e.color ? { background: `color-mix(in srgb, ${e.color} 30%, var(--node))` } : undefined
   return (
     <div className="ent" style={e.color ? { borderColor: e.color } : undefined}>
-      <div className="ehead" style={head}>
+      <div className={`ehead${head ? ' tinted' : ''}`} style={head}>
         <span>{e.name}</span><span className="cnt">{e.fields.length}</span>
         <Handle id="h-l" type="source" position={Position.Left} />
         <Handle id="h-r" type="source" position={Position.Right} />
@@ -366,7 +366,7 @@ const EntityNode = memo(function EntityNode({ data, id }: NodeProps<ENode>) {
 function RelEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, selected }: EdgeProps<REdge>) {
   const [path, lx, ly] = getSmoothStepPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition, offset: 24, borderRadius: 6 })
   const r = data!.rel
-  const color = selected ? 'var(--focus)' : 'var(--muted)'
+  const color = selected ? 'var(--focus)' : 'var(--edge)'
   const dir = (p: Position) => (p === Position.Left ? [-1, 0] : p === Position.Right ? [1, 0] : p === Position.Top ? [0, -1] : [0, 1])
   const glyph = (x: number, y: number, p: Position, end: End) => {
     const [dx, dy] = dir(p), [px, py] = [-dy, dx]
@@ -374,12 +374,12 @@ function RelEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targe
     const bar = (d: number) => <path d={`M${at(d, -7)}L${at(d, 7)}`} />
     const ring = (d: number) => <circle cx={x + dx * d} cy={y + dy * d} r={4.5} fill="var(--canvas)" />
     return end.cardinality === 'many'
-      ? <g stroke={color} strokeWidth={1.5} fill="none"><path d={`M${at(14)}L${at(0, -8)}M${at(14)}L${at(0, 8)}M${at(14)}L${at(0)}`} />{end.optional ? ring(22) : bar(19)}</g>
-      : <g stroke={color} strokeWidth={1.5} fill="none">{bar(9)}{end.optional ? ring(19) : bar(15)}</g>
+      ? <g stroke={color} strokeWidth={2} fill="none"><path d={`M${at(14)}L${at(0, -8)}M${at(14)}L${at(0, 8)}M${at(14)}L${at(0)}`} />{end.optional ? ring(22) : bar(19)}</g>
+      : <g stroke={color} strokeWidth={2} fill="none">{bar(9)}{end.optional ? ring(19) : bar(15)}</g>
   }
   return (
     <g>
-      <path id={id} d={path} fill="none" stroke={color} strokeWidth={selected ? 2 : 1.5} className="react-flow__edge-path" />
+      <path id={id} d={path} fill="none" stroke={color} strokeWidth={selected ? 3 : 2} className="react-flow__edge-path" />
       <path d={path} fill="none" stroke="transparent" strokeWidth={18} className="react-flow__edge-interaction" />
       {glyph(sourceX, sourceY, sourcePosition, r.from)}
       {glyph(targetX, targetY, targetPosition, r.to)}

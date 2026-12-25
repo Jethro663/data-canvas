@@ -1,6 +1,6 @@
 /**
  * App-wide state shared by the shell and editors: workspace tree, open tabs
- * (in up to two editor groups, like VS Code's split view), dirty flags,
+ * (in up to two editor groups, side by side), dirty flags,
  * toasts and modal prompts.
  *
  * Tabs are keyed by workspace-relative path (history views use

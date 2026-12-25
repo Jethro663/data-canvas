@@ -86,7 +86,7 @@ function toRFNode(n: BNode, ids: Set<string>): RFNode {
   return { id: n.id, type: 'jnode', position: { x: n.x ?? 0, y: n.y ?? 0 }, width: n.width ?? s.w, height: n.height ?? s.h, parentId: n.parent && ids.has(n.parent) ? n.parent : undefined, zIndex: CONTAINERS.has(n.kind) ? -1 : undefined, data: { raw: n } }
 }
 function toRFEdge(e: BEdge): RFEdge {
-  const marker = { type: MarkerType.ArrowClosed, width: 18, height: 18 }
+  const marker = { type: MarkerType.ArrowClosed, width: 18, height: 18, color: 'var(--edge)' }
   return {
     id: e.id, source: e.from, target: e.to, sourceHandle: e.fromHandle ?? null, targetHandle: e.toHandle ?? null, label: e.label, type: 'smoothstep',
     markerEnd: e.arrow === 'none' ? undefined : marker, markerStart: e.arrow === 'both' ? marker : undefined,
@@ -560,7 +560,7 @@ const BoardNode = memo(function BoardNode({ id, data, selected }: NodeProps<RFNo
   return (
     <>
       <NodeResizer isVisible={selected} minWidth={60} minHeight={minSize} />
-      <div className={`jn k-${n.kind}`} style={style} onDoubleClick={(e) => { e.stopPropagation(); ctx.setEditing(id, true) }}>
+      <div className={`jn k-${n.kind}${n.color ? ' tinted' : ''}`} style={style} onDoubleClick={(e) => { e.stopPropagation(); ctx.setEditing(id, true) }}>
         {!plain && <div className="kind"><Icon name={n.kind} />{n.kind}</div>}
         {n.kind === 'doc' && <div className="kind"><Icon name="doc" />linked item</div>}
         {data.editing
