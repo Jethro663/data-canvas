@@ -2,7 +2,7 @@
 //! reasons for them are in `server/erd-sql.mjs`, which the ERD editor uses.
 
 use crate::util::{cut, is_true, list, some_text, text};
-use regex::Regex;
+use regex::{Captures, Regex};
 use serde_json::Value;
 use std::sync::LazyLock;
 
@@ -18,6 +18,13 @@ pub fn needs_prefix(column_type: &str) -> bool {
 
 fn quote(s: &str) -> String {
     format!("`{}`", s.replace('`', "``"))
+}
+
+/// A type in upper case, except for quoted ENUM and SET values.
+fn upper_type(column_type: &str) -> String {
+    static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?s)'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"|[^'"]+"#).unwrap());
+    let part = |m: &Captures| if m[0].starts_with(['\'', '"']) { m[0].to_string() } else { m[0].to_uppercase() };
+    RE.replace_all(column_type, part).into_owned()
 }
 
 fn by_id<'a>(items: &'a [Value], id: &str) -> Option<&'a Value> {
@@ -51,7 +58,7 @@ pub fn erd_to_mysql(erd: &Value, source: &str) -> String {
         let mut lines: Vec<String> = Vec::new();
         for f in fields {
             let pk = is_true(f, "pk");
-            let mut line = format!("{} {}", quote(text(f, "name")), some_text(f, "type").unwrap_or("varchar(255)").to_uppercase());
+            let mut line = format!("{} {}", quote(text(f, "name")), upper_type(some_text(f, "type").unwrap_or("varchar(255)")));
             line += if pk || f.get("nullable") == Some(&Value::Bool(false)) { " NOT NULL" } else { " NULL" };
             if let Some(d) = some_text(f, "default") {
                 line += &format!(" DEFAULT {d}");

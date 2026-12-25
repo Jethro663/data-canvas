@@ -125,6 +125,16 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await page.locator(".react-flow__node:visible").first().waitFor();
     await shot("erd");
   });
+  await step(`[${name}] adds a table to the ERD from MySQL code`, async () => {
+    const file = path.join(ws, "models", "identity.erd.json");
+    const has = async () => JSON.parse(await fs.readFile(file, "utf8")).entities.some((e) => e.name === `from_${name}`);
+    await page.getByRole("button", { name: "Import MySQL" }).click();
+    await page.getByLabel("MySQL code", { exact: true }).fill(`CREATE TABLE from_${name} (id int PRIMARY KEY, user_id bigint unsigned, FOREIGN KEY (user_id) REFERENCES users (id));`);
+    await page.getByText("1 table, 1 relationship").waitFor();
+    await shot("import");
+    await page.getByRole("button", { name: "Add to this ERD" }).click();
+    await until(has, "the new table on disk");
+  });
   await step(`[${name}] makes a new document with Option+N as a Mac sends it`, async () => {
     await macOption("KeyN", "Dead");
     await page.getByRole("dialog", { name: "New document" }).waitFor({ timeout: 3000 });

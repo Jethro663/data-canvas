@@ -16,6 +16,8 @@ import { api, connectEvents, initToken, onEvent, type Entry, type Problem, type 
 import { Ctx, pendingAnchor, type AppCtx, type AskOptions, type Group, type Tab, type Toast } from './state'
 import { Icon, fileIcon } from './icons'
 import { Explorer, SearchPanel, LinksPanel, ProblemsPanel, AgentsPanel, TrashPanel } from './shell/Panels'
+import { ImportSqlDialog, count } from './shell/ImportSql'
+import type { ErdImport } from './editors/erdImport.mjs'
 import { Palette, AskDialog, FolderPicker, Welcome, type Command } from './shell/Dialogs'
 import { DocEditor } from './editors/DocEditor'
 import { BoardEditor } from './editors/BoardEditor'
@@ -54,6 +56,7 @@ export default function App() {
   const [palette, setPalette] = useState<'files' | 'commands' | null>(null)
   const [asking, setAsking] = useState<{ opts: AskOptions; resolve: (v: string | null) => void } | null>(null)
   const [picker, setPicker] = useState(false)
+  const [importing, setImporting] = useState(false)
   const [toasts, setToasts] = useState<Toast[]>([])
   const savers = useRef(new Map<string, () => Promise<void>>())
   const layoutLoaded = useRef<string | null>(null)
@@ -191,6 +194,16 @@ export default function App() {
     } catch (e) { toast(`Could not create: ${(e as Error).message}`, 'error') }
   }, [ask, openPath, toast])
 
+  /** Save tables read from MySQL code as a new ERD and open it. */
+  const importErd = useCallback(async ({ entities, relationships }: ErdImport, title: string) => {
+    try {
+      const created = await api.create({ type: 'erd', title, data: { entities, relationships } })
+      setImporting(false)
+      openPath(created.path)
+      toast(`Imported ${count(entities.length, 'table')} into ${created.path}.`, 'info')
+    } catch (e) { toast(`Could not import: ${(e as Error).message}`, 'error') }
+  }, [openPath, toast])
+
   const activeTab = groups[focused]?.tabs.find((t) => t.key === groups[focused].active)
   const activeEntry = activeTab ? entries.get(activeTab.path) : undefined
 
@@ -233,6 +246,7 @@ export default function App() {
     ...Object.entries(DOC_TEMPLATES).filter(([k]) => k !== 'doc').map(([k, t]) => ({ id: `new-${k}`, label: `New: ${t.label}`, run: () => newItem('doc', 'docs', { kind: k }) })),
     { id: 'new-board', label: 'New: System design board', run: () => newItem('board', 'boards') },
     { id: 'new-erd', label: 'New: ERD (entity-relationship diagram)', run: () => newItem('erd', 'models') },
+    { id: 'import-mysql', label: 'New: ERD from MySQL code (import)', run: () => setImporting(true) },
     { id: 'open-folder', label: 'File: Open or create folder…', run: () => setPicker(true) },
     { id: 'save', label: 'File: Save', hint: 'Ctrl+S', run: saveActive },
     { id: 'save-all', label: 'File: Save all', run: saveAll },
@@ -422,7 +436,7 @@ export default function App() {
                     return <div className="breadcrumbs">{parts.map((p, i) => <span key={i} style={{ display: 'contents' }}>{i > 0 && <span className="sep">›</span>}<span>{p}</span></span>)}{entries.get(t.path)?.id && !entries.get(t.path)!.id!.startsWith('path:') && <span className="mono" style={{ marginLeft: 'auto', opacity: .7 }}>{entries.get(t.path)!.id}</span>}</div>
                   })()}
                   <div className="editor-host">
-                    {!g.tabs.length && <Welcome recent={status.recent} cli={status.cli} hasWorkspace onNew={(t) => newItem(t, t === 'doc' ? 'docs' : t === 'board' ? 'boards' : 'models')} onPick={() => setPicker(true)} onOpenRecent={(p) => api.open(p).then(refresh).catch((e) => toast(e.message, 'error'))} />}
+                    {!g.tabs.length && <Welcome recent={status.recent} cli={status.cli} hasWorkspace onImport={() => setImporting(true)} onNew={(t) => newItem(t, t === 'doc' ? 'docs' : t === 'board' ? 'boards' : 'models')} onPick={() => setPicker(true)} onOpenRecent={(p) => api.open(p).then(refresh).catch((e) => toast(e.message, 'error'))} />}
                     {g.tabs.map((t) => <div key={t.key} className={`pane${g.active === t.key ? '' : ' hidden'}`}>{renderEditor(t, g.active === t.key && gi === focused)}</div>)}
                   </div>
                 </section>
@@ -447,6 +461,7 @@ export default function App() {
 
       {palette && <Palette mode={palette} files={tree.files.filter((f) => f.type !== 'workspace')} commands={commands} onClose={() => setPalette(null)} onOpen={(p) => openPath(p)} />}
       {asking && <AskDialog opts={asking.opts} onDone={(v) => { asking.resolve(v); setAsking(null) }} />}
+      {importing && ws && <ImportSqlDialog titled onImport={importErd} onClose={() => setImporting(false)} />}
       {picker && <FolderPicker start={ws?.root} onClose={() => setPicker(false)} onOpened={() => { layoutLoaded.current = null; refresh() }} />}
       <div className="toasts" aria-live="polite">
         {toasts.map((t) => (

@@ -9,7 +9,8 @@
  * Canvas: drag from a field's side dot to another entity's field to create a
  * many-to-one relationship (the source field becomes a foreign key). Ends are
  * drawn in crow's-foot notation: bar = one, fork = many, circle = optional.
- * The inspector edits entities, fields, indexes and relationships. Exports: MySQL DDL
+ * The inspector edits entities, fields, indexes and relationships. Import MySQL
+ * (erdImport.mjs) adds tables from pasted SQL. Exports: MySQL DDL
  * (server/erd-sql.mjs, shared with the CLI),
  * Mermaid erDiagram, PNG/SVG. Problems (dangling keys, duplicate names) come
  * from the service's validation and are listed in the inspector.
@@ -27,6 +28,9 @@ import { ConflictBanner, DeletedBanner } from './Conflict'
 import { useUndo, useDebounced, exportDiagram, download } from './flowShared'
 import { Icon } from '../icons'
 import { erdToMysql, indexName } from '../../server/erd-sql.mjs'
+import { layoutErd } from './erdLayout.mjs'
+import type { ErdImport } from './erdImport.mjs'
+import { ImportSqlDialog, count } from '../shell/ImportSql'
 
 type Field = { id: string; name: string; type?: string; nullable?: boolean; pk?: boolean; unique?: boolean; default?: string; references?: { entity: string; field?: string }; note?: string; [k: string]: unknown }
 type Index = { id: string; name?: string; fields: string[]; unique?: boolean; type?: 'index' | 'fulltext'; note?: string; [k: string]: unknown }
@@ -60,6 +64,7 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
   const [rels, setRels] = useState<Rel[]>([])
   const [meta, setMeta] = useState<ErdMeta>({} as ErdMeta)
   const [sel, setSel] = useState<{ entity?: string; field?: string; rel?: string }>({})
+  const [importing, setImporting] = useState(false)
   const changed = useRef(false)
   const lastSnap = useRef<Erd | null>(null)
   const undo = useUndo<Erd>()
@@ -67,6 +72,7 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
   const fitted = useRef(false)
 
   const entities = useMemo(() => nodes.map((n) => n.data.raw), [nodes])
+  const placed = useMemo(() => nodes.map((n) => ({ ...n.data.raw, ...n.position })), [nodes])
   const entById = useMemo(() => new Map(entities.map((e) => [e.id, e])), [entities])
 
   const toData = useCallback((): Erd => ({
@@ -193,29 +199,20 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
   }
 
   const autoLayout = () => {
-    // Simple layered layout: entities referenced by many others go left, their dependants to the right.
-    const depth = new Map<string, number>()
-    const visit = (id: string, seen: Set<string>): number => {
-      if (depth.has(id)) return depth.get(id)!
-      if (seen.has(id)) return 0
-      seen.add(id)
-      const parents = rels.filter((r) => r.from.entity === id && r.to.entity !== id && r.to.cardinality === 'one').map((r) => r.to.entity)
-      const d = parents.length ? 1 + Math.max(...parents.map((p) => visit(p, seen))) : 0
-      depth.set(id, d)
-      return d
-    }
-    entities.forEach((e) => visit(e.id, new Set()))
-    const cols = new Map<number, string[]>()
-    for (const e of entities) { const d = depth.get(e.id) ?? 0; cols.set(d, [...(cols.get(d) ?? []), e.id]) }
-    setNodes((ns) => ns.map((n) => {
-      const d = depth.get(n.id) ?? 0
-      const row = cols.get(d)!.indexOf(n.id)
-      let y = 0
-      for (const id of cols.get(d)!.slice(0, row)) y += (entById.get(id)?.fields.length ?? 3) * 22 + 90
-      return { ...n, position: { x: d * 320, y } }
-    }))
+    const positions = layoutErd(entities, rels)
+    setNodes((ns) => ns.map((n) => ({ ...n, position: positions.get(n.id) ?? n.position })))
     commit()
     setTimeout(() => rf.fitView({ duration: 300 }), 50)
+  }
+
+  /** Add tables read from MySQL code below the ones already here. One step for undo. */
+  const addImported = (d: ErdImport) => {
+    setNodes((ns) => [...ns.map((n) => ({ ...n, selected: false })), ...d.entities.map((e): ENode => ({ id: e.id, type: 'entity', position: { x: e.x, y: e.y }, data: { raw: e }, selected: true }))])
+    setRels((rs) => [...rs, ...d.relationships])
+    setImporting(false)
+    commit()
+    app.toast(`Added ${count(d.entities.length, 'table')}. Undo reverses it.`, 'info')
+    setTimeout(() => rf.fitView({ duration: 300 }), 80)
   }
 
   const sql = () => erdToMysql({ entities }, tab.path)
@@ -286,6 +283,7 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
           <span className="sep" />
           <button className="tb" onClick={addEntity} title="Add entity"><Icon name="plus" /> Entity</button>
           <button className="tb" onClick={autoLayout} title="Arrange entities by their references"><Icon name="layout" /> Arrange</button>
+          <button className="tb" onClick={() => setImporting(true)} title="Add tables from MySQL code"><Icon name="database" /> Import MySQL</button>
           <span className="grow" />
           <span className="muted small">{entities.length} entities · {rels.length} relationships · {dirtyRef.current ? 'Saving…' : 'Saved'}</span>
           <select aria-label="Export" value="" onChange={(e) => e.target.value && doExport(e.target.value)}>
@@ -334,6 +332,7 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
           </aside>
         </div>
       </div>
+      {importing && <ImportSqlDialog existing={placed} onImport={addImported} onClose={() => setImporting(false)} />}
     </ErdCtx.Provider>
   )
 }

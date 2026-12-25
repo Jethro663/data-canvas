@@ -6,7 +6,7 @@
  * point for a schema, not a migration: review it before running it.
  *
  * What it writes for each entity, in this order:
- *   - one line per field: name, type (upper-cased), NULL / NOT NULL, DEFAULT, UNIQUE
+ *   - one line per field: name, type (upper-cased, except ENUM and SET values), NULL / NOT NULL, DEFAULT, UNIQUE
  *   - PRIMARY KEY over every field marked pk (composite keys keep field order)
  *   - one KEY / UNIQUE KEY / FULLTEXT KEY per entry in `indexes`, columns in
  *     the order the index lists them
@@ -38,6 +38,9 @@ export const quoteId = (s) => "`" + String(s).replace(/`/g, "``") + "`";
 
 /** True when MySQL needs a prefix length to index a column of this type. */
 export const needsPrefix = (type) => NEEDS_PREFIX.test(String(type || "").trim());
+
+/** A type in upper case. Quoted parts stay as written: enum('new') and enum('NEW') are different values. */
+const upperType = (type) => type.replace(/'(?:[^'\\]|\\[\s\S]|'')*'|"(?:[^"\\]|\\[\s\S]|"")*"|[^'"]+/g, (part) => (/^['"]/.test(part) ? part : part.toUpperCase()));
 
 /** The name an index gets in SQL: its own name, or one built from the table and column names. */
 export function indexName(entity, index) {
@@ -72,7 +75,7 @@ export function erdToMysql(erd, source) {
   const tables = [];
   for (const e of entities) {
     const fields = e.fields || [];
-    const lines = fields.map((f) => `${quoteId(f.name)} ${(f.type || "varchar(255)").toUpperCase()}${f.nullable === false || f.pk ? " NOT NULL" : " NULL"}${f.default ? ` DEFAULT ${f.default}` : ""}${f.unique && !f.pk ? " UNIQUE" : ""}`);
+    const lines = fields.map((f) => `${quoteId(f.name)} ${upperType(f.type || "varchar(255)")}${f.nullable === false || f.pk ? " NOT NULL" : " NULL"}${f.default ? ` DEFAULT ${f.default}` : ""}${f.unique && !f.pk ? " UNIQUE" : ""}`);
     const pks = fields.filter((f) => f.pk);
     if (pks.length) lines.push(`PRIMARY KEY (${pks.map((f) => quoteId(f.name)).join(", ")})`);
     for (const ix of e.indexes || []) {
