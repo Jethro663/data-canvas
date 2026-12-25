@@ -24,6 +24,7 @@ import { FileEditor, HistoryView } from './editors/Other'
 import { GraphView } from './editors/GraphView'
 import { GRAPH_PATH } from './graphNav'
 import { DOC_TEMPLATES } from './templates'
+import { letterOf } from './keys'
 
 type Panel = 'explorer' | 'search' | 'links' | 'problems' | 'agents' | 'trash'
 const PANELS: { id: Panel; icon: string; label: string; key?: string }[] = [
@@ -220,7 +221,7 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey
-      const k = e.key.toLowerCase()
+      const k = letterOf(e)
       if ((mod && e.shiftKey && k === 'p') || e.key === 'F1') { e.preventDefault(); setPalette('commands') }
       else if (mod && !e.shiftKey && k === 'p') { e.preventDefault(); setPalette('files') }
       else if (mod && e.shiftKey && k === 'f') { e.preventDefault(); setPanel('search') }
