@@ -264,6 +264,20 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await page.locator(".react-flow__node").first().waitFor();
   });
 
+  await step("keeps the line ends of a file from Windows", async ({ page, open, ws, type, save, read, dirty }) => {
+    await fs.writeFile(path.join(ws, "docs", "win.md"), "# From Windows\r\n\r\nold\r\n");
+    await fs.writeFile(path.join(ws, "win.txt"), "one\r\ntwo\r\n");
+    for (const [file, start] of [["docs/win.md", "# From Windows\r\n\r\nold\r\n"], ["win.txt", "one\r\ntwo\r\n"]]) {
+      await until(() => agent("GET", `/api/items/${encodeURIComponent(file)}`).then(() => true, () => false), "the new file");
+      await page.waitForTimeout(500);
+      await open(file);
+      await type("new");
+      await save();
+      await until(async () => (await read(file)) === `${start}new`, `only the new words in ${file}, got ${JSON.stringify(await read(file))}`);
+      await dirty(0);
+    }
+  });
+
   await step("keeps connections to shapes that are missing", async ({ page, open, ws, read }) => {
     const rel = "boards/sign-in-system.board.json", file = path.join(ws, rel);
     const board = JSON.parse(await fs.readFile(file, "utf8"));

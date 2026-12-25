@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { useApp, pendingAnchor, type Tab } from '../state'
 import { useItem } from '../useItem'
+import { asEdited, asSaved } from '../lineEnds'
 import { Code, type CodeHandle } from './Code'
 import { Rich, roundTrip, normalizeMd } from './Rich'
 import { CannotEdit, ConflictBanner, DeletedBanner } from './Conflict'
@@ -49,11 +50,11 @@ export function DocEditor({ tab, active }: { tab: Tab; active: boolean }) {
   // Load the file text whenever a new version arrives from disk.
   useEffect(() => {
     if (item?.content == null) return
-    setText(item.content)
+    setText(asEdited(item.content))
     dirtyRef.current = false
     app.setDirty(tab.uid, false)
     // Write mode may be on because it was used last, for another document. Don't reformat this one unasked.
-    if (mode === 'rich' && !richOk && reformats(splitFrontmatter(item.content).body)) setModeState('read')
+    if (mode === 'rich' && !richOk && reformats(splitFrontmatter(asEdited(item.content)).body)) setModeState('read')
     setResetKey((k) => k + 1)
   }, [version]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -61,26 +62,27 @@ export function DocEditor({ tab, active }: { tab: Tab; active: boolean }) {
   const meta = useMemo(() => parseFrontmatter(fm), [fm])
   const fmPrefix = text.slice(0, text.length - body.length)
 
+  const disk = item?.content
   const edit = useCallback((next: string) => {
     setText(next)
-    const isDirty = next !== item?.content
+    const isDirty = next !== asEdited(disk ?? '')
     dirtyRef.current = isDirty
     app.setDirty(tab.uid, isDirty)
-  }, [item?.content, app, tab.uid, setText])
+  }, [disk, app, tab.uid, setText])
 
   const { setDirty, registerSaver, toast } = app
   const doSave = useCallback(async () => {
     if (!dirtyRef.current) return true
     const content = textNow.current
     try {
-      await save((rev) => api.update(tab.path, { ifRevision: rev, content }))
+      await save((rev) => api.update(tab.path, { ifRevision: rev, content: asSaved(content, disk) }))
       // Words typed while the save was on its way are not in it.
       if (textNow.current === content) { dirtyRef.current = false; setDirty(tab.uid, false) }
     } catch (e) {
       toast(`Save failed: ${(e as Error).message}`, 'error')
     }
     return !dirtyRef.current
-  }, [save, tab.path, tab.uid, setDirty, toast])
+  }, [save, tab.path, tab.uid, setDirty, toast, disk])
 
   useEffect(() => { registerSaver(tab.uid, doSave); return () => registerSaver(tab.uid, null) }, [doSave, registerSaver, tab.uid])
 
@@ -155,8 +157,8 @@ export function DocEditor({ tab, active }: { tab: Tab; active: boolean }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-      {deleted && <DeletedBanner onRecreate={() => recreate(text).then(() => { dirtyRef.current = textNow.current !== text; app.setDirty(tab.uid, dirtyRef.current) }).catch((e) => app.toast(`Save failed: ${e.message}`, 'error'))} />}
-      {incoming && <ConflictBanner mine={text} theirs={incoming.content ?? ''} onTheirs={acceptIncoming} onMine={keepMine} />}
+      {deleted && <DeletedBanner onRecreate={() => recreate(asSaved(text, disk)).then(() => { dirtyRef.current = textNow.current !== text; app.setDirty(tab.uid, dirtyRef.current) }).catch((e) => app.toast(`Save failed: ${e.message}`, 'error'))} />}
+      {incoming && <ConflictBanner mine={text} theirs={asEdited(incoming.content ?? '')} onTheirs={acceptIncoming} onMine={keepMine} />}
       {item.errors.map((er) => <div key={er} className="banner err">{er}</div>)}
       <div className="props" aria-label="Document properties">
         <div className="seg" role="tablist" aria-label="View mode">
