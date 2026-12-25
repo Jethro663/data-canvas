@@ -14,6 +14,10 @@
  *     editor draws those from top to top.
  *   - Line labels are drawn over the shapes, so none is hidden in a file
  *     where nothing can be moved.
+ *
+ * The review tab (src/review/) uses the same drawings and passes `mark`: given
+ * a slot such as "nodes/<id>" or "fields/<table>/<id>", it returns the class and
+ * piece id to put on that element, or null.
  */
 import { getSmoothStepPath } from "@xyflow/react";
 
@@ -34,6 +38,10 @@ const list = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === "objec
 /** A colour from a file goes into a style attribute: allow only what a colour can contain. */
 const color = (c) => (typeof c === "string" && /^[#\w(),.%\s-]{1,60}$/.test(c) ? c : null);
 
+const unmarked = () => null;
+/** Attributes for an element that belongs to a change under review. */
+const attrs = (cls, m) => `class="${cls}${m?.cls ? ` ${m.cls}` : ""}"${m ? ` data-piece="${esc(m.piece)}"` : ""}`;
+
 /** Wrap positioned parts in a frame that starts at 0,0. `parts` gets the offset to add to every coordinate. */
 function frame(boxes, label, parts) {
   const minX = Math.min(...boxes.map((b) => b.x)) - PAD, minY = Math.min(...boxes.map((b) => b.y)) - PAD;
@@ -46,7 +54,7 @@ function frame(boxes, label, parts) {
     + `${nodes.filter((n) => !n.under).map((n) => n.html(at(n.box))).join("")}<svg class="lines" aria-hidden="true" ${view}>${labels.join("")}</svg></div></div></div>`;
 }
 
-const lineLabel = (text, x, y) => { const w = String(text).length * 6.6 + 10; return `<g transform="translate(${x},${y})"><rect class="lb" x="${-w / 2}" y="-9" width="${w}" height="18" rx="3"/><text class="lt">${esc(text)}</text></g>`; };
+const lineLabel = (text, x, y, m) => { const w = String(text).length * 6.6 + 10; return `<g${m ? ` ${attrs("", m)}` : ""} transform="translate(${x},${y})"><rect class="lb" x="${-w / 2}" y="-9" width="${w}" height="18" rx="3"/><text class="lt">${esc(text)}</text></g>`; };
 
 // ---------------------------------------------------------------- boards
 
@@ -75,7 +83,7 @@ function route(a, b, from, to, obstacles) {
  * @param {object} board  parsed *.board.json
  * @param {(id: string) => {title: string, href: string} | null} item  finds an exported item by id
  */
-export function boardDiagram(board, item) {
+export function boardDiagram(board, item, mark = unmarked) {
   const nodes = list(board.nodes);
   if (!nodes.length) return "";
   const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -95,8 +103,8 @@ export function boardDiagram(board, item) {
     const a = boxes.get(e.from), b = boxes.get(e.to);
     if (!a || !b) continue;
     const { path, x: lx, y: ly } = route(a, b, e.fromHandle, e.toHandle, obstacles);
-    lines.push(`<path class="ln${e.style === "dashed" ? " dash" : ""}" d="${path}"${e.arrow === "none" ? "" : ' marker-end="url(#arrow)"'}${e.arrow === "both" ? ' marker-start="url(#arrow)"' : ""}/>`);
-    if (e.label) labels.push(lineLabel(e.label, lx, ly));
+    lines.push(`<path ${attrs(`ln${e.style === "dashed" ? " dash" : ""}`, mark(`edges/${e.id}`))} d="${path}"${e.arrow === "none" ? "" : ' marker-end="url(#arrow)"'}${e.arrow === "both" ? ' marker-start="url(#arrow)"' : ""}/>`);
+    if (e.label) labels.push(lineLabel(e.label, lx, ly, mark(`edges/${e.id}`)));
   }
   const shapes = nodes.map((n) => {
     const box = boxes.get(n.id), under = CONTAINERS.has(n.kind);
@@ -104,7 +112,7 @@ export function boardDiagram(board, item) {
     const plain = under || n.kind === "note" || n.kind === "text";
     const c = color(n.color);
     const kind = SHAPE_SIZE[n.kind] ? n.kind : "box";
-    const html = (at) => `<div class="jn k-${kind}" style="${at}height:${box.h}px;${c ? `border-color:${c};background:color-mix(in srgb, ${c} 16%, var(--node))` : ""}">`
+    const html = (at) => `<div ${attrs(`jn k-${kind}`, mark(`nodes/${n.id}`))} style="${at}height:${box.h}px;${c ? `border-color:${c};background:color-mix(in srgb, ${c} 16%, var(--node))` : ""}">`
       + `${plain ? "" : `<div class="kind">${n.kind === "doc" ? "linked item" : esc(n.kind)}</div>`}<div class="lbl">${esc(n.label || linked?.title)}</div>${n.text ? `<div class="txt">${esc(n.text)}</div>` : ""}`
       + `${linked ? `<a class="open" href="${linked.href}">Open “${esc(linked.title)}”</a>` : ""}</div>`;
     return { box, under, html };
@@ -130,7 +138,7 @@ export function boardText(board) {
 
 const keyOf = (f) => (f.pk ? "PK" : f.references ? "FK" : f.unique ? "UQ" : "");
 
-export function erdDiagram(erd) {
+export function erdDiagram(erd, mark = unmarked) {
   const entities = list(erd.entities);
   if (!entities.length) return "";
   const byId = new Map(entities.map((e) => [e.id, e]));
@@ -160,13 +168,13 @@ export function erdDiagram(erd) {
     const sourceX = ds > 0 ? a.x + a.w : a.x, targetX = dt > 0 ? b.x + b.w : b.x, sourceY = rowY(r.from), targetY = rowY(r.to);
     const side = (d) => (d > 0 ? "right" : "left");
     const [path, lx, ly] = getSmoothStepPath({ sourceX, sourceY, sourcePosition: side(ds), targetX, targetY, targetPosition: side(dt), offset: 24, borderRadius: 6 });
-    lines.push(`<path class="ln" d="${path}"/>${foot(sourceX, sourceY, ds, r.from)}${foot(targetX, targetY, dt, r.to)}`);
-    if (r.name) labels.push(lineLabel(r.name, lx, ly));
+    lines.push(`<g ${attrs("rel", mark(`relationships/${r.id}`))}><path class="ln" d="${path}"/>${foot(sourceX, sourceY, ds, r.from)}${foot(targetX, targetY, dt, r.to)}</g>`);
+    if (r.name) labels.push(lineLabel(r.name, lx, ly, mark(`relationships/${r.id}`)));
   }
   const tables = entities.map((e) => {
     const c = color(e.color);
-    const rows = list(e.fields).map((f) => `<div class="frow"><span class="key${f.references && !f.pk ? " fk" : ""}">${keyOf(f)}</span><span class="nm">${esc(f.name)}${f.nullable === false && !f.pk ? '<b class="nn">*</b>' : ""}</span><span class="ty">${esc(f.type)}</span></div>`).join("");
-    return { box: boxes.get(e.id), html: (at) => `<div class="ent" style="${at}${c ? `border-color:${c}` : ""}"><div class="ehead"${c ? ` style="background:color-mix(in srgb, ${c} 30%, var(--node))"` : ""}>${esc(e.name)}</div>${rows}${e.description ? `<div class="efoot">${esc(e.description)}</div>` : ""}</div>` };
+    const rows = list(e.fields).map((f) => `<div ${attrs("frow", mark(`fields/${e.id}/${f.id}`))}><span class="key${f.references && !f.pk ? " fk" : ""}">${keyOf(f)}</span><span class="nm">${esc(f.name)}${f.nullable === false && !f.pk ? '<b class="nn">*</b>' : ""}</span><span class="ty">${esc(f.type)}</span></div>`).join("");
+    return { box: boxes.get(e.id), html: (at) => `<div ${attrs("ent", mark(`entities/${e.id}`))} style="${at}${c ? `border-color:${c}` : ""}"><div class="ehead"${c ? ` style="background:color-mix(in srgb, ${c} 30%, var(--node))"` : ""}>${esc(e.name)}</div>${rows}${e.description ? `<div class="efoot">${esc(e.description)}</div>` : ""}</div>` };
   });
   return frame([...boxes.values()], `Diagram: ${erd.title ?? "ERD"}. The same content is listed as text below.`, { lines, nodes: tables, labels });
 }

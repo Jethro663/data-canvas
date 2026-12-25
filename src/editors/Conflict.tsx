@@ -5,7 +5,7 @@
  * version, which stays recoverable in History). "Compare" shows a line diff.
  */
 import { useState } from 'react'
-import { lineDiff } from '../useItem'
+import { lineDiff } from '../lineDiff.mjs'
 
 export function ConflictBanner({ mine, theirs, onTheirs, onMine }: { mine: string; theirs: string; onTheirs: () => void; onMine: () => void }) {
   const [compare, setCompare] = useState(false)

@@ -32,6 +32,7 @@ While it runs, coding agents such as Claude Code or Codex can read, search, crea
 | Share | **Export** in the menu bar saves the whole project as one HTML file: every document, board and ERD, the images in documents, the graph and the traceability report. Anyone can open it in a browser, on a phone too, without this app or the internet. It leaves out `AGENTS.md`, `CLAUDE.md`, other files, history and trash. It is a copy to read, not to edit. |
 | Safety | Every overwrite keeps the previous version in `.jdc/history/`; deletes go to `.jdc/trash/`. If a file changes on disk while you have unsaved edits, you choose: compare, load theirs or keep yours. |
 | Agents | The `jdc` CLI, an `AGENTS.md` written into each workspace, an on/off switch for agent access and a log of recent changes by you, agents or other programs. |
+| Review | Changes an agent makes wait until you have looked. New shapes glow on the board, changed fields light up in the ERD, changed text shows before and after. Keep or reject each piece, or send it all back with a note. |
 
 ## ▓▓ RUN IT ▓▓
 
@@ -90,6 +91,7 @@ my-project/
   assets/               images used by documents and exported diagrams
   .jdc/history/         previous versions (safe to delete to save space)
   .jdc/trash/           deleted files, restorable from the Trash panel
+  .jdc/review/          an agent's changes that wait for your review, and your last decision
 ```
 
 You can open any existing folder. Markdown files without J-D-C frontmatter still open and can be given an id later; unknown files are left alone. Item ids never change, so links survive renames and moves. An id is forever.
@@ -113,11 +115,23 @@ jdc link add doc-test01 tests doc-signin01
 jdc graph --focus doc-signin01 --depth 2         # everything within two links of the requirement
 jdc trace                                        # requirements nothing implements or tests, and other gaps
 jdc problems
+jdc review submit --title "Password reset" --wait  # done: ask for your review and wait for the answer
 ```
 
 Use the full path to `jdc` (Linux/macOS) or `jdc.cmd` (Windows), which the Agents panel shows: in this folder when you run from source, in the app-data folder for the desktop app. Every command prints JSON unless it exports text (`item sql`, `trace --format md` or `csv`). Writes must pass the revision the agent last read, so an agent never silently overwrites newer work. No clobbering. Not on my watch; structural mistakes such as an edge to a missing node are refused before anything is saved. Turning agent access off in the Agents panel blocks the CLI immediately.
 
 An agent can also edit the files directly. The app notices and records those changes, but the CLI is safer because it validates first.
+
+### Review
+
+Review is on by default. What an agent changes with `jdc` goes to a draft, and your files stay as they are. The agent itself sees its draft, so it can keep building on its own changes. The **Review** button in the dock shows how many files are waiting.
+
+- **Keep or reject each piece.** A piece is one shape, one line on a board, one field, one table, one link or one passage of text. Pieces that need each other move together: reject a table and the relationship to it goes too.
+- **Apply** writes what you kept, through the same history as every other save. What you rejected is dropped.
+- **Send back** writes nothing. The agent reads your note and the reasons you gave, corrects its draft and submits again.
+- **You keep working meanwhile.** Your own edits to the same file are merged. If you both changed the same thing, that piece is marked and starts as rejected, so your version stays unless you say otherwise.
+
+The **Review changes first** switch is in the Agents panel. Two limits: an agent that edits the files directly goes around the review (the app tells you and keeps the old version in History), and there is one draft at a time, so two agents working at once end up in the same proposal.
 
 ## ▓▓ DEVELOP ▓▓
 

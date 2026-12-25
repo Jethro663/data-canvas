@@ -27,6 +27,9 @@ jdc — work with the running J-D-C app (all output is JSON)
   jdc file move <from> <to> | jdc file mkdir <path>
   jdc trash list | jdc trash restore <name>
   jdc activity                                 recent changes (app, agents, outside edits)
+  jdc review                                   what is held for the person to review, and their last decision
+  jdc review submit [--title T] [--message M]  tell the person the held changes are ready
+                                               (--wait [seconds] on both: return when they have decided; default 110)
 
 Use "-" as a file name to read from stdin. Patch ops:
   {"op":"set","key":"title","value":"..."}

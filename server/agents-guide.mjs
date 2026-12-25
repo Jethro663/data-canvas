@@ -33,7 +33,7 @@ People edit it in the J-D-C app; coding agents may read and change it too.
 
 Prefer the \`jdc\` CLI while the app is running. It validates against the
 schemas, checks revisions so you never overwrite newer work, and the app
-shows your change immediately. Every command prints JSON.
+shows your change, or holds it for review (see below). Every command prints JSON.
 
 \`\`\`sh
 ${cliCommand} status
@@ -51,6 +51,7 @@ ${cliCommand} graph --focus <id> --depth 2                                     #
 ${cliCommand} trace                                                        # requirements with no implements/tests link, and other gaps (--format md|csv)
 ${cliCommand} problems
 ${cliCommand} schema get board
+${cliCommand} review submit --title "Add password reset" --wait           # tell the person your held changes are ready
 \`\`\`
 ${windows}
 Patch ops for boards and ERDs: \`set\` {key, value}; \`add\` {collection, value};
@@ -60,7 +61,22 @@ Patch ops for boards and ERDs: \`set\` {key, value}; \`add\` {collection, value}
 \`${cliCommand} item sql <erd-id>\` prints MySQL DDL for an ERD, indexes included.
 
 If the app is closed (\`APP_UNAVAILABLE\`), you may edit the files directly.
-You may also edit files directly while it runs; the app reloads them live.
+You may also edit files directly while it runs, unless review is on; the app reloads them live.
+
+## Review
+
+The person can ask to review agent changes first; \`jdc status\` then shows
+\`"agentReview": true\`. Your changes are held in a draft: the \`jdc\` commands show
+them to you, but the real files stay as they are until the person keeps them.
+
+1. Make all changes that belong together with \`jdc\`, then run
+   \`review submit --title "..." --message "..." --wait\`. It returns when the person
+   has decided, or after 110 seconds; \`review --wait\` waits again.
+2. \`decision.action\` is \`finished\`: \`kept\` is now in the workspace, \`rejected\` is not.
+   Do not propose rejected changes again unless the person asks.
+3. \`sent_back\`: nothing was written and the draft is still yours. Read \`note\` and the
+   notes under \`rejected\`, correct the draft and submit again.
+4. While review is on, do not edit the files directly: that goes around the review.
 
 ## Rules
 

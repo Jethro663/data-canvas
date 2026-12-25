@@ -158,7 +158,8 @@ The design and code are original. Third-party libraries are listed in section 5.
 | `AGENTS.md` written into new workspaces; never overwrites an existing one | Built | Text in `server/agents-guide.mjs` |
 | Copyable agent prompt and activity log (you / agent / outside) in the Agents panel | Built | |
 | Live notices when an agent changes something | Built | |
-| Dry-run, multi-operation batches across files, review-first change sets | Not yet | Each command is applied directly and saved to history |
+| Review-first agent changes: hold, keep or reject each piece, send back with notes | Built | On by default, switch in the Agents panel. Direct file edits go around it |
+| Dry-run, multi-operation batches across files | Not yet | With review on, everything up to `jdc review submit` is one proposal |
 
 ### 4.8 Reliability, privacy and export
 
@@ -329,7 +330,7 @@ Phases 0 to 4 of the original plan are covered by version 0.1.0, in the web-app 
 
 ### Later
 
-- Dry-run and batch commands; optional review-first mode for agent changes.
+- Dry-run and batch commands. (Review-first mode for agent changes is done.)
 - Structured API endpoint files with OpenAPI export.
 - Whole-workspace export (zip), PDF export, JSON Canvas import/export.
 - Accessibility audit; performance budgets on large workspaces (1,000 documents, 500-node boards).

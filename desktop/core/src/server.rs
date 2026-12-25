@@ -6,10 +6,13 @@
 //!   - The UI gets a "ui" token from /api/session (same-origin only). Agents
 //!     get an "agent" token from the runtime file, readable by this user only.
 //!     Agent access can be switched off; agents then get ACCESS_DISABLED.
+//!   - While review is on (the default), what an agent changes goes to a draft
+//!     that the person keeps or rejects; see `review.rs`.
 //!   - Programs already running as this user can read the runtime file. The
 //!     tokens keep out web pages, not local programs.
 
 use crate::guide::agents_guide;
+use crate::review::{HELD, Review};
 use crate::schemas::{self, SCHEMAS};
 use crate::trace;
 use crate::util::*;
@@ -53,7 +56,7 @@ pub enum WindowRequest {
 pub struct Options {
     pub port: u16,
     pub assets: Assets,
-    /// Folder for state.json: recent workspaces and the agent access switch.
+    /// Folder for state.json: recent workspaces and the switches for agents.
     pub state_dir: PathBuf,
     /// The `jdc` program to tell agents about.
     pub cli: PathBuf,
@@ -67,17 +70,18 @@ struct Saved {
     recent: Vec<String>,
     last: Option<String>,
     agent_access: bool,
+    agent_review: bool,
 }
 
 impl Saved {
     fn load(dir: &Path) -> Saved {
         let file = dir.join("state.json");
         let v: Value = fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Saved { recent: list(&v, "recent").iter().filter_map(|r| r.as_str().map(String::from)).collect(), last: some_text(&v, "lastWorkspace").map(String::from), agent_access: v["agentAccess"] != false, file }
+        Saved { recent: list(&v, "recent").iter().filter_map(|r| r.as_str().map(String::from)).collect(), last: some_text(&v, "lastWorkspace").map(String::from), agent_access: v["agentAccess"] != false, agent_review: v["agentReview"] != false, file }
     }
 
     fn save(&self) {
-        let v = json!({ "recent": self.recent, "lastWorkspace": self.last, "agentAccess": self.agent_access });
+        let v = json!({ "recent": self.recent, "lastWorkspace": self.last, "agentAccess": self.agent_access, "agentReview": self.agent_review });
         let _ = atomic_write(&self.file, &file_json(&v)); // losing this is not worth an error
     }
 }
@@ -103,6 +107,8 @@ impl Events {
 
 struct Inner {
     ws: Option<Workspace>,
+    /// Proposals of agents for `ws`; set whenever that is.
+    review: Option<Review>,
     /// Counts opened workspaces, so a watcher of a closed one can tell.
     opened: u64,
     saved: Saved,
@@ -142,7 +148,7 @@ impl Service {
             started: iso_now(),
             cli_command: cli_command(&options.cli),
             events: Arc::new(Events { send: broadcast::channel(1024).0, activity: Mutex::default() }),
-            inner: Mutex::new(Inner { ws: None, opened: 0, saved: Saved::load(&options.state_dir) }),
+            inner: Mutex::new(Inner { ws: None, review: None, opened: 0, saved: Saved::load(&options.state_dir) }),
             opening: Mutex::new(false),
             opened: Condvar::new(),
             options,
@@ -230,6 +236,8 @@ impl Service {
             let folder_name = ws.root().file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
             ws.init(name, &agents_guide(name.unwrap_or(&folder_name), &self.cli_command))?;
         }
+        let events = self.events.clone();
+        let review = Review::load(&ws, Arc::new(move |e| events.emit(e)))?;
         let root = ws.root().to_path_buf();
         let shown = root.to_string_lossy().into_owned();
         let mut inner = self.inner.lock();
@@ -249,6 +257,7 @@ impl Service {
         });
         let summary = ws.summary();
         inner.ws = Some(ws);
+        inner.review = Some(review);
         inner.saved.last = Some(shown.clone());
         inner.saved.recent.retain(|r| *r != shown);
         inner.saved.recent.insert(0, shown.clone());
@@ -311,7 +320,7 @@ impl Service {
             "/api/status" => {
                 let inner = self.inner.lock();
                 return ok(&json!({
-                    "app": "J-D-C", "version": env!("CARGO_PKG_VERSION"), "pid": std::process::id(), "url": format!("http://127.0.0.1:{}", self.port), "agentAccess": inner.saved.agent_access,
+                    "app": "J-D-C", "version": env!("CARGO_PKG_VERSION"), "pid": std::process::id(), "url": format!("http://127.0.0.1:{}", self.port), "agentAccess": inner.saved.agent_access, "agentReview": inner.saved.agent_review,
                     "workspace": inner.ws.as_ref().map(Workspace::summary), "recent": inner.saved.recent, "cli": self.cli_command, "platform": PLATFORM, "desktop": self.options.window.is_some(),
                 }));
             }
@@ -327,6 +336,15 @@ impl Service {
                 inner.saved.save();
                 self.emit(json!({ "type": "access", "enabled": enabled }));
                 return ok(&json!({ "agentAccess": enabled }));
+            }
+            "/api/review/mode" if post => {
+                ui_only("Only the app UI can turn review on or off.")?;
+                let enabled = call.json()?["enabled"] == true;
+                let mut inner = self.inner.lock();
+                inner.saved.agent_review = enabled;
+                inner.saved.save();
+                self.emit(json!({ "type": "access", "enabled": inner.saved.agent_access }));
+                return ok(&json!({ "agentReview": enabled }));
             }
             "/api/activity" => return ok(&json!(*self.events.activity.lock())),
             "/api/window" if post => {
@@ -363,96 +381,38 @@ impl Service {
             };
         }
         let mut inner = self.inner.lock();
-        let ws = inner.ws.as_mut().ok_or_else(|| err("WORKSPACE_NOT_OPEN", "No workspace is open."))?;
-        self.workspace_api(ws, call, actor)
-    }
-
-    fn workspace_api(&self, ws: &mut Workspace, call: &Call, actor: &str) -> Result<Response> {
-        let q = |name: &str| call.query(name);
-        let if_revision = q("ifRevision");
-        let force = q("force") == Some("1");
-        match (call.method.as_str(), call.path.as_str()) {
-            ("GET", "/api/workspace") => {
-                let mut v = ws.summary();
-                v["tree"] = json!(ws.tree());
-                return ok(&v);
-            }
-            ("POST", "/api/workspace/init") => {
-                let body = call.json()?;
-                let shown = plain(&ws.summary()["name"]);
-                ws.init(some_text(&body, "name"), &agents_guide(some_text(&body, "name").unwrap_or(&shown), &self.cli_command))?;
-                return ok(&ws.summary());
-            }
-            (_, "/api/tree") => return ok(&ws.tree()),
-            (_, "/api/problems") => return ok(&ws.problems()),
-            (_, "/api/search") => return ok(&ws.search(q("q").unwrap_or(""), q("type"), q("limit").and_then(|l| l.parse().ok()).unwrap_or(50))),
-            ("GET", "/api/items") => return ok(&ws.list_items(|k| q(k).map(String::from))),
-            ("POST", "/api/items") => return Ok(json_response(201, &ws.create_item(&call.json()?, actor)?)),
-            ("GET", "/api/file") => {
-                let rel = q("path").unwrap_or("");
-                return Ok(respond(200, mime(rel).unwrap_or("application/octet-stream"), ws.read_file_bytes(rel)?));
-            }
-            ("PUT", "/api/file") => {
-                let body = call.json()?;
-                let bytes = match body["base64"].as_str() {
-                    Some(b) => {
-                        use base64::Engine;
-                        base64::engine::general_purpose::STANDARD.decode(b).map_err(|_| err("INVALID_INPUT", "base64 is not valid."))?
-                    }
-                    None => plain(&body["content"]).into_bytes(),
-                };
-                return ok(&ws.write_file(text(&body, "path"), &bytes, actor, some_text(&body, "ifRevision"))?);
-            }
-            ("DELETE", "/api/file") => return ok(&ws.delete_item(q("path").unwrap_or(""), None, force, actor)?),
-            ("POST", "/api/file/move") => {
-                let body = call.json()?;
-                return ok(&ws.move_path(text(&body, "from"), text(&body, "to"), actor)?);
-            }
-            ("POST", "/api/file/mkdir") => return ok(&ws.mkdir(text(&call.json()?, "path"))?),
-            ("GET", "/api/graph") => {
-                let depth = q("depth").and_then(|d| d.parse().ok()).filter(|d: &f64| d.is_finite()).unwrap_or(1.0);
-                return ok(&ws.graph(q("focus"), depth, q("implicit") != Some("0"))?);
-            }
-            ("GET", "/api/traceability") => {
-                let report = ws.traceability()?;
-                return match q("format").unwrap_or("json") {
-                    "json" => ok(&report),
-                    "md" => Ok(respond(200, TEXT, trace::to_markdown(&report))),
-                    "csv" => Ok(respond(200, TEXT, trace::to_csv(&report))),
-                    other => Err(err("INVALID_INPUT", format!("format must be json, md or csv (got \"{other}\")."))),
-                };
-            }
-            ("GET", "/api/links") => return ok(&ws.all_links()),
-            ("POST", "/api/links") => return Ok(json_response(201, &ws.add_link(&call.json()?, actor)?)),
-            ("GET", "/api/trash") => return ok(&ws.list_trash()),
-            ("POST", "/api/trash/restore") => return ok(&ws.restore_trash(text(&call.json()?, "name"), actor)?),
-            _ => {}
+        let inner = &mut *inner;
+        let (Some(ws), Some(review)) = (&mut inner.ws, &mut inner.review) else { return Err(err("WORKSPACE_NOT_OPEN", "No workspace is open.")) };
+        if path.starts_with("/api/review") {
+            let decide = || ui_only("Only the person can decide about a proposal, in the app.");
+            let mut answer = match (call.method.as_str(), path) {
+                ("GET", "/api/review") => review.describe(ws, call.query("full") == Some("1"))?,
+                ("POST", "/api/review/submit") => review.submit(ws, &call.json()?)?,
+                ("POST", "/api/review/decide") => decide().and_then(|()| review.decide(ws, &call.json()?))?,
+                ("POST", "/api/review/send-back") => decide().and_then(|()| review.send_back(ws, &call.json()?))?,
+                _ => return Err(err("NOT_FOUND", format!("No route {} {path}", call.method))),
+            };
+            answer.insert("enabled".into(), json!(inner.saved.agent_review));
+            return ok(&answer);
         }
-        if let ("DELETE", Some(id)) = (call.method.as_str(), call.path.strip_prefix("/api/links/")) {
-            return ok(&ws.remove_link(&decode(id), actor)?);
+        if path == "/api/workspace/init" && post {
+            let body = call.json()?;
+            let shown = plain(&ws.summary()["name"]);
+            ws.init(some_text(&body, "name"), &agents_guide(some_text(&body, "name").unwrap_or(&shown), &self.cli_command))?;
+            return ok(&ws.summary());
         }
-        if let Some(rest) = call.path.strip_prefix("/api/items/").filter(|r| !r.is_empty()) {
-            // An id may hold "/" only in encoded form, so the last part is the action.
-            let (id, action) = rest.rsplit_once('/').filter(|(id, a)| !id.is_empty() && matches!(*a, "patch" | "history" | "restore" | "links")).unwrap_or((rest, ""));
-            let id = &decode(id);
-            match (call.method.as_str(), action) {
-                ("GET", "") => return ok(&ws.read_item(id)?),
-                ("PUT", "") => return ok(&ws.update_item(id, &call.json()?, actor)?),
-                ("DELETE", "") => return ok(&ws.delete_item(id, if_revision, force, actor)?),
-                ("POST", "patch") => return ok(&ws.patch_item(id, &call.json()?, actor)?),
-                ("GET", "links") => {
-                    let item = ws.read_item(id)?;
-                    return ok(&item["links"]);
-                }
-                ("GET", "history") => return ok(&match q("version") {
-                    Some(v) => ws.read_history(id, v)?,
-                    None => ws.history(id)?,
-                }),
-                ("POST", "restore") => return ok(&ws.restore_history(id, text(&call.json()?, "version"), actor)?),
-                _ => {}
-            }
+        if actor != "agent" || !inner.saved.agent_review {
+            let summary = ws.summary();
+            return workspace_api(ws, call, actor, summary, false);
         }
-        Err(err("NOT_FOUND", format!("No route {} {}", call.method, call.path)))
+        // While review is on, an agent reads and changes its draft instead of the real files.
+        let write = !get;
+        let summary = ws.summary();
+        let answer = workspace_api(review.workspace_for(ws, write)?, call, actor, summary, write)?;
+        if write {
+            review.touched()?;
+        }
+        Ok(answer)
     }
 
     /// Server-sent events: every change, as it happens.
@@ -490,6 +450,96 @@ impl Service {
         headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
         res
     }
+}
+
+/// Requests about the content of a workspace: the open one, or an agent's draft of it.
+/// `summary` always describes the open one. `held`: this change goes to a draft.
+fn workspace_api(ws: &mut Workspace, call: &Call, actor: &str, mut summary: Value, held: bool) -> Result<Response> {
+    // The answer to a change. An agent learns from it that the change is held.
+    let done = |status: u16, mut v: Value| {
+        if held {
+            v["review"] = json!(HELD);
+        }
+        Ok(json_response(status, &v))
+    };
+    let q = |name: &str| call.query(name);
+    let if_revision = q("ifRevision");
+    let force = q("force") == Some("1");
+    match (call.method.as_str(), call.path.as_str()) {
+        ("GET", "/api/workspace") => {
+            summary["tree"] = json!(ws.tree());
+            return ok(&summary);
+        }
+        (_, "/api/tree") => return ok(&ws.tree()),
+        (_, "/api/problems") => return ok(&ws.problems()),
+        (_, "/api/search") => return ok(&ws.search(q("q").unwrap_or(""), q("type"), q("limit").and_then(|l| l.parse().ok()).unwrap_or(50))),
+        ("GET", "/api/items") => return ok(&ws.list_items(|k| q(k).map(String::from))),
+        ("POST", "/api/items") => return done(201, ws.create_item(&call.json()?, actor)?),
+        ("GET", "/api/file") => {
+            let rel = q("path").unwrap_or("");
+            return Ok(respond(200, mime(rel).unwrap_or("application/octet-stream"), ws.read_file_bytes(rel)?));
+        }
+        ("PUT", "/api/file") => {
+            let body = call.json()?;
+            let bytes = match body["base64"].as_str() {
+                Some(b) => {
+                    use base64::Engine;
+                    base64::engine::general_purpose::STANDARD.decode(b).map_err(|_| err("INVALID_INPUT", "base64 is not valid."))?
+                }
+                None => plain(&body["content"]).into_bytes(),
+            };
+            return done(200, ws.write_file(text(&body, "path"), &bytes, actor, some_text(&body, "ifRevision"))?);
+        }
+        ("DELETE", "/api/file") => return done(200, ws.delete_item(q("path").unwrap_or(""), None, force, actor)?),
+        ("POST", "/api/file/move") => {
+            let body = call.json()?;
+            return done(200, ws.move_path(text(&body, "from"), text(&body, "to"), actor)?);
+        }
+        ("POST", "/api/file/mkdir") => return done(200, ws.mkdir(text(&call.json()?, "path"))?),
+        ("GET", "/api/graph") => {
+            let depth = q("depth").and_then(|d| d.parse().ok()).filter(|d: &f64| d.is_finite()).unwrap_or(1.0);
+            return ok(&ws.graph(q("focus"), depth, q("implicit") != Some("0"))?);
+        }
+        ("GET", "/api/traceability") => {
+            let report = ws.traceability()?;
+            return match q("format").unwrap_or("json") {
+                "json" => ok(&report),
+                "md" => Ok(respond(200, TEXT, trace::to_markdown(&report))),
+                "csv" => Ok(respond(200, TEXT, trace::to_csv(&report))),
+                other => Err(err("INVALID_INPUT", format!("format must be json, md or csv (got \"{other}\")."))),
+            };
+        }
+        ("GET", "/api/links") => return ok(&ws.all_links()),
+        ("POST", "/api/links") => return done(201, ws.add_link(&call.json()?, actor)?),
+        ("GET", "/api/trash") => return ok(&ws.list_trash()),
+        ("POST", "/api/trash/restore") => return done(200, ws.restore_trash(text(&call.json()?, "name"), actor)?),
+        _ => {}
+    }
+    if let ("DELETE", Some(id)) = (call.method.as_str(), call.path.strip_prefix("/api/links/")) {
+        return done(200, ws.remove_link(&decode(id), actor)?);
+    }
+    if let Some(rest) = call.path.strip_prefix("/api/items/").filter(|r| !r.is_empty()) {
+        // An id may hold "/" only in encoded form, so the last part is the action.
+        let (id, action) = rest.rsplit_once('/').filter(|(id, a)| !id.is_empty() && matches!(*a, "patch" | "history" | "restore" | "links")).unwrap_or((rest, ""));
+        let id = &decode(id);
+        match (call.method.as_str(), action) {
+            ("GET", "") => return ok(&ws.read_item(id)?),
+            ("PUT", "") => return done(200, ws.update_item(id, &call.json()?, actor)?),
+            ("DELETE", "") => return done(200, ws.delete_item(id, if_revision, force, actor)?),
+            ("POST", "patch") => return done(200, ws.patch_item(id, &call.json()?, actor)?),
+            ("GET", "links") => {
+                let item = ws.read_item(id)?;
+                return ok(&item["links"]);
+            }
+            ("GET", "history") => return ok(&match q("version") {
+                Some(v) => ws.read_history(id, v)?,
+                None => ws.history(id)?,
+            }),
+            ("POST", "restore") => return done(200, ws.restore_history(id, text(&call.json()?, "version"), actor)?),
+            _ => {}
+        }
+    }
+    Err(err("NOT_FOUND", format!("No route {} {}", call.method, call.path)))
 }
 
 // --------------------------------------------------------------- HTTP helpers

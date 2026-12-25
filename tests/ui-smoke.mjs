@@ -135,6 +135,26 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await page.getByRole("button", { name: "Add to this ERD" }).click();
     await until(has, "the new table on disk");
   });
+  await step(`[${name}] holds an agent's changes until they are reviewed`, async () => {
+    const board = () => fs.readFile(path.join(ws, "boards", "sign-in-system.board.json"), "utf8");
+    const jdc = (...args) => {
+      const r = spawnSync(process.execPath, [path.join(REPO, "bin", "jdc.mjs"), ...args], { env, encoding: "utf8" });
+      if (r.status !== 0) throw new Error(r.stdout || r.stderr);
+      return JSON.parse(r.stdout);
+    };
+    const add = (label) => ({ op: "add", collection: "nodes", value: { kind: "queue", label, x: 300, y: 460 } });
+    const sample = jdc("item", "get", "boards/sign-in-system.board.json");
+    jdc("item", "patch", sample.id, "--ops", JSON.stringify([add(`Kept ${name}`), add(`Dropped ${name}`)]));
+    jdc("review", "submit", "--title", `Queues ${name}`);
+    if ((await board()).includes(`Kept ${name}`)) throw new Error("The change was written before the review");
+    await page.locator(".activitybar").getByRole("button", { name: /Review agent changes/ }).click();
+    await page.getByRole("heading", { name: `Queues ${name}` }).waitFor();
+    await page.getByRole("group", { name: `Dropped ${name}` }).getByRole("button", { name: "Reject" }).click();
+    await shot("review");
+    await page.getByRole("button", { name: "Apply 1 of 2" }).click();
+    await until(async () => (await board()).includes(`Kept ${name}`), "the kept shape on disk");
+    if ((await board()).includes(`Dropped ${name}`)) throw new Error("A rejected shape was written");
+  });
   await step(`[${name}] makes a new document with Option+N as a Mac sends it`, async () => {
     await macOption("KeyN", "Dead");
     await page.getByRole("dialog", { name: "New document" }).waitFor({ timeout: 3000 });

@@ -46,6 +46,19 @@ export interface TraceReport {
   gaps: { code: 'not_implemented' | 'not_tested' | 'criteria_open' | 'unlinked' | 'broken_link'; item: TraceItem; message: string }[]
 }
 
+/** One file of an agent's proposal (Review.changes in server/review.mjs). The three texts come only with `full`. */
+export interface ReviewChange {
+  path: string; from: string | null; change: 'added' | 'modified' | 'deleted' | 'moved'; type: ItemType; id: string | null; title: string
+  draftRev: string | null; liveRev: string | null
+  binary?: boolean; base?: string | null; draft?: string | null; live?: string | null
+}
+export interface ReviewInfo {
+  enabled: boolean
+  proposal: { id: string; status: 'working' | 'ready' | 'sent_back'; title: string | null; message: string | null; startedAt: string; updatedAt: string; changes: ReviewChange[] } | null
+  decision: { action: 'finished' | 'sent_back'; at: string; title: string | null; note: string | null; kept: string[]; rejected: { label: string; path: string; note?: string }[] } | null
+}
+type ReviewSummary = { note?: string; kept: string[]; rejected: { label: string; path: string; note?: string }[] }
+
 export interface Problem { path: string; id: string | null; severity: 'error' | 'warning' | 'info'; message: string; target?: string }
 
 export interface ItemDetail extends Entry {
@@ -59,9 +72,9 @@ export interface ItemDetail extends Entry {
 }
 
 export interface WorkspaceInfo { root: string; name: string; initialized: boolean; manifest: any; truncated: boolean; watching: boolean; watchError: string | null }
-export interface Status { app: string; version: string; agentAccess: boolean; workspace: WorkspaceInfo | null; recent: string[]; cli: string; platform: string; url: string; desktop?: boolean }
+export interface Status { app: string; version: string; agentAccess: boolean; agentReview: boolean; workspace: WorkspaceInfo | null; recent: string[]; cli: string; platform: string; url: string; desktop?: boolean }
 export interface Tree { dirs: string[]; files: Entry[] }
-export interface ServerEvent { type: 'hello' | 'changed' | 'removed' | 'moved' | 'tree' | 'workspace' | 'access' | 'close-request' | 'open-request' | 'download'; ok?: boolean; path?: string; id?: string; rev?: string; actor?: 'ui' | 'agent' | 'outside' | 'app'; from?: string; to?: string; enabled?: boolean; at?: string }
+export interface ServerEvent { type: 'hello' | 'changed' | 'removed' | 'moved' | 'tree' | 'workspace' | 'access' | 'close-request' | 'open-request' | 'download' | 'review'; status?: string; ok?: boolean; path?: string; id?: string; rev?: string; actor?: 'ui' | 'agent' | 'outside' | 'app' | 'review'; from?: string; to?: string; enabled?: boolean; at?: string }
 
 export class ApiError extends Error {
   code: string
@@ -115,6 +128,10 @@ export const api = {
   trash: () => call<{ name: string; originalPath: string; deletedAt: string; actor: string }[]>('GET', '/api/trash'),
   restoreTrash: (name: string) => call('POST', '/api/trash/restore', { name }),
   setAccess: (enabled: boolean) => call<{ agentAccess: boolean }>('POST', '/api/access', { enabled }),
+  setReview: (enabled: boolean) => call<{ agentReview: boolean }>('POST', '/api/review/mode', { enabled }),
+  review: (full = false) => call<ReviewInfo>('GET', `/api/review${full ? '?full=1' : ''}`),
+  decideReview: (body: ReviewSummary & { files: { path: string; draftRev: string | null; liveRev: string | null; take: string; content?: string; move?: boolean }[] }) => call<ReviewInfo>('POST', '/api/review/decide', body),
+  sendBackReview: (body: ReviewSummary) => call<ReviewInfo>('POST', '/api/review/send-back', body),
   activity: () => call<ServerEvent[]>('GET', '/api/activity'),
   /** The desktop app's own window; refused in a browser. close: false means "wait, the person is being asked". */
   window: (body: { close: boolean } | { zoom: number }) => call('POST', '/api/window', body),

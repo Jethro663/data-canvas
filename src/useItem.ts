@@ -98,22 +98,3 @@ export function useItem(path: string, isDirty: () => boolean) {
 
   return { item, setItem, error, incoming, deleted, version, load, save, acceptIncoming, keepMine, rev: () => revRef.current }
 }
-
-/** Tiny line diff (LCS) used by conflict and history views. Fine for design-doc sized files. */
-export function lineDiff(a: string, b: string): { t: 'same' | 'add' | 'del'; s: string }[] {
-  const x = a.split('\n'), y = b.split('\n')
-  if (x.length * y.length > 4_000_000) return [...x.map((s) => ({ t: 'del' as const, s })), ...y.map((s) => ({ t: 'add' as const, s }))]
-  const n = x.length, m = y.length
-  const dp = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1))
-  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i][j] = x[i] === y[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1])
-  const out: { t: 'same' | 'add' | 'del'; s: string }[] = []
-  let i = 0, j = 0
-  while (i < n && j < m) {
-    if (x[i] === y[j]) { out.push({ t: 'same', s: x[i] }); i++; j++ }
-    else if (dp[i + 1][j] >= dp[i][j + 1]) out.push({ t: 'del', s: x[i++] })
-    else out.push({ t: 'add', s: y[j++] })
-  }
-  while (i < n) out.push({ t: 'del', s: x[i++] })
-  while (j < m) out.push({ t: 'add', s: y[j++] })
-  return out
-}

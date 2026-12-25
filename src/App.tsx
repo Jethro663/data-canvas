@@ -12,7 +12,7 @@
  *     ("jdc:layout:<folder>"); theme in "jdc:theme".
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api, connectEvents, initToken, onEvent, type Entry, type Problem, type Status, type Tree } from './api'
+import { api, connectEvents, initToken, onEvent, type Entry, type Problem, type ReviewInfo, type Status, type Tree } from './api'
 import { Ctx, pendingAnchor, type AppCtx, type AskOptions, type Group, type Tab, type Toast } from './state'
 import { Icon, fileIcon } from './icons'
 import { Explorer, SearchPanel, LinksPanel, ProblemsPanel, AgentsPanel, TrashPanel } from './shell/Panels'
@@ -25,7 +25,8 @@ import { ErdEditor } from './editors/ErdEditor'
 import { FileEditor, HistoryView } from './editors/Other'
 import { GraphView } from './editors/GraphView'
 import { TraceView } from './editors/TraceView'
-import { GRAPH_PATH, TRACE_PATH, WORKSPACE_VIEWS } from './graphNav'
+import { ReviewView } from './review/ReviewView'
+import { GRAPH_PATH, REVIEW_PATH, TRACE_PATH, WORKSPACE_VIEWS } from './graphNav'
 import { DOC_TEMPLATES } from './templates'
 import { download } from './editors/flowShared'
 import { exportProject } from './export/exportProject'
@@ -45,6 +46,7 @@ export default function App() {
   const [status, setStatus] = useState<Status | null>(null)
   const [tree, setTree] = useState<Tree>({ dirs: [], files: [] })
   const [problems, setProblems] = useState<Problem[]>([])
+  const [proposal, setProposal] = useState<ReviewInfo['proposal']>(null)
   const [connected, setConnected] = useState(true)
   const [bootError, setBootError] = useState<string | null>(null)
   const [groups, setGroups] = useState<Group[]>([{ tabs: [], active: null }])
@@ -61,6 +63,8 @@ export default function App() {
   const savers = useRef(new Map<string, () => Promise<void>>())
   const layoutLoaded = useRef<string | null>(null)
   const openPathRef = useRef<(path: string) => void>(() => {})
+  const openHistoryRef = useRef<(path: string) => void>(() => {})
+  const openReviewRef = useRef<() => void>(() => {})
 
   useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem('jdc:theme', theme) }, [theme])
 
@@ -87,10 +91,12 @@ export default function App() {
       else { setGroups([{ tabs: [], active: null }]); setFocused(0) }
     }
     if (s.workspace) {
-      const [t, p] = await Promise.all([api.tree(), api.problems()])
+      const [t, p, r] = await Promise.all([api.tree(), api.problems(), api.review()])
       setTree(t)
       setProblems(p)
+      setProposal(r.proposal)
     } else {
+      setProposal(null)
       setTree({ dirs: [], files: [] })
       setProblems([])
     }
@@ -120,6 +126,34 @@ export default function App() {
       toast(`Agent updated ${e.path}`, 'agent', { label: 'Open', run: () => openPathRef.current(e.path!) })
     }
   }), [refresh, toast])
+
+  // An agent's proposal: keep the count current, and say once that one started and when it is ready.
+  const proposalNow = useRef(proposal)
+  const reviewShown = useRef(false)
+  useEffect(() => { proposalNow.current = proposal }, [proposal])
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let ready = false
+    const off = onEvent((e) => {
+      // Someone edited a file directly while a proposal is open. It may be the person, so only mention it.
+      if (e.type === 'changed' && e.actor === 'outside' && e.path && proposalNow.current) toast(`${e.path} was changed directly, not through review.`, 'info', { label: 'History', run: () => openHistoryRef.current(e.path!) })
+      if (!['review', 'changed', 'removed', 'moved'].includes(e.type)) return
+      ready ||= e.type === 'review' && e.status === 'ready'
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(async () => {
+        const say = ready
+        ready = false
+        const { proposal: now } = await api.review().catch(() => ({ proposal: proposalNow.current }))
+        const open = { label: 'Review', run: () => openReviewRef.current() }
+        // No message needed for someone who already has the review in front of them.
+        if (reviewShown.current) { /* the tab shows it */ }
+        else if (now && say) toast(`${now.title || 'An agent\'s changes'}: ready for you to review.`, 'agent', open)
+        else if (now && now.id !== proposalNow.current?.id) toast('An agent is preparing changes. They wait for you.', 'agent', open)
+        setProposal(now)
+      }, 200)
+    })
+    return () => { off(); if (timer) clearTimeout(timer) }
+  }, [toast])
 
   // Persist tabs per workspace (restored in refresh).
   const root = status?.workspace?.root ?? null
@@ -155,7 +189,8 @@ export default function App() {
       return next
     })
   }, [focused])
-  useEffect(() => { openPathRef.current = openPath }, [openPath])
+  const openReview = useCallback(() => openPath(REVIEW_PATH, { view: 'review' }), [openPath])
+  useEffect(() => { openPathRef.current = openPath; openReviewRef.current = openReview; openHistoryRef.current = (p) => openPath(p, { view: 'history' }) }, [openPath, openReview])
 
   const setDirty = useCallback((key: string, d: boolean) => setDirtySet((s) => { if (s.has(key) === d) return s; const n = new Set(s); if (d) n.add(key); else n.delete(key); return n }), [])
   const registerSaver = useCallback((key: string, fn: (() => Promise<void>) | null) => { if (fn) savers.current.set(key, fn); else savers.current.delete(key) }, [])
@@ -207,6 +242,8 @@ export default function App() {
   const activeTab = groups[focused]?.tabs.find((t) => t.key === groups[focused].active)
   const activeEntry = activeTab ? entries.get(activeTab.path) : undefined
 
+  useEffect(() => { reviewShown.current = groups.some((g) => g.tabs.some((t) => t.key === g.active && t.view === 'review')) }, [groups])
+
   const saveActive = useCallback(() => { if (activeTab) savers.current.get(activeTab.key)?.() }, [activeTab])
   const saveAll = useCallback(async () => { for (const k of dirty) await savers.current.get(k)?.() }, [dirty])
   const splitRight = useCallback(() => { if (activeTab) openPath(activeTab.path, { view: activeTab.view, group: 1 }) }, [activeTab, openPath])
@@ -256,14 +293,16 @@ export default function App() {
     { id: 'history', label: 'File: Show history of current file', run: () => activeTab && openPath(activeTab.path, { view: 'history' }) },
     { id: 'graph', label: 'View: Open workspace graph', run: () => openPath(GRAPH_PATH, { view: 'graph' }) },
     { id: 'trace', label: 'View: Open traceability report', run: () => openPath(TRACE_PATH, { view: 'trace' }) },
+    { id: 'review', label: 'View: Review agent changes', run: openReview },
     { id: 'sidebar', label: 'View: Toggle side bar', hint: 'Ctrl+B', run: () => setPanel((p) => (p ? null : 'explorer')) },
     { id: 'theme', label: `Preferences: Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`, run: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')) },
     ...PANELS.map((p) => ({ id: `show-${p.id}`, label: `View: Show ${p.label}`, hint: p.key, run: () => setPanel(p.id) })),
     { id: 'agents-md', label: 'Agents: Open AGENTS.md', run: () => (entries.has('AGENTS.md') ? openPath('AGENTS.md') : api.init().then(refresh).then(() => openPath('AGENTS.md'))) },
     { id: 'access', label: `Agents: Turn agent access ${status?.agentAccess ? 'off' : 'on'}`, run: () => api.setAccess(!status?.agentAccess).then(refresh) },
+    { id: 'review-mode', label: `Agents: ${status?.agentReview ? 'Let agents change files without review' : 'Review agent changes first'}`, run: () => api.setReview(!status?.agentReview).then(refresh) },
     { id: 'init', label: 'Workspace: Add jdc.json, AGENTS.md and standard folders', run: () => api.init().then(refresh) },
     { id: 'reload', label: 'Workspace: Reload from disk', run: refresh },
-  ], [newItem, saveActive, saveAll, exportHtml, activeTab, closeTab, splitRight, openPath, theme, entries, status?.agentAccess, refresh])
+  ], [newItem, saveActive, saveAll, exportHtml, activeTab, closeTab, splitRight, openPath, openReview, theme, entries, status?.agentAccess, status?.agentReview, refresh])
 
   // Global shortcuts. Browser-reserved ones (Ctrl+W/N/T) have Alt alternatives.
   useEffect(() => {
@@ -354,6 +393,7 @@ export default function App() {
     if (t.view === 'history') return <HistoryView tab={t} active={active} />
     if (t.view === 'graph') return <GraphView tab={t} active={active} />
     if (t.view === 'trace') return <TraceView />
+    if (t.view === 'review') return <ReviewView />
     const type = entries.get(t.path)?.type ?? (t.path.endsWith('.board.json') ? 'board' : t.path.endsWith('.erd.json') ? 'erd' : /\.(md|markdown)$/i.test(t.path) ? 'doc' : 'file')
     if (type === 'doc') return <DocEditor tab={t} active={active} />
     if (type === 'board') return <BoardEditor tab={t} active={active} />
@@ -389,6 +429,7 @@ export default function App() {
                   {p.id === 'problems' && problems.length > 0 && <span className="badge">{problems.length}</span>}
                 </button>
               ))}
+              <button title="Review agent changes" aria-label={`Review agent changes${proposal ? `, ${proposal.changes.length} waiting` : ''}`} onClick={openReview}><Icon name="review" />{proposal && <span className="badge">{proposal.changes.length}</span>}</button>
               <button title="Workspace graph" aria-label="Workspace graph" onClick={() => openPath(GRAPH_PATH, { view: 'graph' })}><Icon name="graph" /></button>
               <button title="Traceability report" aria-label="Traceability report" onClick={() => openPath(TRACE_PATH, { view: 'trace' })}><Icon name="trace" /></button>
               <span className="spacer" />
@@ -437,7 +478,7 @@ export default function App() {
                   })()}
                   <div className="editor-host">
                     {!g.tabs.length && <Welcome recent={status.recent} cli={status.cli} hasWorkspace onImport={() => setImporting(true)} onNew={(t) => newItem(t, t === 'doc' ? 'docs' : t === 'board' ? 'boards' : 'models')} onPick={() => setPicker(true)} onOpenRecent={(p) => api.open(p).then(refresh).catch((e) => toast(e.message, 'error'))} />}
-                    {g.tabs.map((t) => <div key={t.key} className={`pane${g.active === t.key ? '' : ' hidden'}`}>{renderEditor(t, g.active === t.key && gi === focused)}</div>)}
+                    {g.tabs.map((t) => <div key={t.key} className={`pane${g.active === t.key ? '' : ' hidden'}`}>{t.view === 'item' && proposal?.changes.some((c) => (c.from ?? c.path) === t.path) && <div className="banner info"><Icon name="robot" size={18} /><span className="grow">An agent wants to change this. What you see here is the current version.</span><button className="btn small" onClick={openReview}>Review</button></div>}{renderEditor(t, g.active === t.key && gi === focused)}</div>)}
                   </div>
                 </section>
               ))}

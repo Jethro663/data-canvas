@@ -48,6 +48,9 @@ const HELP = `jdc — work with the running J-D-C app (all output is JSON)
   jdc file move <from> <to> | jdc file mkdir <path>
   jdc trash list | jdc trash restore <name>
   jdc activity                                 recent changes (app, agents, outside edits)
+  jdc review                                   what is held for the person to review, and their last decision
+  jdc review submit [--title T] [--message M]  tell the person the held changes are ready
+                                               (--wait [seconds] on both: return when they have decided; default 110)
 
 Use "-" as a file name to read from stdin. Patch ops:
   {"op":"set","key":"title","value":"..."}
@@ -64,7 +67,8 @@ function parseArgs(argv) {
     if (a.startsWith("--")) {
       const key = a.slice(2);
       const next = argv[i + 1];
-      if (next === undefined || (next.startsWith("--") && next !== "-")) opts[key] = true;
+      // A document that starts with "---" (frontmatter) is a value, not an option.
+      if (next === undefined || /^--(?!-)/.test(next)) opts[key] = true;
       else { opts[key] = next; i++; }
     } else pos.push(a);
   }
@@ -202,6 +206,17 @@ async function main() {
       if (format === "json") return out(await api("GET", "/api/traceability"));
       process.stdout.write(await api("GET", `/api/traceability?format=${enc(format)}`, undefined, { raw: true }));
       return;
+    }
+    case "review": {
+      const optional = (k) => (typeof opts[k] === "string" ? opts[k] : undefined);
+      if (sub && sub !== "submit") fail("INVALID_INPUT", `Unknown review command "${sub}". Only the person can decide, in the app.`);
+      let answer = sub ? await api("POST", "/api/review/submit", { title: optional("title"), message: optional("message") }) : await api("GET", "/api/review");
+      const end = Date.now() + (opts.wait ? Number(optional("wait") ?? 110) * 1000 : 0);
+      while (answer.proposal?.status === "ready" && Date.now() < end) {
+        await new Promise((r) => setTimeout(r, 1000));
+        answer = await api("GET", "/api/review");
+      }
+      return out(answer);
     }
     case "file":
       if (sub === "read") { if (!rest[0]) fail("INVALID_INPUT", "Usage: jdc file read <path>"); process.stdout.write(await api("GET", `/api/file?path=${enc(rest[0])}`, undefined, { raw: true })); return; }

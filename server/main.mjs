@@ -15,10 +15,12 @@
  *     agent requests then fail with ACCESS_DISABLED.
  *   - Requests must use Host 127.0.0.1/localhost (blocks DNS-rebinding pages),
  *     and browsers from other origins are refused.
+ *   - While review is on (the default), what an agent changes goes to a draft
+ *     that the person keeps or rejects; see review.mjs.
  *   Any program running as your user can read the runtime file, so the token
  *   keeps out web pages, not local programs.
  *
- * App state (recent workspaces, last workspace, agent access) is kept in
+ * App state (recent workspaces, last workspace, agent access, agent review) is kept in
  * .jdc-local/state.json next to the app, so a copied app folder stays portable.
  * JDC_STATE_DIR moves it. The desktop app does not use this file: its service is
  * the Rust version in desktop/core, which must behave the same.
@@ -31,6 +33,7 @@ import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Workspace } from "./workspace.mjs";
+import { Review, HELD } from "./review.mjs";
 import { traceabilityToCsv, traceabilityToMarkdown } from "./traceability.mjs";
 import { agentsGuide } from "./agents-guide.mjs";
 import { SCHEMAS, STATUSES, DOC_KINDS, NODE_KINDS, LINK_TYPES } from "./schemas.mjs";
@@ -52,7 +55,7 @@ const PREFERRED_PORT = Number(opt("--port", process.env.JDC_PORT || 4848));
 
 // ------------------------------------------------------------------ state
 const tokens = { ui: randomBytes(24).toString("hex"), agent: randomBytes(24).toString("hex") };
-let state = { recent: [], lastWorkspace: null, agentAccess: true };
+let state = { recent: [], lastWorkspace: null, agentAccess: true, agentReview: true };
 try { state = { ...state, ...JSON.parse(await fs.readFile(STATE_FILE, "utf8")) }; } catch { /* first run */ }
 const saveState = () => atomicWrite(STATE_FILE, JSON.stringify(state, null, 2)).catch(() => {});
 
@@ -60,6 +63,7 @@ const saveState = () => atomicWrite(STATE_FILE, JSON.stringify(state, null, 2)).
 const cliCommand = cliCommandFor(APP_DIR);
 
 let ws = null;
+let review = null; // proposals of agents for the open workspace
 const clients = new Set(); // SSE responses
 const activity = []; // recent writes, newest first, for the Agents panel
 
@@ -78,8 +82,11 @@ async function openWorkspace(folder, { init = false, name } = {}) {
   const next = new Workspace(root, broadcast);
   await next.open();
   if (init) await next.init({ name, agentsGuide: agentsGuide({ name: name || path.basename(root), cliCommand }) });
+  const nextReview = new Review(next, broadcast);
+  await nextReview.load();
   ws?.close();
   ws = next;
+  review = nextReview;
   state.lastWorkspace = root;
   state.recent = [root, ...state.recent.filter((r) => r !== root)].slice(0, 12);
   await saveState();
@@ -174,7 +181,7 @@ async function handleApi(req, res, url) {
   }
 
   if (p === "/api/status") {
-    return send(res, 200, { app: "J-D-C", version: VERSION, pid: process.pid, url: `http://127.0.0.1:${port}`, agentAccess: state.agentAccess, workspace: ws ? ws.summary() : null, recent: state.recent, cli: cliCommand, platform: process.platform });
+    return send(res, 200, { app: "J-D-C", version: VERSION, pid: process.pid, url: `http://127.0.0.1:${port}`, agentAccess: state.agentAccess, agentReview: state.agentReview, workspace: ws ? ws.summary() : null, recent: state.recent, cli: cliCommand, platform: process.platform });
   }
 
   if (p === "/api/schemas") return send(res, 200, { types: Object.keys(SCHEMAS), enums: { statuses: STATUSES, docKinds: DOC_KINDS, nodeKinds: NODE_KINDS, linkTypes: LINK_TYPES } });
@@ -192,6 +199,13 @@ async function handleApi(req, res, url) {
     await saveState();
     broadcast({ type: "access", enabled: state.agentAccess });
     return send(res, 200, { agentAccess: state.agentAccess });
+  }
+  if (p === "/api/review/mode" && method === "POST") {
+    if (actor !== "ui") throw new JdcError("PERMISSION_DENIED", "Only the app UI can turn review on or off.");
+    state.agentReview = !!(await readBody(req)).enabled;
+    await saveState();
+    broadcast({ type: "access", enabled: state.agentAccess });
+    return send(res, 200, { agentReview: state.agentReview });
   }
 
   if (p === "/api/activity") return send(res, 200, activity);
@@ -215,59 +229,97 @@ async function handleApi(req, res, url) {
 
   if (!ws) throw new JdcError("WORKSPACE_NOT_OPEN", "No workspace is open.");
 
-  if (p === "/api/workspace" && method === "GET") return send(res, 200, { ...ws.summary(), tree: ws.tree() });
+  if (p.startsWith("/api/review")) return send(res, 200, await handleReview(p, method, url, actor, ["POST"].includes(method) ? await readBody(req) : {}));
   if (p === "/api/workspace/init" && method === "POST") {
     const body = await readBody(req);
     await ws.init({ name: body.name, agentsGuide: agentsGuide({ name: body.name || ws.summary().name, cliCommand }) });
     return send(res, 200, ws.summary());
   }
-  if (p === "/api/tree") return send(res, 200, ws.tree());
-  if (p === "/api/problems") return send(res, 200, ws.problems());
+
+  // While review is on, an agent reads and changes its draft instead of the real files.
+  const body = ["POST", "PUT"].includes(method) ? await readBody(req) : {};
+  if (actor !== "agent" || !state.agentReview) return handleWorkspace(ws, { p, method, url, actor, body, answer: (status, value, headers) => send(res, status, value, headers) });
+  const live = ws, held = review; // the person may open another folder while this waits its turn
+  await held.run(async () => {
+    const write = method !== "GET";
+    const target = await held.workspaceFor(write);
+    let reply;
+    await handleWorkspace(target, { p, method, url, actor, body, summary: () => live.summary(), answer: (...parts) => { reply = parts; } });
+    if (write) {
+      await held.touched();
+      reply[1] = { ...reply[1], review: HELD };
+    }
+    send(res, ...reply);
+  });
+}
+
+/** Proposals: anyone may look, the agent submits, and only the person decides. */
+async function handleReview(p, method, url, actor, body) {
+  const held = review;
+  const uiOnly = () => { if (actor !== "ui") throw new JdcError("PERMISSION_DENIED", "Only the person can decide about a proposal, in the app."); };
+  const route = `${method} ${p}`;
+  const answer = await held.run(() => {
+    if (route === "GET /api/review") return held.describe({ full: url.searchParams.get("full") === "1" });
+    if (route === "POST /api/review/submit") return held.submit(body);
+    if (route === "POST /api/review/decide") { uiOnly(); return held.decide(body); }
+    if (route === "POST /api/review/send-back") { uiOnly(); return held.sendBack(body); }
+    throw new JdcError("NOT_FOUND", `No route ${route}`);
+  });
+  return { enabled: state.agentReview, ...answer };
+}
+
+/**
+ * Routes about the content of a workspace: the open one, or an agent's draft of
+ * it. `answer(status, value, headers)` sends the reply.
+ */
+async function handleWorkspace(ws, { p, method, url, actor, body, answer, summary = () => ws.summary() }) {
+  if (p === "/api/workspace" && method === "GET") return answer(200, { ...summary(), tree: ws.tree() });
+  if (p === "/api/tree") return answer(200, ws.tree());
+  if (p === "/api/problems") return answer(200, ws.problems());
   if (p === "/api/search") {
-    return send(res, 200, ws.search(url.searchParams.get("q"), { type: url.searchParams.get("type") || undefined, limit: Number(url.searchParams.get("limit") || 50) }));
+    return answer(200, ws.search(url.searchParams.get("q"), { type: url.searchParams.get("type") || undefined, limit: Number(url.searchParams.get("limit") || 50) }));
   }
 
   // Items
   if (p === "/api/items" && method === "GET") {
     const q = Object.fromEntries(["type", "status", "tag", "kind"].map((k) => [k, url.searchParams.get(k) || undefined]));
-    return send(res, 200, ws.listItems(q));
+    return answer(200, ws.listItems(q));
   }
-  if (p === "/api/items" && method === "POST") return send(res, 201, await ws.createItem(await readBody(req), actor));
+  if (p === "/api/items" && method === "POST") return answer(201, await ws.createItem(body, actor));
   const itemMatch = /^\/api\/items\/(.+?)(\/(patch|history|restore|links))?$/.exec(p);
   if (itemMatch) {
     const id = decodeURIComponent(itemMatch[1]);
     const sub = itemMatch[3];
-    if (!sub && method === "GET") return send(res, 200, await ws.readItem(id));
-    if (!sub && method === "PUT") return send(res, 200, await ws.updateItem(id, await readBody(req), actor));
-    if (!sub && method === "DELETE") return send(res, 200, await ws.deleteItem(id, { ifRevision: url.searchParams.get("ifRevision") || undefined, force: url.searchParams.get("force") === "1" }, actor));
-    if (sub === "patch" && method === "POST") return send(res, 200, await ws.patchItem(id, await readBody(req), actor));
-    if (sub === "links" && method === "GET") return send(res, 200, ws.linksFor(ws.resolve(id).id));
+    if (!sub && method === "GET") return answer(200, await ws.readItem(id));
+    if (!sub && method === "PUT") return answer(200, await ws.updateItem(id, body, actor));
+    if (!sub && method === "DELETE") return answer(200, await ws.deleteItem(id, { ifRevision: url.searchParams.get("ifRevision") || undefined, force: url.searchParams.get("force") === "1" }, actor));
+    if (sub === "patch" && method === "POST") return answer(200, await ws.patchItem(id, body, actor));
+    if (sub === "links" && method === "GET") return answer(200, ws.linksFor(ws.resolve(id).id));
     if (sub === "history" && method === "GET") {
       const v = url.searchParams.get("version");
-      return send(res, 200, v ? await ws.readHistory(id, v) : await ws.history(id));
+      return answer(200, v ? await ws.readHistory(id, v) : await ws.history(id));
     }
-    if (sub === "restore" && method === "POST") return send(res, 200, await ws.restoreHistory(id, (await readBody(req)).version, actor));
+    if (sub === "restore" && method === "POST") return answer(200, await ws.restoreHistory(id, body.version, actor));
   }
 
   // Raw files (any text file, and assets)
   if (p === "/api/file" && method === "GET") {
     const rel = url.searchParams.get("path");
     const bytes = await ws.readFileBytes(rel);
-    return send(res, 200, bytes, { "Content-Type": MIME[path.extname(rel).toLowerCase()] || "application/octet-stream" });
+    return answer(200, bytes, { "Content-Type": MIME[path.extname(rel).toLowerCase()] || "application/octet-stream" });
   }
   if (p === "/api/file" && method === "PUT") {
-    const body = await readBody(req);
     const bytes = body.base64 != null ? Buffer.from(body.base64, "base64") : Buffer.from(String(body.content ?? ""));
     const entry = await ws.writeRaw(body.path, bytes, { actor, ifRevision: body.ifRevision });
-    return send(res, 200, entry ? ws.publicEntry(entry) : { path: body.path });
+    return answer(200, entry ? ws.publicEntry(entry) : { path: body.path });
   }
-  if (p === "/api/file/move" && method === "POST") { const b = await readBody(req); return send(res, 200, await ws.move(b.from, b.to, actor)); }
-  if (p === "/api/file/mkdir" && method === "POST") return send(res, 200, await ws.mkdir((await readBody(req)).path));
-  if (p === "/api/file" && method === "DELETE") return send(res, 200, await ws.deleteItem(url.searchParams.get("path"), { force: url.searchParams.get("force") === "1" }, actor));
+  if (p === "/api/file/move" && method === "POST") return answer(200, await ws.move(body.from, body.to, actor));
+  if (p === "/api/file/mkdir" && method === "POST") return answer(200, await ws.mkdir(body.path));
+  if (p === "/api/file" && method === "DELETE") return answer(200, await ws.deleteItem(url.searchParams.get("path"), { force: url.searchParams.get("force") === "1" }, actor));
 
   // Workspace graph: items as nodes, explicit and implicit links as edges.
   if (p === "/api/graph" && method === "GET") {
-    return send(res, 200, ws.graph({ focus: url.searchParams.get("focus") || undefined, depth: url.searchParams.has("depth") ? Number(url.searchParams.get("depth")) : 1, implicit: url.searchParams.get("implicit") !== "0" }));
+    return answer(200, ws.graph({ focus: url.searchParams.get("focus") || undefined, depth: url.searchParams.has("depth") ? Number(url.searchParams.get("depth")) : 1, implicit: url.searchParams.get("implicit") !== "0" }));
   }
 
   // Traceability report: JSON by default, or ?format=md / ?format=csv as text.
@@ -275,18 +327,18 @@ async function handleApi(req, res, url) {
     const format = url.searchParams.get("format") || "json";
     if (!["json", "md", "csv"].includes(format)) throw new JdcError("INVALID_INPUT", `format must be json, md or csv (got "${format}").`);
     const report = ws.traceability();
-    return send(res, 200, format === "md" ? traceabilityToMarkdown(report) : format === "csv" ? traceabilityToCsv(report) : report);
+    return answer(200, format === "md" ? traceabilityToMarkdown(report) : format === "csv" ? traceabilityToCsv(report) : report);
   }
 
   // Links
-  if (p === "/api/links" && method === "GET") return send(res, 200, ws.links);
-  if (p === "/api/links" && method === "POST") return send(res, 201, await ws.addLink(await readBody(req), actor));
+  if (p === "/api/links" && method === "GET") return answer(200, ws.links);
+  if (p === "/api/links" && method === "POST") return answer(201, await ws.addLink(body, actor));
   const linkMatch = /^\/api\/links\/([\w-]+)$/.exec(p);
-  if (linkMatch && method === "DELETE") return send(res, 200, await ws.removeLink(linkMatch[1], actor));
+  if (linkMatch && method === "DELETE") return answer(200, await ws.removeLink(linkMatch[1], actor));
 
   // Trash
-  if (p === "/api/trash" && method === "GET") return send(res, 200, await ws.listTrash());
-  if (p === "/api/trash/restore" && method === "POST") return send(res, 200, await ws.restoreTrash((await readBody(req)).name, actor));
+  if (p === "/api/trash" && method === "GET") return answer(200, await ws.listTrash());
+  if (p === "/api/trash/restore" && method === "POST") return answer(200, await ws.restoreTrash(body.name, actor));
 
   throw new JdcError("NOT_FOUND", `No route ${method} ${p}`);
 }
