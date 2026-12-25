@@ -32,7 +32,7 @@ import { Workspace } from "./workspace.mjs";
 import { traceabilityToCsv, traceabilityToMarkdown } from "./traceability.mjs";
 import { agentsGuide } from "./agents-guide.mjs";
 import { SCHEMAS, STATUSES, DOC_KINDS, NODE_KINDS, LINK_TYPES } from "./schemas.mjs";
-import { JdcError, STATUS_HTTP, exists, atomicWrite } from "./util.mjs";
+import { JdcError, STATUS_HTTP, exists, atomicWrite, cliCommandFor } from "./util.mjs";
 
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DIST = path.join(APP_DIR, "dist");
@@ -55,7 +55,7 @@ try { state = { ...state, ...JSON.parse(await fs.readFile(STATE_FILE, "utf8")) }
 const saveState = () => atomicWrite(STATE_FILE, JSON.stringify(state, null, 2)).catch(() => {});
 
 /** Command an agent should run to reach this install's CLI (written into AGENTS.md). */
-const cliCommand = process.platform === "win32" ? `"${path.join(APP_DIR, "jdc.cmd")}"` : `"${path.join(APP_DIR, "jdc")}"`;
+const cliCommand = cliCommandFor(APP_DIR);
 
 let ws = null;
 const clients = new Set(); // SSE responses
@@ -321,7 +321,8 @@ function listen(p) {
 
 for (let attempt = 0; ; attempt++) {
   try { await listen(port); break; } catch (err) {
-    if (err.code !== "EADDRINUSE" || attempt > 20) { console.error(`Could not start on port ${port}: ${err.message}`); process.exit(1); }
+    // EACCES: Windows reserves port ranges for Hyper-V and WSL; the next port may be free.
+    if (!["EADDRINUSE", "EACCES"].includes(err.code) || attempt > 20) { console.error(`Could not start on port ${port}: ${err.message}`); process.exit(1); }
     port++;
   }
 }
@@ -340,7 +341,7 @@ console.log("Press Ctrl+C to stop.");
 
 if (!flag("--no-open") && !process.env.JDC_NO_OPEN) {
   const opener = process.platform === "win32" ? ["cmd", ["/c", "start", "", appUrl]] : process.platform === "darwin" ? ["open", [appUrl]] : ["xdg-open", [appUrl]];
-  try { spawn(opener[0], opener[1], { stdio: "ignore", detached: true }).on("error", () => {}).unref(); } catch { /* user opens the URL */ }
+  try { spawn(opener[0], opener[1], { stdio: "ignore", detached: true, windowsHide: true }).on("error", () => {}).unref(); } catch { /* user opens the URL */ }
 }
 
 async function shutdown() {
@@ -353,3 +354,4 @@ async function shutdown() {
 }
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
+process.on("SIGHUP", shutdown); // the terminal window was closed (on Windows too)

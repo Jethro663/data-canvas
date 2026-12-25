@@ -124,3 +124,41 @@ test("builds the workspace graph from typed links, [[id]] mentions and board car
     assert.ok(ws.graph({ implicit: false }).edges.every((e) => e.explicit));
   } finally { await done(); }
 });
+
+test("search finds hyphenated and underscored words in document text", async () => {
+  const { ws, done } = await freshWorkspace();
+  try {
+    const doc = await ws.createItem({ type: "doc", title: "Terms", content: "# Terms\n\n- A server-side session keyed by user_id.\n" }, "agent");
+    for (const q of ["server-side", "user_id"]) assert.deepEqual(ws.search(q).map((h) => h.id), [doc.id], q);
+    assert.deepEqual(ws.search("keyed")[0].matches, ["A server-side session keyed by user_id."]);
+  } finally { await done(); }
+});
+
+test("agents cannot set a document status or kind outside the documented lists", async () => {
+  const { ws, done } = await freshWorkspace();
+  try {
+    assert.equal(await codeOf(ws.createItem({ type: "doc", title: "A", status: "done" }, "agent")), "INVALID_INPUT");
+    const doc = await ws.createItem({ type: "doc", title: "B" }, "agent");
+    assert.equal(await codeOf(ws.updateItem(doc.id, { meta: { status: "done" } }, "agent")), "INVALID_INPUT");
+    assert.equal(await codeOf(ws.updateItem(doc.id, { meta: { type: "story" } }, "agent")), "INVALID_INPUT");
+    assert.equal((await ws.readItem(doc.id)).rev, doc.rev);
+    assert.equal((await ws.updateItem(doc.id, { meta: { status: "approved" } }, "agent")).status, "approved");
+  } finally { await done(); }
+});
+
+test("moving a file or folder keeps its history and is announced once", async () => {
+  const { ws, done } = await freshWorkspace();
+  const events = [];
+  try {
+    const doc = await ws.createItem({ type: "doc", title: "Plan" }, "agent");
+    await ws.updateItem(doc.id, { meta: { status: "approved" } }, "agent");
+    ws.emit = (e) => events.push(e);
+    await ws.move("docs/plan.md", "docs/sub/plan.md", "agent");
+    assert.equal((await ws.history(doc.id)).length, 1);
+    await ws.move("docs/sub", "docs/renamed", "agent");
+    assert.equal((await ws.history(doc.id)).length, 1);
+    await new Promise((r) => setTimeout(r, 500)); // longer than the watcher's 150 ms debounce
+    assert.deepEqual(events.filter((e) => e.actor === "outside"), []);
+    assert.equal(events.filter((e) => e.type === "moved").length, 2);
+  } finally { await done(); }
+});

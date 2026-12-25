@@ -105,7 +105,8 @@ npm ci
 npm start -- <workspace> --no-open   # API + built UI on :4848
 npm run dev                          # Vite dev server with hot reload; proxies /api to :4848
 npm run build                        # type-check and build the UI into dist/
-npm test                             # workspace rule tests (Node's built-in runner)
+npm test                             # workspace rules and platform tests (Node's built-in runner)
+node tests/ui-smoke.mjs              # start script + real browser; needs Playwright, see the file
 npm run lint
 ```
 
@@ -114,12 +115,12 @@ npm run lint
 | `server/` | Local service (plain Node, no framework): workspace index and file watcher, schemas and checks, HTTP API and live events. |
 | `bin/jdc.mjs`, `jdc`, `jdc.cmd` | Agent CLI. Finds the running app through a runtime file in the system temp folder. |
 | `src/` | React UI: `shell/` (explorer, panels, dialogs), `editors/` (document, board, ERD, file, history). |
-| `tests/` | Service tests. |
+| `tests/` | Service tests, platform tests (shells, file-name rules, file watching) and the first-start browser check that CI runs on all three systems. |
 | `docs/archive/phase-0-tauri/` | Notes from the earlier Tauri prototype, kept for reference. |
 
 Settings you might change: default port (`--port` or `JDC_PORT`), where the runtime file lives (`JDC_RUNTIME_DIR`), file-size and file-count limits and history depth (constants at the top of `server/workspace.mjs`), document templates (`src/templates.ts`), and the agent guide text (`server/agents-guide.mjs`).
 
-**Known limits** (honesty is a feature): tested on Linux with Chromium-based browsers; Windows scripts are written for `cmd.exe` but not yet tested on a Windows machine. Write mode can reformat some Markdown (for example list markers and HTML comments); the app warns before switching and Source mode always keeps exact text. One app instance per workspace.
+**Known limits** (honesty is a feature): every change is tested by CI on Windows (Edge, Chrome), macOS (Chrome, WebKit, the engine in Safari) and Linux (Chrome). Those are clean GitHub machines, not somebody's real laptop. On a Mac, Option+N, W and O work as shortcuts except while you type in a text field, where they still type symbols. Firefox is untested. Write mode can reformat some Markdown (for example list markers and HTML comments); the app warns before switching and Source mode always keeps exact text. One app instance per workspace.
 
 ## ▓▓ THE LAW ▓▓
 

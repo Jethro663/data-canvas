@@ -363,6 +363,8 @@ kbd { background: var(--input); border: 1px solid var(--border); border-radius: 
 .agent-log .who.agent { background: #8a4fc0; color: #fff; }
 .agent-log .who.outside { background: var(--warn); color: #000; }
 .agent-log .who.ui, .agent-log .who.app { background: var(--accent); color: #fff; }
+/* "app" is also the class of the page shell (a full-height grid); keep the badge a badge. */
+.agent-log .who.app { display: inline; height: auto; }
 .agent-log time { color: var(--muted); float: right; }
 .copybox { margin: 6px 12px; background: var(--bg); border: 1px solid var(--border); padding: 6px 8px; font-size: 11px; white-space: pre-wrap; word-break: break-all; cursor: copy; }
 .copybox:hover { border-color: var(--focus); }

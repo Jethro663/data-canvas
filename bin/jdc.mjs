@@ -15,6 +15,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { erdToMysql } from "../server/erd-sql.mjs";
+import { stripBom } from "../server/util.mjs";
 
 const RUNTIME_FILE = path.join(process.env.JDC_RUNTIME_DIR || path.join(os.tmpdir(), `jdc-${os.userInfo().username}`), "runtime.json");
 
@@ -71,11 +72,23 @@ function parseArgs(argv) {
 }
 
 const out = (value) => { process.stdout.write(JSON.stringify(value, null, 2) + "\n"); };
-const fail = (code, message, extra = {}, exit = 1) => { out({ error: { code, message, ...extra } }); process.exit(exit); };
+/**
+ * Stop with an exit code by unwinding to the end of the program. Do not call
+ * process.exit() here: it can cut off output that is still going into a pipe,
+ * and on Windows it can crash Node while a finished fetch is closing.
+ */
+class Stop extends Error {}
+const stop = (exit) => { process.exitCode = exit; throw new Stop(); };
+const fail = (code, message, extra = {}, exit = 1) => { out({ error: { code, message, ...extra } }); stop(exit); };
+
+/** Bytes to text. PowerShell's ">" and Out-File can write UTF-16 or add a byte-order mark. */
+function decode(bytes) {
+  return stripBom(bytes.toString(bytes[0] === 0xff && bytes[1] === 0xfe ? "utf16le" : "utf8"));
+}
 
 async function readInput(file) {
-  if (file === "-") { const chunks = []; for await (const c of process.stdin) chunks.push(c); return Buffer.concat(chunks).toString("utf8"); }
-  return fs.readFile(path.resolve(file), "utf8");
+  if (file === "-") { const chunks = []; for await (const c of process.stdin) chunks.push(c); return decode(Buffer.concat(chunks)); }
+  return decode(await fs.readFile(path.resolve(file)));
 }
 async function jsonOpt(opts, inline, fileKey) {
   if (opts[inline] !== undefined && opts[inline] !== true) { try { return JSON.parse(opts[inline]); } catch (e) { fail("INVALID_INPUT", `--${inline} is not valid JSON: ${e.message}`); } }
@@ -104,7 +117,7 @@ async function api(method, route, body, { raw = false } = {}) {
   }
   if (raw && res.ok) return Buffer.from(await res.arrayBuffer()).toString("utf8");
   const data = await res.json().catch(() => ({ error: { code: "IO_ERROR", message: `HTTP ${res.status}` } }));
-  if (!res.ok) { out(data); process.exit(1); }
+  if (!res.ok) { out(data); stop(1); }
   return data;
 }
 const enc = encodeURIComponent;
@@ -208,4 +221,8 @@ async function main() {
   }
 }
 
-main().catch((e) => fail("IO_ERROR", e?.message || String(e)));
+main().catch((e) => {
+  if (e instanceof Stop) return;
+  out({ error: { code: "IO_ERROR", message: e?.message || String(e) } });
+  process.exitCode = 1;
+});

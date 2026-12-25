@@ -25,6 +25,7 @@ import { GraphView } from './editors/GraphView'
 import { TraceView } from './editors/TraceView'
 import { GRAPH_PATH, TRACE_PATH, WORKSPACE_VIEWS } from './graphNav'
 import { DOC_TEMPLATES } from './templates'
+import { letterOf } from './keys'
 
 type Panel = 'explorer' | 'search' | 'links' | 'problems' | 'agents' | 'trash'
 const PANELS: { id: Panel; icon: string; label: string; key?: string }[] = [
@@ -222,7 +223,7 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey
-      const k = e.key.toLowerCase()
+      const k = letterOf(e)
       if ((mod && e.shiftKey && k === 'p') || e.key === 'F1') { e.preventDefault(); setPalette('commands') }
       else if (mod && !e.shiftKey && k === 'p') { e.preventDefault(); setPalette('files') }
       else if (mod && e.shiftKey && k === 'f') { e.preventDefault(); setPanel('search') }
