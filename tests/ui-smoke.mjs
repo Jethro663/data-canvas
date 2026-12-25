@@ -135,6 +135,34 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await page.getByRole("button", { name: "Add to this ERD" }).click();
     await until(has, "the new table on disk");
   });
+  await step(`[${name}] pins code, marks the item stale when it changes, and makes a pack`, async () => {
+    const code = path.join(ws, "src", `${name}.ts`);
+    await fs.mkdir(path.dirname(code), { recursive: true });
+    await fs.writeFile(code, "export const signIn = 1;\n");
+    await openFile("Sign-in requirement");
+    await page.locator(".activitybar").getByRole("button", { name: "Code", exact: true }).click();
+    await page.getByLabel("Pin a file").fill(`${name}.ts`);
+    await page.locator(".code-panel button", { hasText: `${name}.ts` }).click();
+    await page.locator(".code-panel .chip", { hasText: "checked" }).waitFor();
+    await fs.appendFile(code, "export const signOut = 2;\n");
+    const banner = page.locator(".banner:visible", { hasText: `${name}.ts changed` });
+    await banner.waitFor();
+    await shot("stale");
+    await page.getByRole("button", { name: "Make a pack" }).click();
+    const dialog = page.getByRole("dialog", { name: "Make a pack" });
+    await dialog.getByText(`src/${name}.ts`).waitFor();
+    await shot("pack");
+    const [download] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", { name: "Download" }).click()]);
+    const file = path.join(base, `pack-${name}.md`);
+    await download.saveAs(file);
+    if (!(await fs.readFile(file, "utf8")).includes("export const signOut = 2;")) throw new Error("The pack does not hold the pinned code");
+    await banner.getByRole("button", { name: "Still right" }).click();
+    await banner.waitFor({ state: "detached" });
+    await page.getByLabel("Pin a file").waitFor();
+    // Leave no pin behind for the next browser.
+    await page.getByRole("button", { name: `Remove the pin of src/${name}.ts` }).click();
+    await page.getByText("Pinned code (0)").waitFor();
+  });
   await step(`[${name}] holds an agent's changes until they are reviewed`, async () => {
     const board = () => fs.readFile(path.join(ws, "boards", "sign-in-system.board.json"), "utf8");
     const jdc = (...args) => {
@@ -169,6 +197,22 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await page.getByRole("article", { name: `Noted ${name}` }).getByRole("button", { name: "Sign-in requirement" }).waitFor();
     const files = await fs.readdir(path.join(ws, "timeline"));
     if (!files.some((f) => f.endsWith(`-noted-${name}.md`))) throw new Error(`No file for the note: ${files}`);
+  });
+  await step(`[${name}] walks through a Library example and copies it into the project`, async () => {
+    await page.locator(".activitybar").getByRole("button", { name: "Library", exact: true }).click();
+    await page.getByRole("button", { name: /Background jobs/ }).click();
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByText("Step 2 of 6").waitFor();
+    await page.locator(".library [data-piece=db].lib-on").waitFor();
+    await shot("library");
+    await page.getByRole("button", { name: "Use this" }).first().click();
+    await page.getByRole("dialog").getByRole("textbox").fill(`Jobs ${name}`);
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await page.getByRole("heading", { name: "Make it yours" }).waitFor();
+    const { links } = JSON.parse(await fs.readFile(path.join(ws, "links.json"), "utf8"));
+    const guide = (await fs.readFile(path.join(ws, "docs", `jobs-${name}.md`), "utf8")).match(/^id: (\S+)/m)[1];
+    if (links.filter((l) => l.to === guide).length !== 3) throw new Error("The board, flowchart and ERD should link to the guide");
+    await fs.access(path.join(ws, "boards", `jobs-${name}.board.json`));
   });
   await step(`[${name}] makes a new document with Option+N as a Mac sends it`, async () => {
     await macOption("KeyN", "Dead");

@@ -23,21 +23,25 @@ import { DocEditor } from './editors/DocEditor'
 import { BoardEditor } from './editors/BoardEditor'
 import { ErdEditor } from './editors/ErdEditor'
 import { FileEditor, HistoryView } from './editors/Other'
+import { CodePanel, StaleBanner } from './code/CodePanel'
+import { PackDialog } from './code/PackDialog'
 import { GraphView } from './editors/GraphView'
 import { TraceView } from './editors/TraceView'
 import { ReviewView } from './review/ReviewView'
+import { LibraryView } from './library/LibraryView'
 import { TimelineView } from './timeline/TimelineView'
-import { GRAPH_PATH, REVIEW_PATH, TIMELINE_PATH, TRACE_PATH, WORKSPACE_VIEWS, noteThis } from './graphNav'
+import { GRAPH_PATH, LIBRARY_PATH, REVIEW_PATH, TIMELINE_PATH, TRACE_PATH, WORKSPACE_VIEWS, noteThis } from './graphNav'
 import { DOC_TEMPLATES } from './templates'
 import { download } from './editors/flowShared'
 import { exportProject } from './export/exportProject'
 import { letterOf } from './keys'
 
-type Panel = 'explorer' | 'search' | 'links' | 'problems' | 'agents' | 'trash'
+type Panel = 'explorer' | 'search' | 'links' | 'code' | 'problems' | 'agents' | 'trash'
 const PANELS: { id: Panel; icon: string; label: string; key?: string }[] = [
   { id: 'explorer', icon: 'files', label: 'Explorer', key: 'Ctrl+Shift+E' },
   { id: 'search', icon: 'search', label: 'Search', key: 'Ctrl+Shift+F' },
   { id: 'links', icon: 'link', label: 'Links' },
+  { id: 'code', icon: 'code', label: 'Code' },
   { id: 'problems', icon: 'warning', label: 'Problems' },
   { id: 'agents', icon: 'robot', label: 'Agents' },
   { id: 'trash', icon: 'trash', label: 'Trash' },
@@ -91,6 +95,7 @@ export default function App() {
   const [asking, setAsking] = useState<{ opts: AskOptions; resolve: (v: string | null) => void } | null>(null)
   const [picker, setPicker] = useState(false)
   const [importing, setImporting] = useState(false)
+  const [packing, setPacking] = useState<string | null>(null)
   const [toasts, setToasts] = useState<Toast[]>([])
   const savers = useRef(new Map<string, () => Promise<boolean>>())
   /** The same as `dirty`, but right away and not one render later. */
@@ -190,7 +195,7 @@ export default function App() {
       const move = (p: string) => (p === e.from ? e.to! : p.startsWith(e.from + '/') ? e.to + p.slice(e.from!.length) : p)
       setGroups((gs) => gs.map((g) => ({ ...g, active: g.active ? (g.active.startsWith('history:') ? `history:${move(g.active.slice(8))}` : move(g.active)) : null, tabs: g.tabs.map((t) => ({ ...t, path: move(t.path), key: t.view === 'history' ? `history:${move(t.path)}` : move(t.path) })) })))
     }
-    if (e.type === 'changed' && e.actor === 'agent' && e.path && !['links.json'].includes(e.path)) {
+    if (e.type === 'changed' && e.actor === 'agent' && e.path && e.path !== 'links.json' && !e.path.startsWith('pins/')) {
       toast(`Agent updated ${e.path}`, 'agent', { label: 'Open', run: () => openPathRef.current(e.path!) })
     }
   }), [refresh, toast])
@@ -376,11 +381,13 @@ export default function App() {
     { id: 'close', label: 'View: Close editor', hint: 'Alt+W', run: () => activeTab && closeTab(activeTab.key) },
     { id: 'split', label: 'View: Split editor right', hint: 'Ctrl+\\', run: splitRight },
     { id: 'history', label: 'File: Show history of current file', run: () => activeTab && openPath(activeTab.path, { view: 'history' }) },
+    ...(activeEntry && ['doc', 'board', 'erd'].includes(activeEntry.type) ? [{ id: 'pack', label: 'Agents: Make a pack of this item', run: () => setPacking(activeEntry.path) }] : []),
     { id: 'graph', label: 'View: Open workspace graph', run: () => openPath(GRAPH_PATH, { view: 'graph' }) },
     { id: 'trace', label: 'View: Open traceability report', run: () => openPath(TRACE_PATH, { view: 'trace' }) },
     { id: 'review', label: 'View: Review agent changes', run: openReview },
     { id: 'timeline', label: 'View: Open timeline', run: () => openPath(TIMELINE_PATH, { view: 'timeline' }) },
     ...(activeEntry?.id && ['doc', 'board', 'erd'].includes(activeEntry.type) ? [{ id: 'note-this', label: 'Timeline: Note this (write an entry about the open item)', run: () => noteThis(openPath, activeEntry.id!) }] : []),
+    { id: 'library', label: 'View: Open Library (architecture examples)', run: () => openPath(LIBRARY_PATH, { view: 'library' }) },
     { id: 'sidebar', label: 'View: Toggle side bar', hint: 'Ctrl+B', run: () => setPanel((p) => (p ? null : 'explorer')) },
     { id: 'theme', label: `Preferences: Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`, run: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')) },
     ...PANELS.map((p) => ({ id: `show-${p.id}`, label: `View: Show ${p.label}`, hint: p.key, run: () => setPanel(p.id) })),
@@ -471,9 +478,10 @@ export default function App() {
   if (bootError) return <div className="welcome"><h1>J-D-C</h1><p className="sev-error">Cannot reach the local J-D-C service: {bootError}</p><p>Start it with <code>start.sh</code> (Linux/macOS) or <code>start.bat</code> (Windows) and reload this page.</p></div>
   if (!status) return <div className="welcome"><p className="muted">Starting…</p></div>
 
-  const ctx: AppCtx = { status, tree, entries, byId, groups, focused, dirty, theme, openPath, closeTab, setDirty, registerSaver, toast, ask, refresh, runCommand: (id) => commands.find((c) => c.id === id)?.run(), newItem }
+  const ctx: AppCtx = { status, tree, entries, byId, groups, focused, dirty, theme, openPath, closeTab, setDirty, registerSaver, toast, ask, refresh, runCommand: (id) => commands.find((c) => c.id === id)?.run(), newItem, makePack: setPacking }
   const ws = status.workspace
   const errorCount = problems.filter((p) => p.severity === 'error').length
+  const staleCount = tree.files.filter((f) => f.stale).length
   const warnCount = problems.length - errorCount
 
   const renderEditor = (t: Tab, active: boolean) => {
@@ -482,6 +490,7 @@ export default function App() {
     if (t.view === 'trace') return <TraceView />
     if (t.view === 'review') return <ReviewView />
     if (t.view === 'timeline') return <TimelineView />
+    if (t.view === 'library') return <LibraryView />
     const type = entries.get(t.path)?.type ?? (t.path.endsWith('.board.json') ? 'board' : t.path.endsWith('.erd.json') ? 'erd' : /\.(md|markdown)$/i.test(t.path) ? 'doc' : 'file')
     if (type === 'timeline') return <TimelineView only={t.path} />
     if (type === 'doc') return <DocEditor tab={t} active={active} />
@@ -515,12 +524,14 @@ export default function App() {
                 <button key={p.id} className={panel === p.id ? 'on' : ''} title={`${p.label}${p.key ? ` (${p.key})` : ''}`} aria-label={p.label} aria-pressed={panel === p.id} onClick={() => togglePanel(p.id)}>
                   <Icon name={p.icon} />
                   {p.id === 'problems' && problems.length > 0 && <span className="badge">{problems.length}</span>}
+                  {p.id === 'code' && staleCount > 0 && <span className="badge">{staleCount}</span>}
                 </button>
               ))}
               <button title="Review agent changes" aria-label={`Review agent changes${proposal ? `, ${proposal.changes.length} waiting` : ''}`} onClick={openReview}><Icon name="review" />{proposal && <span className="badge">{proposal.changes.length}</span>}</button>
               <button title="Timeline: what changed and why" aria-label="Timeline" onClick={() => openPath(TIMELINE_PATH, { view: 'timeline' })}><Icon name="timeline" /></button>
               <button title="Workspace graph" aria-label="Workspace graph" onClick={() => openPath(GRAPH_PATH, { view: 'graph' })}><Icon name="graph" /></button>
               <button title="Traceability report" aria-label="Traceability report" onClick={() => openPath(TRACE_PATH, { view: 'trace' })}><Icon name="trace" /></button>
+              <button title="Library: architecture examples" aria-label="Library" onClick={() => openPath(LIBRARY_PATH, { view: 'library' })}><Icon name="library" /></button>
               <span className="spacer" />
               <button title="Commands (Ctrl+Shift+P)" aria-label="Commands" onClick={() => setPalette('commands')}><Icon name="gear" /></button>
             </nav>
@@ -528,6 +539,7 @@ export default function App() {
               {panel === 'explorer' && <Explorer />}
               {panel === 'search' && <SearchPanel />}
               {panel === 'links' && <LinksPanel />}
+              {panel === 'code' && <CodePanel />}
               {panel === 'problems' && <ProblemsPanel problems={problems} />}
               {panel === 'agents' && <AgentsPanel />}
               {panel === 'trash' && <TrashPanel />}
@@ -568,7 +580,7 @@ export default function App() {
                   })()}
                   <div className="editor-host">
                     {!g.tabs.length && <Welcome recent={status.recent} cli={status.cli} hasWorkspace onImport={() => setImporting(true)} onNew={(t) => newItem(t, t === 'doc' ? 'docs' : t === 'board' ? 'boards' : 'models')} onPick={() => setPicker(true)} onOpenRecent={(p) => openFolder(p).catch((e) => toast(e.message, 'error'))} />}
-                    {g.tabs.map((t) => <div key={t.uid} className={`pane${g.active === t.key ? '' : ' hidden'}`}>{t.view === 'item' && proposal?.changes.some((c) => (c.from ?? c.path) === t.path) && <div className="banner info"><Icon name="robot" size={18} /><span className="grow">An agent wants to change this. What you see here is the current version.</span><button className="btn small" onClick={openReview}>Review</button></div>}{renderEditor(t, g.active === t.key && gi === focused)}</div>)}
+                    {g.tabs.map((t) => <div key={t.uid} className={`pane${g.active === t.key ? '' : ' hidden'}`}>{t.view === 'item' && proposal?.changes.some((c) => (c.from ?? c.path) === t.path) && <div className="banner info"><Icon name="robot" size={18} /><span className="grow">An agent wants to change this. What you see here is the current version.</span><button className="btn small" onClick={openReview}>Review</button></div>}{t.view === 'item' && entries.get(t.path)?.stale && <StaleBanner path={t.path} onShow={() => setPanel('code')} />}{renderEditor(t, g.active === t.key && gi === focused)}</div>)}
                   </div>
                 </section>
               ))}
@@ -595,6 +607,7 @@ export default function App() {
 
       {palette && <Palette mode={palette} files={tree.files.filter((f) => f.type !== 'workspace')} commands={commands} onClose={() => setPalette(null)} onOpen={(p) => openPath(p)} />}
       {importing && ws && <ImportSqlDialog titled onImport={importErd} onClose={() => setImporting(false)} />}
+      {packing && ws && <PackDialog path={packing} onClose={() => setPacking(null)} />}
       {picker && <FolderPicker start={ws?.root} onClose={() => setPicker(false)} onOpen={openFolder} />}
       {/* Last, because the other dialogs ask questions too. */}
       {asking && <AskDialog opts={asking.opts} onDone={(v) => { asking.resolve(v); setAsking(null) }} />}

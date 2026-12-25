@@ -108,6 +108,7 @@ export function Explorer() {
     { label: 'Open', run: () => app.openPath(f.path) },
     { label: 'Open to the side', run: () => app.openPath(f.path, { group: 1 }) },
     { label: 'History', run: () => app.openPath(f.path, { view: 'history' }) },
+    ...(['doc', 'board', 'erd'].includes(f.type) ? [{ label: 'Make a pack…', run: () => app.makePack(f.path) }] : []),
     'sep',
     ...(f.id && !f.id.startsWith('path:') ? [{ label: 'Copy id', hint: f.id, run: () => navigator.clipboard?.writeText(f.id!) }] : []),
     { label: 'Copy path', run: () => navigator.clipboard?.writeText(f.path) },
@@ -164,14 +165,14 @@ export function Explorer() {
     }
     const f = n.entry!
     const ic = fileIcon(f.path, f.type)
-    const tip = [f.path, f.id && !f.id.startsWith('path:') ? `id: ${f.id}` : '', f.status ? `status: ${f.status}` : '', ...f.errors].filter(Boolean).join('\n')
+    const tip = [f.path, f.id && !f.id.startsWith('path:') ? `id: ${f.id}` : '', f.status ? `status: ${f.status}` : '', f.stale ? 'Its pinned code changed. Open it to check that it still fits.' : '', ...f.errors].filter(Boolean).join('\n')
     return (
       <div key={n.path} className={`tree-row${activePath === f.path ? ' active' : ''}${f.errors.length ? ' err' : ''}`} style={{ paddingLeft: pad + 16 }} title={tip}
         onClick={() => app.openPath(f.path)} onContextMenu={(e) => { e.preventDefault(); setMenu({ at: { x: e.clientX, y: e.clientY }, items: fileMenu(f) }) }}
         draggable onDragStart={(e) => { e.dataTransfer.setData('application/jdc-path', f.path); e.dataTransfer.effectAllowed = 'copyMove' }} role="treeitem">
         <span className="ficon" style={{ color: ic.color }}><Icon name={ic.name} /></span>
         <span className="name">{['doc', 'board', 'erd'].includes(f.type) && f.title && f.title !== n.name ? f.title : n.name}</span>
-        {f.status && f.status !== 'draft' && <span className={`chip st-${f.status}`}>{f.status}</span>}
+        {f.stale ? <span className="chip stale">stale</span> : f.status && f.status !== 'draft' && <span className={`chip st-${f.status}`}>{f.status}</span>}
         {f.problemCount > 0 && <span className="meta sev-warning">{f.problemCount}</span>}
       </div>
     )

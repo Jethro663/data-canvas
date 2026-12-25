@@ -39,6 +39,29 @@ const EXTRA = {
   "notes/data.csv": "a,b\n1,2\n", "notes/readme": "plain", "notes/raw.bin": Buffer.from([0, 255, 1]), "node_modules/x/readme.md": "# hidden\n",
 };
 
+/** Code in several languages, for pinned files, packs and the impact check. */
+const CODE = {
+  ".gitignore": "/dist/\n*.gen.ts\n!keep.gen.ts\nsecret[0-9]\n# note\nweb/**/tmp\n",
+  ".env": "TOKEN=abc123def456ghi789\n", "web/.env.example": "TOKEN=\n", "dist/session.ts": "export const session = 1;\n",
+  "web/src/session.ts": "import { users } from './store';\r\nimport x from \"@/util/clock\";\r\nexport function createSession(userId) {\r\n  return users.get(userId); // é\r\n}\r\nexport class SessionStore {}\r\n",
+  "web/src/store.js": "const db = require('./util/index.js');\nexport const users = new Map();\nconst api_key = \"sk_" + "live_abcdefghij0123456789\";\nconst password = 'hunter2hunter2';\nconst fromEnv = process.env.API_KEY;\n",
+  "web/src/util/index.js": "export * from './clock.ts';\nmodule.exports = {};\n", "web/src/util/clock.ts": "export const now = () => Date.now();\ninterface Clock { tick(): void }\n",
+  "web/src/routes.ts": "import { createSession } from \"./session.js\";\nrouter.post('/api/session', signIn);\napp.get(\"/api/users/:id\", (req, res) => {});\nasync function signIn(req) {}\n",
+  "web/src/a.gen.ts": "import './session';\n", "web/src/keep.gen.ts": "import './session';\n", "web/x/tmp/session.ts": "import '../../src/session';\n",
+  "web/tests/session.test.ts": "import { createSession } from '../src/session';\ntest('signs in', () => {});\n", "web/src/style.css": "@import \"base.css\";\n", "web/src/base.css": "a{}\n",
+  "web/src/big.ts": Array.from({ length: 3000 }, (_, i) => `export function sessionHelper${i}(user) { return user + ${i}; }`).join("\n") + "\n",
+  "api/Cargo.toml": "[package]\nname = \"shop-api\"\n", "api/src/lib.rs": "pub mod auth;\npub mod db;\n", "api/src/auth/mod.rs": "use crate::{db::{self, Pool as P}, auth::token::*};\nmod token;\npub async fn sign_in(user: &str) -> bool { true }\n#[get(\"/api/session\")]\nfn x() {}\n",
+  "api/src/auth/token.rs": "use super::sign_in;\npub struct Token<'a>(&'a str);\nimpl<'a> Token<'a> {}\n", "api/src/db.rs": "pub(crate) struct Pool;\n", "api/tests/sign_in.rs": "use shop_api::auth::sign_in;\n#[test]\nfn works() {}\n",
+  "py/app/users.py": "from . import models\nfrom .models import User\nimport app.config\n\nclass UserService:\n    async def sign_in(self):\n        password = \"correct-horse\"\n        return `x`\n\n@app.post(\"/users\")\ndef create(): pass\n",
+  "py/app/models.py": "class User: pass\n", "py/app/config.py": "KEY = '-----BEGIN PRIVATE KEY-----'\nabc\n'-----END PRIVATE KEY-----'\nafter = 1\n", "py/tests/test_users.py": "from app.users import UserService\n",
+  "go/session/session.go": "package session\n\nfunc (s *Store) Create(id string) error { return nil }\ntype Store struct{}\n", "go/main.go": "package main\n\nimport (\n\t\"fmt\"\n\t\"example.org/shop/go/session\"\n)\n",
+  "java/com/shop/SessionService.java": "package com.shop;\nimport com.shop.db.UserRepo;\npublic class SessionService {\n  public String create(String id) { return id; }\n}\n", "java/com/shop/db/UserRepo.java": "package com.shop.db;\npublic interface UserRepo {}\n",
+  "db/schema.sql": "CREATE TABLE users (id INT);\n", "db/id_rsa": "x\n", "settings.yaml": "password: letmein123\nurl: postgres://root:hunter22@db/x\nsafe: ${PASSWORD}\n", "Makefile": "all:\n",
+  "same/one.ts": "export const same = 1;\n", "same/two.ts": "export const same = 1;\n",
+  "docs/code.md": "---\nid: doc-code\ntitle: Session flow\ntags: [auth]\n---\nPOST /api/session makes a `SessionStore` entry. See [code](../web/src/routes.ts) and [[doc-list]].\n\n````\n```\n````\napi_key = \"abcdefgh12345678\"\n" + "A long line about sessions, with an é.\n".repeat(400),
+};
+Object.assign(EXTRA, CODE);
+
 class Side {
   constructor(name, command, args) {
     Object.assign(this, { name, dir: path.join(base, name), seen: new Map(), events: [], saved: {} });
@@ -76,7 +99,7 @@ class Side {
     const roots = [this.dir, REPO].map((d) => JSON.stringify(d).slice(1, -1));
     for (const [i, r] of roots.entries()) s = s.replaceAll(r, `<dir${i}>`);
     s = s.replaceAll(this.url, "<url>").replace(/Invalid JSON: [^"]*/g, "Invalid JSON");
-    return s.replace(/(?<=^|\\[nr]|[^0-9A-Za-z])(?:(?:doc|board|erd|prop|tl|ws|lnk|ent|idx|rel|[nefx])-(?=[a-z0-9]{8}\b)[a-z0-9]{8}|[0-9a-f]{16}(?![0-9A-Za-z])|m[0-9a-z]+-[0-9a-z]+(?=")|\d{4}-\d\d-\d\dT[\d:.-]+Z|\d{4}-\d\d-\d\d \d\d:\d\d(?= UTC)|\d{4}-\d\d-\d\d-\d{6}(?=-))/g, (m) => {
+    return s.replace(/(?<=^|\\[nr]|[^0-9A-Za-z])(?:(?:doc|board|erd|prop|tl|ws|lnk|ent|idx|rel|pin|[nefx])-(?=[a-z0-9]{8}\b)[a-z0-9]{8}|[0-9a-f]{16}(?![0-9A-Za-z])|m[0-9a-z]+-[0-9a-z]+(?=")|\d{4}-\d\d-\d\dT[\d:.-]+Z|\d{4}-\d\d-\d\d \d\d:\d\d(?= UTC)|\d{4}-\d\d-\d\d-\d{6}(?=-))/g, (m) => {
       const kind = /^\d{4}-/.test(m) ? "time" : /^[0-9a-f]{16}$/.test(m) ? "rev" : /^m[0-9a-z]+-/.test(m) ? "stat" : m.split("-")[0];
       if (kind === "time" || kind === "stat") return `<${kind}>`;
       if (!this.seen.has(m)) this.seen.set(m, `<${kind}${[...this.seen.values()].filter((x) => x.startsWith(`<${kind}`)).length}>`);
@@ -130,6 +153,15 @@ async function readAll() {
     await send({ route: `/api/items/${enc(f.path)}/history` });
   }
   await send({ route: "/api/trash" });
+  await readCode();
+}
+
+/** Pins, packs and the impact check. */
+async function readCode() {
+  for (const q of ["", "?item=doc-code", "?item=session%20FLOW", "?item=doc-list", "?item=web/src/session.ts", "?item=nope"]) await send({ route: `/api/pins${q}` });
+  for (const item of ["doc-code", "doc-list", "board-odd", "erd-odd", "doc-win", "sign-in-system", "web/src/session.ts", "web/src/util/clock.ts", "api/src/db.rs", "py/app/models.py", "go/session/session.go", "java/com/shop/db/UserRepo.java", "web/src/base.css", ".env", "links.json", "", "nope"]) await send({ route: `/api/impact?item=${enc(item)}` });
+  for (const q of ["item=doc-code", "item=doc-code&budget=2000", "item=doc-code&budget=6k&mode=fix", "item=doc-code&budget=200K&mode=review", "item=doc-list&mode=review", "item=board-odd", "item=erd-odd&budget=9000", "item=board-bad", "item=doc-win&mode=fix", "item=doc-code&format=md", "item=doc-code&mode=zap", "item=doc-code&budget=12", "item=doc-code&budget=", "item=doc-code&budget=1e4", "item=web/src/session.ts", "item=nope", ""]) await send({ route: `/api/pack?${q}` });
+  for (const e of fs.readdirSync(path.join(REPO, "examples/sample-design/docs"))) for (const mode of ["build", "review"]) await send({ route: `/api/pack?item=docs/${e}&mode=${mode}` });
 }
 
 try {
@@ -231,6 +263,33 @@ try {
   await send({ method: "DELETE", route: "/api/links/$l" });
   await send({ method: "DELETE", route: "/api/links/$l" });
 
+  // Pinned code.
+  const pin = (body, more) => post("/api/pins", body, more);
+  await pin({ item: "doc-code", add: ["web/src/session.ts", "./web/tests/session.test.ts", "web\\src\\big.ts", "web/src/session.ts"] });
+  await pin({ item: "models/odd.erd.json", add: ["same/one.ts", "py/app/config.py", "db/schema.sql"] }, { as: "ui" });
+  await pin({ item: "docs/plan b.md", add: ["Makefile"] }); // an item without an id
+  for (const body of [{ item: "doc-code", add: [".env"] }, { item: "doc-code", add: ["db/id_rsa"] }, { item: "doc-code", add: ["docs/code.md"] }, { item: "doc-code", add: ["notes/raw.bin"] }, { item: "doc-code", add: ["nope.ts"] }, { item: "doc-code", add: ["../x.ts"] }, { item: "nope", add: [] }, { item: "web/src/session.ts", add: ["web/src/store.js"] }, { item: "doc-code" }, { item: "doc-code", remove: ["Makefile"] }, { item: "doc-code", check: ["Makefile"] }, { item: "doc-code", add: "web/src/store.js" }, {}]) await pin(body);
+  await pin({ item: "doc-code", remove: ["web/src/big.ts"], add: ["web/src/store.js", "web/src/big.ts"] });
+  await pin({ item: "doc-heading", check: true });
+  await pin({ item: "board-odd", add: ["Makefile"] });
+  await pin({ item: "board-odd", remove: ["Makefile"] });
+  await readCode();
+  // Stale: changed, moved, missing, and a file whose content exists twice. New line endings are no change.
+  await put("/api/file", { path: "web/src/session.ts", content: CODE["web/src/session.ts"].replaceAll("\r\n", "\n") });
+  await put("/api/file", { path: "web/src/store.js", content: "import './routes';\nexport const users = {};\n" });
+  await post("/api/file/move", { from: "web/tests/session.test.ts", to: "web/tests/deep/session.test.ts" });
+  await send({ method: "DELETE", route: "/api/items/db%2Fschema.sql?force=1" });
+  await send({ method: "DELETE", route: "/api/items/same%2Fone.ts?force=1" });
+  await put("/api/file", { path: "same/three.ts", content: CODE["same/two.ts"] });
+  await put("/api/file", { path: "pins/zz.json", content: JSON.stringify({ formatVersion: 1, item: "doc-code", files: [] }) });
+  await put("/api/file", { path: "pins/none.json", content: JSON.stringify({ formatVersion: 1, item: "doc-none", files: [{ id: "a", path: "gone.ts", fingerprint: "0" }] }) });
+  await put("/api/file", { path: "pins/broken.json", content: "{\"files\": 5}" });
+  await readAll();
+  await pin({ item: "doc-code", check: ["web/src/store.js"] });
+  await pin({ item: "doc-code", check: true });
+  await pin({ item: "erd-odd", check: true });
+  await pin({ item: "erd-odd", remove: ["same/one.ts", "db/schema.sql"] });
+
   // Other programs change files.
   const waitFor = async (route, test) => { for (const s of sides) for (const end = Date.now() + 10000; ; await sleep(50)) { const v = await (await fetch(s.url + route, { headers: { "X-JDC-Token": s.tokens.agent } })).json(); if (test(v)) break; if (Date.now() > end) { failures++; console.log(`${s.name} did not notice: ${route}`); break; } } };
   const announced = () => sides.map((s) => s.neutral([...new Set(s.events.filter((e) => ["changed", "moved"].includes(e.type)).map(({ type, path: p, actor, from, to }) => JSON.stringify({ type, p, actor, from, to })))].sort()));
@@ -296,6 +355,8 @@ try {
   await send({ method: "DELETE", route: "/api/items/notes%2Fdata.csv?force=1" });
   await put("/api/file", { path: "assets/dot.png", base64: "AAEC" });
   await post("/api/file/mkdir", { path: "docs/held-dir" });
+  await pin({ item: "doc-win", add: ["Makefile"] });
+  await pin({ item: "doc-code", remove: ["web/src/big.ts"] });
   await post("/api/items/doc-heading/restore", { version: "$version" });
   await readAll();
   await send({ as: "ui", route: "/api/tree" });
@@ -333,6 +394,7 @@ try {
   await post("/api/timeline/$t/notes", { text: "It broke.\n\nFixed later." }, { as: "ui" });
   await post("/api/timeline/$t/notes", { text: "Again." }, { as: "ui" });
   await post("/api/timeline/$t/notes", { text: " " }, { as: "ui" });
+  await send({ route: "/api/pack?item=doc-list&mode=review" });
   await post("/api/timeline/doc-list/notes", { text: "x" }, { as: "ui" });
   // Entries do not change, and other files in that folder are ordinary.
   await put("/api/file", { path: "$tPath", content: "x" });
@@ -378,12 +440,15 @@ try {
   fs.writeFileSync(utf16, Buffer.from('\uFEFF{"op":"set","key":"description","value":"é"}', "utf16le"));
   const submit = ["review", "submit", "--title", "From the command line", "--why", "w", "--risks-file", utf16, "--agent", "Codex"];
   for (const [i, s] of sides.entries()) cli(s, i === 1, submit);
-  for (const args of [[], ["help"], ["tree"], ["status"], ["schema", "list"], ["schema", "get", "erd"], ["search", "sign", "in", "--limit", "2", "--type", "doc"], ["search"], ["item", "list", "--type", "erd"], ["item", "get", "docs/moved/heading.md"], ["item", "get"], ["item", "get", "zz"], ["item", "sql", "erd-odd"], ["item", "sql", "doc-win"], ["item", "zap"], ["item", "update", "doc-win", "--content", "x"], ["item", "meta", "doc-win"], ["item", "patch", "erd-odd", "--ops", "{bad"], ["item", "create", "--title", "x"], ["link", "add", "x"], ["graph", "--focus", "doc-win", "--no-implicit"], ["trace", "--format", "zip"], ["file", "read", "notes/data.csv"], ["file", "zap"], ["zap"], ["trash"], ["item", "history", "doc-win"], ["review"], ["review", "zap"], ["timeline"], ["timeline", "--item", "doc-list", "--limit", "1"], ["timeline", "zap"], ["timeline", "add", "--title", "x"], [...submit, "--wait", "1"]]) {
+  for (const args of [[], ["help"], ["tree"], ["status"], ["schema", "list"], ["schema", "get", "erd"], ["search", "sign", "in", "--limit", "2", "--type", "doc"], ["search"], ["item", "list", "--type", "erd"], ["item", "get", "docs/moved/heading.md"], ["item", "get"], ["item", "get", "zz"], ["item", "sql", "erd-odd"], ["item", "sql", "doc-win"], ["item", "zap"], ["item", "update", "doc-win", "--content", "x"], ["item", "meta", "doc-win"], ["item", "patch", "erd-odd", "--ops", "{bad"], ["item", "create", "--title", "x"], ["link", "add", "x"], ["graph", "--focus", "doc-win", "--no-implicit"], ["trace", "--format", "zip"], ["file", "read", "notes/data.csv"], ["file", "zap"], ["zap"], ["trash"], ["item", "history", "doc-win"], ["pack", "session", "flow", "--budget", "8k"], ["pack", "doc-code", "--mode", "zap"], ["pack"], ["impact", "doc-code"], ["impact"], ["pin"], ["pin", "list", "--stale"], ["pin", "list", "doc-code"], ["pin", "check"], ["pin", "add", "doc-code"], ["pin", "add", "doc-code", ".env"], ["pin", "zap"], ["review"], ["review", "zap"], ["timeline"], ["timeline", "--item", "doc-list", "--limit", "1"], ["timeline", "zap"], ["timeline", "add", "--title", "x"], [...submit, "--wait", "1"]]) {
     const [a, b] = [cli(rust, false, args), cli(rust, true, args)];
     const tidy = (r) => { try { const v = JSON.parse(r.out); if (v.proposal) delete v.proposal.updatedAt; if (v.error?.message) v.error.message = v.error.message.replace(/(is not valid JSON).*/, "$1"); return { code: r.code, v }; } catch { return r; } };
     same(`jdc ${args.join(" ")}`, tidy(a), tidy(b));
   }
+  const saved = sides.map((s, i) => { const file = path.join(s.dir, "pack.md"); const r = cli(s, i === 1, ["pack", "doc-code", "--out", file]); return s.neutral({ answer: JSON.parse(r.out), text: fs.readFileSync(file, "utf8") }); });
+  same("jdc pack --out", ...saved);
   sides.forEach((s, i) => {
+    same(`jdc pin (${s.name})`, 0, cli(s, i === 1, ["pin", "check", "doc-code"]).code);
     same(`jdc patch from a UTF-16 file (${s.name})`, 0, cli(s, i === 1, ["item", "patch", "board-odd", "--ops-file", utf16]).code);
     same(`jdc content from standard input (${s.name})`, 0, cli(s, i === 1, ["item", "create", "--type", "doc", "--title", "Piped", "--tags", "a, b", "--content-file", "-"], "# From a pipe é\n").code);
   });
@@ -391,10 +456,10 @@ try {
   // Every file, byte by byte. History and trash names hold times, so compare those by content.
   const [a, b] = sides.map((s) => {
     const plain = {}, kept = [];
-    for (const [f, body] of Object.entries(s.files())) if (f === ".jdc/review/state.json") { const { base, ...rest } = JSON.parse(body); kept.push(s.neutralText(JSON.stringify([rest, Object.keys(base).sort()]))); } else if (f.startsWith(".jdc/")) kept.push(s.neutralText(`${f.replace(/^(\.jdc\/history\/[^/]+)\/.*__(\w+)(\.\w+)$/, "$1 $2$3")}\n${body}`)); else plain[s.neutralText(f)] = s.neutralText(body);
+    for (const [f, body] of Object.entries(s.files())) if (f === ".jdc/review/state.json") { const { base, ...rest } = JSON.parse(body); kept.push(s.neutralText(JSON.stringify([rest, Object.keys(base).sort()]))); } else if (f.startsWith(".jdc/")) kept.push(s.neutralText(`${f.replace(/^(\.jdc\/history\/[^/]+)\/.*__(\w+)(\.\w+)$/, "$1 $2$3")}\n${body}`)); else plain[s.neutralText(`/${f}`).slice(1)] = s.neutralText(body);
     return { plain, kept: kept.sort() };
   });
-  same("list of files", Object.keys(a.plain), Object.keys(b.plain));
+  same("list of files", Object.keys(a.plain).sort(), Object.keys(b.plain).sort());
   for (const f of Object.keys(a.plain)) same(`file ${f}`, a.plain[f], b.plain[f]);
   same("history and trash", a.kept, b.kept);
 } finally {

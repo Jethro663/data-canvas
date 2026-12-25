@@ -43,6 +43,14 @@ const HELP = `jdc — work with the running J-D-C app (all output is JSON)
                                                items as nodes, links as edges (--focus: only items within N links)
   jdc trace [--format json|md|csv]             traceability report: what implements and tests each requirement, and gaps
                                                (md and csv print text, not JSON)
+  jdc pack <id|path|title> [--mode build|fix|review] [--budget 32k] [--out F]
+                                               one Markdown file with the item, its links and its code, within a token
+                                               budget and without secrets; prints Markdown, or saves it with --out
+  jdc impact <id|path>                         before changing an item or code file: what to read again, what may break,
+                                               which tests to run
+  jdc pin list [--stale]                       code pinned to items, and which items are stale because it changed
+  jdc pin add <item> <file>... | jdc pin remove <item> <file>...
+  jdc pin check <item> [<file>...]             the item still fits its code as it is now (clears the stale mark)
   jdc problems
   jdc file read <path> | jdc file write <path> (--content TEXT | --content-file F) [--if-revision R]
   jdc file move <from> <to> | jdc file mkdir <path>
@@ -217,6 +225,28 @@ async function main() {
       if (format === "json") return out(await api("GET", "/api/traceability"));
       process.stdout.write(await api("GET", `/api/traceability?format=${enc(format)}`, undefined, { raw: true }));
       return;
+    }
+    case "pack": {
+      const q = new URLSearchParams({ item: [sub, ...rest].filter(Boolean).join(" ") });
+      if (!q.get("item")) fail("INVALID_INPUT", "Usage: jdc pack <id|path|title>");
+      for (const k of ["mode", "budget"]) if (typeof opts[k] === "string") q.set(k, opts[k]);
+      const { text, ...about } = await api("GET", `/api/pack?${q}`);
+      if (typeof opts.out !== "string") { process.stdout.write(text); return; }
+      const file = path.resolve(opts.out);
+      await fs.writeFile(file, text);
+      return out({ file, ...about });
+    }
+    case "impact": {
+      const item = [sub, ...rest].filter(Boolean).join(" ");
+      if (!item) fail("INVALID_INPUT", "Usage: jdc impact <id|path>");
+      return out(await api("GET", `/api/impact?item=${enc(item)}`));
+    }
+    case "pin": {
+      const [item, ...files] = rest;
+      if (!sub || sub === "list") { const all = await api("GET", `/api/pins${item ? `?item=${enc(item)}` : ""}`); return out(opts.stale && Array.isArray(all) ? all.filter((p) => p.stale) : all); }
+      if (!["add", "remove", "check"].includes(sub)) fail("INVALID_INPUT", `Unknown pin command "${sub}". Run jdc help.`);
+      if (!item || (sub !== "check" && !files.length)) fail("INVALID_INPUT", `Usage: jdc pin ${sub} <item> <file>...`);
+      return out(await api("POST", "/api/pins", { item, [sub]: sub === "check" && !files.length ? true : files }));
     }
     case "review": {
       const optional = (k) => (typeof opts[k] === "string" ? opts[k] : undefined);
