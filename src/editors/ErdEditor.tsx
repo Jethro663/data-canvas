@@ -15,7 +15,7 @@
  * Mermaid erDiagram, PNG/SVG. Problems (dangling keys, duplicate names) come
  * from the service's validation and are listed in the inspector.
  */
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   ReactFlow, ReactFlowProvider, Background, Controls, MiniMap, Handle, Position, ConnectionMode, getSmoothStepPath,
   useNodesState, useReactFlow, type Node, type Edge, type NodeProps, type EdgeProps, type Connection, type NodeChangeset,
@@ -56,6 +56,8 @@ export function ErdEditor(props: { tab: Tab; active: boolean }) {
 const ErdCtx = createContext<{ selectField: (entity: string, field: string) => void }>(null as never)
 
 function ErdInner({ tab }: { tab: Tab; active: boolean }) {
+  // Arrowheads and the dotted ground are found by an id with this in it. Shared with a diagram in a hidden tab, they would vanish.
+  const flowId = useId()
   const app = useApp()
   const rf = useReactFlow<ENode, REdge>()
   const dirtyRef = useRef(false)
@@ -299,6 +301,7 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
         <div className="canvas-wrap">
           <div className="canvas" ref={wrapRef}>
             <ReactFlow<ENode, REdge>
+              id={flowId}
               nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
               onNodesChange={onNodesChange} onConnect={onConnect}
               onNodeClick={onNodeClick} onEdgeClick={onEdgeClick} onPaneClick={onPaneClick}

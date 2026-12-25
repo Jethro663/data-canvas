@@ -23,7 +23,7 @@
  * The graph reloads itself when any file changes, keeping cards that were
  * already placed where they are.
  */
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   ReactFlow, ReactFlowProvider, Background, Controls, MiniMap, Handle, Position, MarkerType, BaseEdge,
   useNodesState, useReactFlow, useInternalNode, getStraightPath, type Node, type Edge, type NodeProps, type EdgeProps,
@@ -110,6 +110,8 @@ export function GraphView(props: { tab: Tab; active: boolean }) {
 }
 
 function GraphInner({ tab, active }: { tab: Tab; active: boolean }) {
+  // Arrowheads and the dotted ground are found by an id with this in it. Shared with a diagram in a hidden tab, they would vanish.
+  const flowId = useId()
   const app = useApp()
   const rf = useReactFlow<GNode, GEdge>()
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -271,6 +273,7 @@ function GraphInner({ tab, active }: { tab: Tab; active: boolean }) {
         <div className="canvas" ref={wrapRef}>
           {graph && !visible.nodes.length && <div className="empty" style={{ position: 'absolute', zIndex: 5 }}>Nothing to show. Create a document, board or ERD, or change the filters.</div>}
           <ReactFlow<GNode, GEdge>
+            id={flowId}
             nodes={shownNodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
             onNodesChange={onNodesChange}
             onNodeDragStop={(_, n) => positions.current.set(n.id, n.position)}
