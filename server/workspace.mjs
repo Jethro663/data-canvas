@@ -25,7 +25,7 @@
  *
  * Settings a developer may want to change are the constants below.
  */
-import { promises as fs, watch as fsWatch } from "node:fs";
+import { promises as fs, watch as fsWatch, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { splitFrontmatter, parseFrontmatter, setFrontmatterKeys } from "./frontmatter.mjs";
 import { SCHEMAS, FORMAT_VERSION, validate, checkSemantics, LINK_TYPES, STATUSES, DOC_KINDS } from "./schemas.mjs";
@@ -35,7 +35,7 @@ import { allPins, changePins, describePins, pinProblems, staleIds } from "./pins
 import { buildPack, findItem } from "./pack.mjs";
 import { buildImpact } from "./impact.mjs";
 import { isEntryPath, listEntries, refuseEntry } from "./timeline.mjs";
-import { revisionOf, newId, atomicWrite, replaceFile, exists, shortName, slugify, stripBom, renameFile, JdcError, safeResolve, toRel } from "./util.mjs";
+import { revisionOf, newId, atomicWrite, replaceFile, exists, shortName, slugify, stripBom, renameFile, sleep, JdcError, safeResolve, toRel } from "./util.mjs";
 
 /** Folders never scanned (dependencies, VCS, build output, J-D-C's own cache). */
 const IGNORED_DIRS = new Set([".git", ".hg", ".svn", "node_modules", ".jdc", "dist", "build", "vendor", ".venv", "venv", "target", "__pycache__", ".next", ".cache"]);
@@ -264,7 +264,7 @@ export class Workspace {
     await walk(this.root);
     for (const rel of [...this.dirs, ...this.index.keys()]) {
       if (seen.has(rel)) continue;
-      if ((await exists(path.join(this.root, rel))) && (await this.spelledSo(rel))) continue; // made a moment ago
+      if ((await exists(path.join(this.root, rel))) && this.spelledSo(rel)) continue; // made a moment ago
       this.dirs.delete(rel);
       this.outsideGone(rel);
     }
@@ -339,11 +339,12 @@ export class Workspace {
    * "case.md" when the file is really "Case.md", so after such a rename the
    * event for the old name must count as a removal, not as a second file.
    */
-  async spelledSo(rel) {
+  spelledSo(rel) {
     if (process.platform !== "win32" && process.platform !== "darwin") return true;
     let dir = this.root;
     for (const part of rel.split("/")) {
-      const names = await fs.readdir(dir).catch(() => []);
+      let names = [];
+      try { names = readdirSync(dir); } catch { /* counts as not there */ }
       if (!names.some((n) => n.normalize() === part.normalize())) return false;
       dir = path.join(dir, part);
     }
@@ -399,8 +400,12 @@ export class Workspace {
   /** Called (debounced) for every file-system event inside the workspace. */
   async onFsChange(rel) {
     const abs = path.join(this.root, rel);
-    const st = await fs.stat(abs).catch(() => null);
-    if (!st || !(await this.spelledSo(rel))) {
+    // No await in here or before the removal below: a save that ends in between would be undone in the index.
+    const look = () => { try { const st = statSync(abs); return this.spelledSo(rel) ? st : null; } catch { return null; } };
+    let st = look();
+    // Windows can report a file as missing or unreadable while it is being replaced, so look twice.
+    if (!st && (this.index.has(rel) || this.dirs.has(rel))) { await sleep(30); st = look(); }
+    if (!st) {
       if (this.index.has(rel)) {
         const old = this.index.get(rel);
         this.outsideGone(rel);
