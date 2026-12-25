@@ -128,6 +128,7 @@ export class Workspace {
     this.watcher = null;
     this.dirWatchers = null; // Linux: folder -> its watcher
     this.truncated = false;
+    this.fallbackRoot = null; // set for a review draft: also find history and trash of the real workspace
   }
 
   // ---------------------------------------------------------------- lifecycle
@@ -907,7 +908,7 @@ export class Workspace {
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     const name = `${stamp}__${path.basename(entry.path)}`;
     await renameFile(path.join(this.root, entry.path), path.join(trashDir, name));
-    await fs.writeFile(path.join(trashDir, `${name}.jdc-trash.json`), JSON.stringify({ originalPath: entry.path, id: entry.id, deletedAt: new Date().toISOString(), actor }, null, 2));
+    await fs.writeFile(path.join(trashDir, `${name}.jdc-trash.json`), JSON.stringify({ originalPath: entry.path, id: entry.id, deletedAt: new Date().toISOString(), actor }, null, 2) + "\n");
     this.removeFromIndex(entry.path);
     this.selfWrites.set(entry.path, "deleted");
     this.emit({ type: "removed", path: entry.path, id: entry.id, actor });
@@ -915,19 +916,30 @@ export class Workspace {
     return { trashed: name, path: entry.path };
   }
 
-  async listTrash() {
-    const dir = path.join(this.root, ".jdc", "trash");
-    const names = await fs.readdir(dir).catch(() => []);
+  /** Files in a folder of .jdc, newest first (their names start with the time). */
+  async kept(...folder) {
     const out = [];
-    for (const n of names.filter((x) => x.endsWith(".jdc-trash.json")).sort().reverse()) {
-      const info = JSON.parse(await fs.readFile(path.join(dir, n), "utf8").catch(() => "{}"));
-      out.push({ name: n.replace(/\.jdc-trash\.json$/, ""), ...info });
+    for (const root of [this.root, this.fallbackRoot]) {
+      if (!root) continue;
+      const dir = path.join(root, ".jdc", ...folder);
+      for (const name of await fs.readdir(dir).catch(() => [])) out.push({ dir, name });
+    }
+    return out.sort((a, b) => (a.name < b.name ? 1 : -1));
+  }
+
+  async listTrash() {
+    const out = [];
+    for (const { dir, name } of await this.kept("trash")) {
+      if (!name.endsWith(".jdc-trash.json")) continue;
+      const info = JSON.parse(await fs.readFile(path.join(dir, name), "utf8").catch(() => "{}"));
+      out.push({ name: name.replace(/\.jdc-trash\.json$/, ""), ...info });
     }
     return out;
   }
 
   async restoreTrash(name, actor) {
-    const dir = path.join(this.root, ".jdc", "trash");
+    const own = path.join(this.root, ".jdc", "trash");
+    const dir = (await this.kept("trash")).find((f) => f.name === path.basename(name))?.dir ?? own;
     const metaPath = path.join(dir, `${path.basename(name)}.jdc-trash.json`);
     const info = JSON.parse(await fs.readFile(metaPath, "utf8").catch(() => { throw new JdcError("NOT_FOUND", `Nothing in trash named "${name}".`); }));
     let target = info.originalPath;
@@ -937,6 +949,7 @@ export class Workspace {
     }
     const bytes = await fs.readFile(path.join(dir, path.basename(name)));
     await this.writeRaw(target, bytes, { actor });
+    if (dir !== own) return { restored: target }; // a draft leaves the real trash alone
     await fs.rm(path.join(dir, path.basename(name)), { force: true });
     await fs.rm(metaPath, { force: true });
     return { restored: target };
@@ -1015,9 +1028,7 @@ export class Workspace {
 
   async history(idOrPath) {
     const entry = this.resolve(idOrPath);
-    const dir = path.join(this.root, ".jdc", "history", entry.path.replace(/\//g, "__"));
-    const names = await fs.readdir(dir).catch(() => []);
-    return names.sort().reverse().map((n) => {
+    return (await this.kept("history", entry.path.replace(/\//g, "__"))).map(({ name: n }) => {
       const [stamp, rev, actor] = n.replace(/\.[^.]+$/, "").split("__");
       const when = stamp.replace(/^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/, "$1T$2:$3:$4.$5Z");
       return { version: n, savedAt: when, rev, replacedBy: actor };
@@ -1026,8 +1037,9 @@ export class Workspace {
 
   async readHistory(idOrPath, version) {
     const entry = this.resolve(idOrPath);
-    const file = path.join(this.root, ".jdc", "history", entry.path.replace(/\//g, "__"), path.basename(version));
-    const bytes = await fs.readFile(file).catch(() => { throw new JdcError("NOT_FOUND", `No history version "${version}".`); });
+    const found = (await this.kept("history", entry.path.replace(/\//g, "__"))).find((f) => f.name === path.basename(version));
+    if (!found) throw new JdcError("NOT_FOUND", `No history version "${version}".`);
+    const bytes = await fs.readFile(path.join(found.dir, found.name));
     return { path: entry.path, version, content: bytes.toString("utf8") };
   }
 

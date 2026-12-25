@@ -14,6 +14,8 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 /// Why a command stopped: the JSON to print and the exit code.
 struct Stop(Value, u8);
@@ -182,6 +184,17 @@ fn run(args: Vec<String>) -> Result<Output> {
             None | Some("json") => app.get("/api/traceability")?,
             format => return app.raw("GET", &format!("/api/traceability{}", query(&[("format", format)])), None).map(Output::Text),
         },
+        ("review", "" | "submit") => {
+            let mut answer = if sub.is_empty() { app.get("/api/review")? } else { app.post("/api/review/submit", &json!({ "title": opts.get("title"), "message": opts.get("message") }))? };
+            let seconds = if opts.has("wait") { opts.get("wait").map_or(110.0, |w| w.parse().unwrap_or(0.0)) } else { 0.0 };
+            let start = Instant::now();
+            while answer["proposal"]["status"] == "ready" && start.elapsed().as_secs_f64() < seconds {
+                sleep(Duration::from_secs(1));
+                answer = app.get("/api/review")?;
+            }
+            answer
+        }
+        ("review", _) => return Err(invalid(format!("Unknown review command \"{sub}\". Only the person can decide, in the app."))),
         ("file", "read") => return app.raw("GET", &format!("/api/file{}", query(&[("path", Some(need(2, "file read <path>")?))])), None).map(Output::Text),
         ("file", "write") => {
             let usage = "file write <path> --content TEXT | --content-file F";

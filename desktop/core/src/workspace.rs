@@ -443,6 +443,8 @@ pub struct Workspace {
     emit: Emit,
     watcher: Option<RecommendedWatcher>,
     watch_error: Option<String>,
+    /// Set for a review draft: also find history and trash of the real workspace.
+    pub fallback_root: Option<PathBuf>,
 }
 
 impl Workspace {
@@ -453,13 +455,49 @@ impl Workspace {
         if !root.is_dir() {
             return Err(err("NOT_FOUND", format!("Folder not found: {}", root.display())));
         }
-        let mut ws = Workspace { root, index: IndexMap::new(), order: OnceLock::new(), by_id: HashMap::new(), dirs: BTreeSet::new(), links: Vec::new(), truncated: false, emit, watcher: None, watch_error: None };
+        let mut ws = Workspace { root, index: IndexMap::new(), order: OnceLock::new(), by_id: HashMap::new(), dirs: BTreeSet::new(), links: Vec::new(), truncated: false, emit, watcher: None, watch_error: None, fallback_root: None };
         ws.refresh("");
         Ok(ws)
     }
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    // What review.rs needs to compare two workspaces.
+
+    pub fn files(&self) -> impl Iterator<Item = &str> {
+        self.index.keys().map(String::as_str)
+    }
+
+    pub fn dirs(&self) -> &BTreeSet<String> {
+        &self.dirs
+    }
+
+    pub fn has(&self, rel: &str) -> bool {
+        self.index.contains_key(rel)
+    }
+
+    pub fn rev(&self, rel: &str) -> Option<&str> {
+        self.index.get(rel).map(|e| e.rev.as_str())
+    }
+
+    /// Content of a text file, None for binary and very large files.
+    pub fn bytes(&self, rel: &str) -> Option<&[u8]> {
+        self.index.get(rel)?.bytes.as_deref()
+    }
+
+    pub fn id_and_title(&self, rel: &str) -> (Option<&str>, &str) {
+        self.index.get(rel).map_or((None, ""), |e| (e.id.as_deref(), &e.title))
+    }
+
+    /// Read one file again without announcing it or keeping its old version.
+    pub fn reload(&mut self, rel: &str) {
+        self.forget(rel);
+        if let Some(e) = Entry::read(&self.root, rel) {
+            self.remember(e);
+            self.add_parents(rel);
+        }
     }
 
     /// Create jdc.json, links.json, AGENTS.md and the standard folders where they are missing.
@@ -1105,13 +1143,8 @@ impl Workspace {
         Ok(self.index.get(&rel).map_or_else(|| json!({ "path": rel }), |e| Value::Object(e.public())))
     }
 
-    /// Folder holding the old versions of a file. "/" in its path becomes "__".
-    fn history_dir(&self, rel: &str) -> PathBuf {
-        self.root.join(".jdc").join("history").join(rel.replace('/', "__"))
-    }
-
     fn save_history(&self, rel: &str, bytes: &[u8], actor: &str) -> Result<()> {
-        let dir = self.history_dir(rel);
+        let dir = self.root.join(".jdc").join(history_folder(rel));
         fs::create_dir_all(&dir)?;
         let ext = Some(ext_name(rel)).filter(|e| !e.is_empty()).unwrap_or(".txt");
         fs::write(dir.join(format!("{}__{}__{actor}{ext}", file_stamp(), revision_of(bytes))), bytes)?;
@@ -1322,10 +1355,17 @@ impl Workspace {
         Ok(json!({ "trashed": name, "path": rel }))
     }
 
+    /// Files in a folder of `.jdc`, newest first (their names start with the time).
+    fn kept(&self, folder: &Path) -> Vec<(PathBuf, String)> {
+        let dirs = std::iter::once(&self.root).chain(&self.fallback_root).map(|r| r.join(".jdc").join(folder));
+        let mut out: Vec<_> = dirs.flat_map(|dir| names_in(&dir).into_iter().map(move |name| (dir.clone(), name))).collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1));
+        out
+    }
+
     pub fn list_trash(&self) -> Value {
-        let dir = self.root.join(".jdc").join("trash");
         let mut out = Vec::new();
-        for file in names_in(&dir).iter().rev() {
+        for (dir, file) in self.kept(Path::new("trash")) {
             let Some(name) = file.strip_suffix(".jdc-trash.json") else { continue };
             let mut item = Map::from_iter([("name".to_string(), json!(name))]);
             if let Some(Value::Object(note)) = fs::read(dir.join(file)).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
@@ -1338,8 +1378,10 @@ impl Workspace {
 
     pub fn restore_trash(&mut self, name: &str, actor: &str) -> Result<Value> {
         let missing = || err("NOT_FOUND", format!("Nothing in trash named \"{name}\"."));
-        let dir = self.root.join(".jdc").join("trash");
-        let file = dir.join(Path::new(name).file_name().ok_or_else(missing)?);
+        let own = self.root.join(".jdc").join("trash");
+        let name = Path::new(name).file_name().ok_or_else(missing)?;
+        let dir = self.kept(Path::new("trash")).into_iter().find(|(_, n)| name == n.as_str()).map_or_else(|| own.clone(), |(dir, _)| dir);
+        let file = dir.join(name);
         let mut note_file = file.clone().into_os_string();
         note_file.push(".jdc-trash.json");
         let note: Value = fs::read(&note_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or_else(missing)?;
@@ -1351,8 +1393,11 @@ impl Workspace {
         }
         let bytes = fs::read(&file)?;
         self.write_raw(&target, &bytes, actor, None)?;
-        let _ = fs::remove_file(&file);
-        let _ = fs::remove_file(&note_file);
+        if dir == own {
+            // A draft leaves the real trash alone.
+            let _ = fs::remove_file(&file);
+            let _ = fs::remove_file(&note_file);
+        }
         Ok(json!({ "restored": target }))
     }
 
@@ -1445,8 +1490,8 @@ impl Workspace {
 
     /// Old versions of an item, newest first.
     pub fn history(&self, id_or_path: &str) -> Result<Value> {
-        let names = names_in(&self.history_dir(&self.resolve(id_or_path)?.path));
-        let versions = names.iter().rev().map(|n| {
+        let names = self.kept(&history_folder(&self.resolve(id_or_path)?.path));
+        let versions = names.iter().map(|(_, n)| {
             let stem = n.rfind('.').map_or(n.as_str(), |i| &n[..i]);
             let mut parts = stem.split("__");
             let (stamp, rev, actor) = (parts.next().unwrap_or(""), parts.next(), parts.next());
@@ -1460,7 +1505,9 @@ impl Workspace {
 
     fn history_bytes(&self, id_or_path: &str, version: &str) -> Result<(String, Vec<u8>)> {
         let rel = self.resolve(id_or_path)?.path.clone();
-        let bytes = Path::new(version).file_name().and_then(|name| fs::read(self.history_dir(&rel).join(name)).ok());
+        let name = Path::new(version).file_name();
+        let found = self.kept(&history_folder(&rel)).into_iter().find(|(_, n)| name.is_some_and(|name| name == n.as_str()));
+        let bytes = found.and_then(|(dir, n)| fs::read(dir.join(n)).ok());
         Ok((rel, bytes.ok_or_else(|| err("NOT_FOUND", format!("No history version \"{version}\".")))?))
     }
 
@@ -1474,6 +1521,11 @@ impl Workspace {
         self.write_raw(&rel, &bytes, actor, None)?;
         self.read_item(&rel)
     }
+}
+
+/// Folder in `.jdc` holding the old versions of a file. "/" in its path becomes "__".
+fn history_folder(rel: &str) -> PathBuf {
+    Path::new("history").join(rel.replace('/', "__"))
 }
 
 /// Names in a folder, sorted; empty when it does not exist.

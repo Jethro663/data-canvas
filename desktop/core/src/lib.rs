@@ -4,6 +4,7 @@
 
 pub mod frontmatter;
 pub mod guide;
+pub mod review;
 pub mod schemas;
 pub mod server;
 pub mod sql;

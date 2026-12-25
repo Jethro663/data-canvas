@@ -57,7 +57,7 @@ class Side {
     const stream = (await fetch(`${this.url}/api/events?token=${this.tokens.ui}`)).body.pipeThrough(new TextDecoderStream());
     (async () => { let buf = ""; for await (const s of stream) { buf += s; const parts = buf.split("\n\n"); buf = parts.pop(); for (const p of parts) if (p.startsWith("data:")) this.events.push(JSON.parse(p.slice(5))); } })().catch(() => {});
   }
-  fill(v) { return typeof v === "string" ? v.replace(/\$(\w+)/g, (_, k) => this.saved[k]) : Array.isArray(v) ? v.map((x) => this.fill(x)) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, this.fill(x)])) : v; }
+  fill(v) { return typeof v === "string" && typeof this.saved[v.slice(1)] === "object" && v[0] === "$" ? this.saved[v.slice(1)] : typeof v === "string" ? v.replace(/\$(\w+)/g, (_, k) => this.saved[k]) : Array.isArray(v) ? v.map((x) => this.fill(x)) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, this.fill(x)])) : v; }
   async send({ as = "agent", method = "GET", route, body, save, headers = {} }) {
     const res = await fetch(this.url + this.fill(route), { method, headers: { ...(as ? { "X-JDC-Token": this.tokens[as] } : {}), ...headers }, body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(this.fill(body)) });
     const text = await res.text();
@@ -76,7 +76,7 @@ class Side {
     const roots = [this.dir, REPO].map((d) => JSON.stringify(d).slice(1, -1));
     for (const [i, r] of roots.entries()) s = s.replaceAll(r, `<dir${i}>`);
     s = s.replaceAll(this.url, "<url>").replace(/Invalid JSON: [^"]*/g, "Invalid JSON");
-    return s.replace(/(?<=^|\\[nr]|[^0-9A-Za-z])(?:(?:doc|board|erd|ws|lnk|ent|idx|rel|[nefx])-(?=[a-z0-9]{8}\b)[a-z0-9]{8}|[0-9a-f]{16}(?![0-9A-Za-z])|m[0-9a-z]+-[0-9a-z]+(?=")|\d{4}-\d\d-\d\dT[\d:.-]+Z|\d{4}-\d\d-\d\d \d\d:\d\d(?= UTC))/g, (m) => {
+    return s.replace(/(?<=^|\\[nr]|[^0-9A-Za-z])(?:(?:doc|board|erd|prop|ws|lnk|ent|idx|rel|[nefx])-(?=[a-z0-9]{8}\b)[a-z0-9]{8}|[0-9a-f]{16}(?![0-9A-Za-z])|m[0-9a-z]+-[0-9a-z]+(?=")|\d{4}-\d\d-\d\dT[\d:.-]+Z|\d{4}-\d\d-\d\d \d\d:\d\d(?= UTC))/g, (m) => {
       const kind = /^\d{4}-/.test(m) ? "time" : /^[0-9a-f]{16}$/.test(m) ? "rev" : /^m[0-9a-z]+-/.test(m) ? "stat" : m.split("-")[0];
       if (kind === "time" || kind === "stat") return `<${kind}>`;
       if (!this.seen.has(m)) this.seen.set(m, `<${kind}${[...this.seen.values()].filter((x) => x.startsWith(`<${kind}`)).length}>`);
@@ -135,6 +135,11 @@ async function readAll() {
 try {
   await Promise.all(sides.map((s) => s.connect()));
   await readAll();
+
+  // Agent review holds back what an agent changes. It is on by default, so check that, then test the rest without it.
+  await send({ route: "/api/review" });
+  await post("/api/review/mode", { enabled: false });
+  await post("/api/review/mode", { enabled: false }, { as: "ui" });
 
   // Who may do what.
   await send({ as: null, route: "/api/tree" });
@@ -243,6 +248,48 @@ try {
   await sleep(500);
   await readAll();
 
+  // Agent review: changes go to a draft, and the person decides.
+  await post("/api/review/mode", { enabled: true }, { as: "ui" });
+  const wait = (id) => (v) => v.proposal.changes.filter((c) => !id || c.path === id).map((c) => ({ path: c.path, draftRev: c.draftRev, liveRev: c.liveRev, take: c.draftRev ? "draft" : "delete", move: !!c.from }));
+  await post("/api/review/submit", { title: "Too early" });
+  await post("/api/review/decide", { files: [] });
+  await post("/api/items", { type: "doc", title: "Held", id: "doc-held", content: "# Held\n" });
+  await put("/api/items/doc-heading", { content: "---\nid: doc-heading\n---\nheld [[doc-held]]\n" });
+  await post("/api/items/erd-odd/patch", { ops: [{ op: "add", collection: "entities", value: { id: "h", name: "held" } }] });
+  await post("/api/items/erd-odd/patch", { ops: [{ op: "zap" }] });
+  await post("/api/links", { from: "doc-held", type: "tests", to: "doc-win" });
+  await post("/api/file/move", { from: "docs/windows.md", to: "docs/w/windows.md" });
+  await post("/api/file/move", { from: "notes/raw.bin", to: "notes/moved.bin" });
+  await send({ method: "DELETE", route: "/api/items/notes%2Fdata.csv?force=1" });
+  await put("/api/file", { path: "assets/dot.png", base64: "AAEC" });
+  await post("/api/file/mkdir", { path: "docs/held-dir" });
+  await post("/api/items/doc-heading/restore", { version: "$version" });
+  await readAll();
+  await send({ as: "ui", route: "/api/tree" });
+  await send({ route: "/api/review" });
+  // The person works on: one file the agent has too, one it has not, one new, one gone.
+  await put("/api/items/doc-heading", { content: "---\nid: doc-heading\n---\nperson\n" }, { as: "ui" });
+  await put("/api/items/doc-list", { meta: { status: "draft" } }, { as: "ui" });
+  await post("/api/items", { type: "doc", title: "Mine", id: "doc-mine" }, { as: "ui" });
+  await send({ as: "ui", method: "DELETE", route: "/api/items/docs%2Fplan%20b.md?force=1" });
+  await send({ route: "/api/tree" });
+  await send({ as: "ui", route: "/api/review?full=1" });
+  await post("/api/review/submit", { title: "First try", message: "why" });
+  await post("/api/review/send-back", { note: "no" });
+  await post("/api/review/send-back", { note: "no", kept: ["a"], rejected: [{ label: "b", note: "c" }] }, { as: "ui" });
+  await post("/api/items/erd-odd/patch", { ops: [{ op: "set", key: "description", value: "again" }] });
+  await send({ route: "/api/review" });
+  for (const s of sides) { const v = await (await fetch(`${s.url}/api/review`, { headers: { "X-JDC-Token": s.tokens.ui } })).json(); s.saved.all = wait()(v); s.saved.erd = wait("models/odd.erd.json")(v); s.saved.late = [{ ...s.saved.erd[0], draftRev: "0" }]; s.saved.bad = [{ ...s.saved.erd[0], take: "zap" }]; s.saved.text = [{ ...s.saved.erd[0], take: "content", content: "{}" }]; }
+  await post("/api/review/decide", { files: "$all" });
+  for (const files of ["$late", "$bad", [{ path: "nope", take: "none" }], [], "$text"]) await post("/api/review/decide", { files, kept: ["x"], note: "partly" }, { as: "ui" });
+  await send({ route: "/api/review/zap" });
+  for (const s of sides) s.saved.all = s.saved.all.filter((f) => !f.path.endsWith("odd.erd.json"));
+  await post("/api/review/decide", { files: "$all", rejected: [] }, { as: "ui" });
+  await send({ as: "ui", route: "/api/tree" });
+  await send({ route: "/api/items/doc-heading/history" });
+  // One more stays open, so the draft's own files are compared at the end.
+  await post("/api/items", { type: "board", title: "Left waiting", id: "board-left" });
+
   // A new workspace, with the AGENTS.md each service writes.
   for (const s of sides) s.saved.fresh = path.join(s.dir, "Fresh one");
   const cliFree = (r) => { r.value.manifest && delete r.value.manifest.created; return r; };
@@ -261,9 +308,10 @@ try {
   for (const s of sides) cli(s, true, ["open", s.ws]);
   const utf16 = path.join(base, "utf16.json");
   fs.writeFileSync(utf16, Buffer.from('\uFEFF{"op":"set","key":"description","value":"é"}', "utf16le"));
-  for (const args of [[], ["help"], ["tree"], ["status"], ["schema", "list"], ["schema", "get", "erd"], ["search", "sign", "in", "--limit", "2", "--type", "doc"], ["search"], ["item", "list", "--type", "erd"], ["item", "get", "docs/moved/heading.md"], ["item", "get"], ["item", "get", "zz"], ["item", "sql", "erd-odd"], ["item", "sql", "doc-win"], ["item", "zap"], ["item", "update", "doc-win", "--content", "x"], ["item", "meta", "doc-win"], ["item", "patch", "erd-odd", "--ops", "{bad"], ["item", "create", "--title", "x"], ["link", "add", "x"], ["graph", "--focus", "doc-win", "--no-implicit"], ["trace", "--format", "zip"], ["file", "read", "notes/data.csv"], ["file", "zap"], ["zap"], ["trash"], ["item", "history", "doc-win"]]) {
+  for (const [i, s] of sides.entries()) cli(s, i === 1, ["review", "submit", "--title", "From the command line"]);
+  for (const args of [[], ["help"], ["tree"], ["status"], ["schema", "list"], ["schema", "get", "erd"], ["search", "sign", "in", "--limit", "2", "--type", "doc"], ["search"], ["item", "list", "--type", "erd"], ["item", "get", "docs/moved/heading.md"], ["item", "get"], ["item", "get", "zz"], ["item", "sql", "erd-odd"], ["item", "sql", "doc-win"], ["item", "zap"], ["item", "update", "doc-win", "--content", "x"], ["item", "meta", "doc-win"], ["item", "patch", "erd-odd", "--ops", "{bad"], ["item", "create", "--title", "x"], ["link", "add", "x"], ["graph", "--focus", "doc-win", "--no-implicit"], ["trace", "--format", "zip"], ["file", "read", "notes/data.csv"], ["file", "zap"], ["zap"], ["trash"], ["item", "history", "doc-win"], ["review"], ["review", "zap"], ["review", "submit", "--title", "From the command line", "--wait", "1"]]) {
     const [a, b] = [cli(rust, false, args), cli(rust, true, args)];
-    const tidy = (r) => { try { const v = JSON.parse(r.out); if (v.error?.message) v.error.message = v.error.message.replace(/(is not valid JSON).*/, "$1"); return { code: r.code, v }; } catch { return r; } };
+    const tidy = (r) => { try { const v = JSON.parse(r.out); if (v.proposal) delete v.proposal.updatedAt; if (v.error?.message) v.error.message = v.error.message.replace(/(is not valid JSON).*/, "$1"); return { code: r.code, v }; } catch { return r; } };
     same(`jdc ${args.join(" ")}`, tidy(a), tidy(b));
   }
   sides.forEach((s, i) => {
@@ -274,7 +322,7 @@ try {
   // Every file, byte by byte. History and trash names hold times, so compare those by content.
   const [a, b] = sides.map((s) => {
     const plain = {}, kept = [];
-    for (const [f, body] of Object.entries(s.files())) if (f.startsWith(".jdc/")) kept.push(s.neutralText(`${f.replace(/^(\.jdc\/history\/[^/]+)\/.*__(\w+)(\.\w+)$/, "$1 $2$3")}\n${body}`)); else plain[f] = s.neutralText(body);
+    for (const [f, body] of Object.entries(s.files())) if (f === ".jdc/review/state.json") { const { base, ...rest } = JSON.parse(body); kept.push(s.neutralText(JSON.stringify([rest, Object.keys(base).sort()]))); } else if (f.startsWith(".jdc/")) kept.push(s.neutralText(`${f.replace(/^(\.jdc\/history\/[^/]+)\/.*__(\w+)(\.\w+)$/, "$1 $2$3")}\n${body}`)); else plain[f] = s.neutralText(body);
     return { plain, kept: kept.sort() };
   });
   same("list of files", Object.keys(a.plain), Object.keys(b.plain));

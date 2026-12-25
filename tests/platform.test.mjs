@@ -56,7 +56,10 @@ before(async () => {
   for (const name of ["server", "bin", "jdc", "jdc.cmd", "package.json"]) await fs.cp(path.join(REPO, name), path.join(app, name), { recursive: true });
   wsDir = path.join(base, "Design Café");
   await fs.mkdir(wsDir);
-  env = { ...process.env, JDC_RUNTIME_DIR: path.join(base, "runtime") };
+  // These tests check the files right after `jdc`, so agent review must not hold the changes.
+  await fs.mkdir(path.join(base, "state"));
+  await fs.writeFile(path.join(base, "state", "state.json"), '{ "agentReview": false }');
+  env = { ...process.env, JDC_RUNTIME_DIR: path.join(base, "runtime"), JDC_STATE_DIR: path.join(base, "state") };
   const [command, ...first] = program("main", app);
   child = spawn(command, [...first, wsDir, "--init", ...(RUST ? ["--state-dir", path.join(base, "state")] : ["--no-open"]), "--port", "4960"], { env });
   child.stdout.on("data", (d) => { log += d; });
