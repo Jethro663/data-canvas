@@ -13,7 +13,8 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { cp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,7 +26,10 @@ const windows = process.platform === "win32";
 const temp = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "jdc smoke é-")));
 const workspace = path.join(temp, "workspace");
 const data = path.join(temp, "data");
-cpSync(fileURLToPath(new URL("../examples/sample-design", import.meta.url)), workspace, { recursive: true });
+const netLog = path.join(temp, "network.json"); // Chromium writes every request here
+// Not cpSync: on Windows it can write to a wrong folder when the path has accents.
+await cp(fileURLToPath(new URL("../examples/sample-design", import.meta.url)), workspace, { recursive: true });
+assert(existsSync(path.join(workspace, "jdc.json")), `The sample was not copied to ${workspace}`);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(what, fn) {
@@ -38,7 +42,7 @@ async function until(what, fn) {
 
 const env = { ...process.env, JDC_DESKTOP_DATA: data, JDC_RUNTIME_DIR: path.join(temp, "runtime") };
 delete env.ELECTRON_RUN_AS_NODE;
-const app = spawn(exe, [...(process.env.JDC_SMOKE_ARGS || "").split(" ").filter(Boolean), `--remote-debugging-port=${DEBUG_PORT}`, workspace], { env, stdio: "inherit" });
+const app = spawn(exe, [...(process.env.JDC_SMOKE_ARGS || "").split(" ").filter(Boolean), `--remote-debugging-port=${DEBUG_PORT}`, `--log-net-log=${netLog}`, workspace], { env, stdio: "inherit" });
 const exited = new Promise((r) => app.on("exit", r));
 
 function jdc(...args) {
@@ -80,6 +84,12 @@ try {
   assert(!existsSync(path.join(temp, "runtime", "runtime.json")), "the runtime file should be gone after quitting");
   assert(JSON.parse(readFileSync(path.join(data, "state.json"), "utf8")).recent.includes(workspace));
   console.log("ok  quits cleanly and remembers the workspace");
+
+  // "Localhost only" is a promise in the README. Chromium has habits of its own.
+  const urls = readFileSync(netLog, "utf8").match(/(https?|wss?):\/\/[^"\s\\;]+/g) ?? [];
+  assert(urls.some((u) => u.includes("127.0.0.1")), "the network log should list the app's own requests");
+  assert.deepEqual([...new Set(urls.filter((u) => new URL(u).hostname !== "127.0.0.1"))], [], "the app contacted another computer");
+  console.log("ok  no network requests beyond this computer");
 } finally {
   app.kill();
 }

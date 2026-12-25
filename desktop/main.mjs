@@ -144,7 +144,11 @@ if (!app.requestSingleInstanceLock()) {
     session.defaultSession.setPermissionRequestHandler((_wc, permission, done) => done(allowed.has(permission)));
     // Chromium's spellchecker downloads its dictionaries from Google. J-D-C makes
     // no network calls of its own, so it is off except on macOS (built into the system).
-    if (process.platform !== "darwin") session.defaultSession.setSpellCheckerEnabled(false);
+    // Emptying the language list first matters: the download starts with the session.
+    if (process.platform !== "darwin") {
+      session.defaultSession.setSpellCheckerLanguages([]);
+      session.defaultSession.setSpellCheckerEnabled(false);
+    }
     buildMenu();
     service = await startService();
     createWindow();
