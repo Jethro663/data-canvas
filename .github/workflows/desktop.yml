@@ -43,6 +43,11 @@ jobs:
       - run: npm run build
       - run: npm ci --prefix desktop
       - run: npm run dist --prefix desktop -- ${{ matrix.args }}
+        env:
+          # macOS refuses to run an unsigned app on Apple silicon. electron-builder
+          # skips signing in pull requests to protect certificates; this app is
+          # signed ad hoc, without a certificate or secret, so there is none to leak.
+          CSC_FOR_PULL_REQUEST: "true"
 
       # Test the installed app, not just the build folder, where we can.
       - name: Install and test (Linux)
