@@ -10,7 +10,7 @@
  * It is not part of `npm test`, because it needs Playwright and a browser:
  *   JDC_PLAYWRIGHT  folder holding node_modules/playwright-core (or playwright)
  *   JDC_BROWSERS    comma list of chrome, msedge (installed browsers), chromium,
- *                   webkit (Playwright's own copies). Default: chromium
+ *                   webkit, firefox (Playwright's own copies). Default: chromium
  *   JDC_SHOTS       folder for screenshots. Default: a temporary folder
  */
 import { spawn, spawnSync } from "node:child_process";

@@ -145,6 +145,19 @@ pub fn strip_bom(s: &str) -> &str {
     s.strip_prefix('\u{feff}').unwrap_or(s)
 }
 
+/// A file name of at most `max` bytes. A longer one is cut and gets a
+/// fingerprint of the whole name, so two long names stay different.
+pub fn short_name(name: &str, max: usize) -> String {
+    if name.len() <= max {
+        return name.into();
+    }
+    let mut end = max - 17;
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}-{}", &name[..end], revision_of(name.as_bytes()))
+}
+
 /// Collapse all white space to single spaces.
 pub fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -246,19 +259,25 @@ pub fn rename_file(from: &Path, to: &Path) -> io::Result<()> {
 /// Write a file so that a crash leaves either the old bytes or the new ones,
 /// never half: write a temporary file next to it, then rename it into place.
 pub fn atomic_write(file: &Path, data: &[u8]) -> io::Result<()> {
+    replace_file(file, |tmp| {
+        let mut f = fs::File::create(tmp)?;
+        f.write_all(data)?;
+        f.sync_all()
+    })
+}
+
+/// Let `make` create a temporary file next to `file`, then rename it into place.
+pub fn replace_file(file: &Path, make: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
     let dir = file.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(dir)?;
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     let suffix: String = random::<4>().iter().map(|b| format!("{b:02x}")).collect();
+    let name: String = name.chars().take(40).collect(); // the added part must not make a long name too long
     let tmp = dir.join(format!(".{name}.jdc-tmp-{suffix}"));
-    let write = || {
-        let mut f = fs::File::create(&tmp)?;
-        f.write_all(data)?;
-        f.sync_all()?;
-        drop(f);
-        rename_file(&tmp, file)
-    };
-    write().inspect_err(|_| drop(fs::remove_file(&tmp)))
+    let done = make(&tmp).and_then(|()| rename_file(&tmp, file));
+    // Still there after an error, or when both names already meant the same file (a hard link).
+    let _ = fs::remove_file(&tmp);
+    done
 }
 
 /// Make a path absolute and remove `.` and `..` without looking at the disk.

@@ -20,7 +20,7 @@ J-D-C keeps design documents, system diagrams and ERDs in one folder on your com
 - **Free.** MIT licensed. There is no paid plan.
 - **Local.** It listens on `127.0.0.1` and nowhere else, like a proper program. No cloud, no telemetry.
 - **No account.** You open a folder. That is the sign-up.
-- **No 3-file limit.** It stops listing after 20,000 files. That is a safety stop, not a price tier.
+- **No 3-file limit.** Code stops being listed after 20,000 files. Documents and boards never do. That is a safety stop, not a price tier.
 
 ![An agent's proposal in the review screen: its reasons on top, and the shapes it added glowing green on the system diagram](docs/site/img/review.jpg)
 
@@ -72,7 +72,7 @@ Every picture is the real app. [`docs/site/shots.mjs`](docs/site/shots.mjs) take
 | Code and packs | Keep the code in the same folder and pin the files that build an item to it. When one of them changes, the item is marked **stale** until you or an agent say it is still right. The **Code** panel also shows what a change touches: what to read again, what may break, which tests to run. **Make a pack** gives one Markdown file with the item, what it links to and its code, inside a token budget, to paste into any agent. |
 | Code scan | Reads the code in the folder and drafts a board of its parts, an ERD of its tables, a list of its API routes and the pins between them. The draft waits in **Review**, where you keep or reject each part. Later the same scan compares: tables, columns, routes and parts that are in the code and not on the canvas, or the other way round. Tick what the canvas should take over, ignore what you planned that way, or copy the list for an agent. See [what it can and cannot read](#code-scan). |
 | Share | **Export** in the menu bar saves the whole project as one HTML file: every document, board and ERD, the images in documents, the graph and the traceability report. Anyone can open it in a browser, on a phone too, without this app or the internet. It leaves out `AGENTS.md`, `CLAUDE.md`, other files, history and trash. It is a copy to read, not to edit. |
-| Safety | Every overwrite keeps the previous version in `.jdc/history/`; deletes go to `.jdc/trash/`. If a file changes on disk while you have unsaved edits, you choose: compare, load theirs or keep yours. |
+| Safety | Every overwrite keeps the previous version in `.jdc/history/`: the newest 20, then one per hour of work. Deletes go to `.jdc/trash/`, also when another program deletes a document, board or ERD while the app is open. If a file changes on disk while you have unsaved edits, you choose: compare, load theirs or keep yours. |
 | Agents | The `jdc` CLI, an `AGENTS.md` written into each workspace, an on/off switch for agent access and a log of recent changes by you, agents or other programs. |
 | Review | Changes an agent makes wait until you have looked. New shapes glow on the board, changed fields light up in the ERD, changed text shows before and after. Keep or reject each piece, or send it all back with a note. |
 | Timeline | What changed and why, like Git history in plain words. When you keep an agent's changes, the app writes one entry: what changed, which agent, its reasons, decisions and risks, and what you did not want. **Note this** above an open item writes one about your own work. Agents read it with `jdc timeline` before they start. |
@@ -226,6 +226,7 @@ npm run dev                          # Vite dev server with hot reload; proxies 
 npm run build                        # type-check and build the UI into dist/
 npm test                             # workspace rules and platform tests (Node's built-in runner)
 node tests/ui-smoke.mjs              # start script + real browser; needs Playwright, see the file
+node tests/ui-unsaved.mjs            # tries to lose unsaved changes in a real browser; build first
 npm run lint
 ```
 
@@ -249,7 +250,7 @@ Settings you might change: default port (`--port` or `JDC_PORT`), where the runt
 ```
   ┌──────────────────────────────────────────────────────────────┐
   │ 1. Your files are yours. Plain text, readable in 100 years.  │
-  │ 2. Deleting is not losing. History keeps 40 versions a file. │
+  │ 2. Deleting is not losing. History keeps 100 a file.         │
   │ 3. Agents ask with a revision, or they do not write at all.  │
   │ 4. Localhost only. The network is not invited.               │
   │ 5. Simple beats clever. Every time.                          │

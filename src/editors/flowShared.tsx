@@ -6,13 +6,31 @@
  * resize end, add, delete, edit in the inspector). Each save sends the
  * revision it started from; a refused save becomes a conflict banner.
  *
+ * Overview: the small map, only while part of the diagram is out of sight.
+ *
  * Export: renders the whole diagram (not just the visible part) to PNG or SVG
  * with html-to-image, then either downloads it or stores it in assets/.
  */
-import { useCallback, useRef } from 'react'
+import { useCallback, useMemo, useRef } from 'react'
 import { toPng, toSvg } from 'html-to-image'
-import { getNodesBounds, getViewportForBounds, type Node } from '@xyflow/react'
+import { getNodesBounds, getViewportForBounds, MiniMap, useNodesStore, useViewportStore, type MiniMapProps, type Node, type NodesStore, type ViewportStore } from '@xyflow/react'
 import { api } from '../api'
+
+/** How every canvas frames its diagram. The border is in pixels because lines run up to about 20 pixels outside the shapes. */
+export const FIT = { padding: '44px', maxZoom: 1.2 } as const
+
+const outOfSight = (nodes: NodesStore['nodeLookup'], { transform: [tx, ty, zoom], width, height }: ViewportStore) => {
+  for (const n of nodes.values()) {
+    const x = n.internals.positionAbsolute.x * zoom + tx, y = n.internals.positionAbsolute.y * zoom + ty
+    if (x < 0 || y < 0 || x + (n.measured.width ?? 0) * zoom > width || y + (n.measured.height ?? 0) * zoom > height) return true
+  }
+  return false
+}
+/** The small map covers a corner of the canvas, so show it only when there is more to see than what is in view. */
+export function Overview<T extends Node>(props: MiniMapProps<T>) {
+  const view = useViewportStore()
+  return useNodesStore((s) => outOfSight(s.nodeLookup, view)) ? <MiniMap pannable zoomable {...props} /> : null
+}
 
 export function useUndo<T>(limit = 60) {
   const undo = useRef<T[]>([])
@@ -26,13 +44,14 @@ export function useUndo<T>(limit = 60) {
   }
 }
 
-export function useDebounced(fn: () => void, ms: number) {
+/** Run `fn` a moment after the last `schedule`, or at once with `now` (which also retries a save that failed). */
+export function useDebounced<T>(fn: () => T, ms: number) {
   const t = useRef<ReturnType<typeof setTimeout> | null>(null)
   const f = useRef(fn)
   f.current = fn
   const schedule = useCallback(() => { if (t.current) clearTimeout(t.current); t.current = setTimeout(() => { t.current = null; f.current() }, ms) }, [ms])
-  const flush = useCallback(() => { if (t.current) { clearTimeout(t.current); t.current = null; f.current() } }, [])
-  return { schedule, flush, pending: () => t.current !== null }
+  const now = useCallback(() => { if (t.current) clearTimeout(t.current); t.current = null; return f.current() }, [])
+  return useMemo(() => ({ schedule, now }), [schedule, now])
 }
 
 export async function exportDiagram(container: HTMLElement | null, nodes: Node[], format: 'png' | 'svg', baseName: string, saveToAssets: boolean, background: string) {

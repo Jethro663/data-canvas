@@ -17,15 +17,15 @@
  */
 import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
-  ReactFlow, ReactFlowProvider, Background, Controls, MiniMap, Handle, Position, ConnectionMode, getSmoothStepPath,
+  ReactFlow, ReactFlowProvider, Background, Controls, Handle, Position, ConnectionMode, getSmoothStepPath,
   useNodesState, useReactFlow, type Node, type Edge, type NodeProps, type EdgeProps, type Connection, type NodeChangeset,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { api } from '../api'
 import { useApp, type Tab } from '../state'
 import { useItem } from '../useItem'
-import { ConflictBanner, DeletedBanner } from './Conflict'
-import { useUndo, useDebounced, exportDiagram, download } from './flowShared'
+import { CannotEdit, ConflictBanner, DeletedBanner } from './Conflict'
+import { FIT, Overview, useUndo, useDebounced, exportDiagram, download } from './flowShared'
 import { Icon } from '../icons'
 import { erdToMysql, indexName } from '../../server/erd-sql.mjs'
 import { layoutErd } from './erdLayout.mjs'
@@ -61,13 +61,13 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
   const app = useApp()
   const rf = useReactFlow<ENode, REdge>()
   const dirtyRef = useRef(false)
-  const { item, incoming, deleted, version, save, acceptIncoming, keepMine, error } = useItem(tab.path, () => dirtyRef.current)
+  const { item, incoming, deleted, version, save, recreate, acceptIncoming, keepMine, error } = useItem(tab.path, () => dirtyRef.current)
   const [nodes, setNodes, onNodesChangeBase] = useNodesState<ENode>([])
   const [rels, setRels] = useState<Rel[]>([])
   const [meta, setMeta] = useState<ErdMeta>({} as ErdMeta)
   const [sel, setSel] = useState<{ entity?: string; field?: string; rel?: string }>({})
   const [importing, setImporting] = useState(false)
-  const changed = useRef(false)
+  const [changes, setChanges] = useState(0)
   const lastSnap = useRef<Erd | null>(null)
   const undo = useUndo<Erd>()
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -95,38 +95,40 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
     applyData(item.data as Erd)
     lastSnap.current = item.data as Erd
     dirtyRef.current = false
-    app.setDirty(tab.key, false)
+    app.setDirty(tab.uid, false)
     // Frame the diagram once, after the first load (later reloads keep the user's viewport).
-    if (!fitted.current) { fitted.current = true; setTimeout(() => rf.fitView({ padding: 0.12, maxZoom: 1.2 }), 80) }
+    if (!fitted.current) { fitted.current = true; setTimeout(() => rf.fitView(FIT), 80) }
   }, [version]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const doSave = useCallback(async () => {
-    if (!dirtyRef.current) return
+    if (!dirtyRef.current) return true
     const data = toData(), saving = lastSnap.current
     try {
       await save((rev) => api.update(tab.path, { ifRevision: rev, data }))
       // Every edit and undo replaces lastSnap, so the same object means nothing changed during the save.
       // (Comparing the JSON fails after undo to the version read from disk: its keys may be in another order.)
-      if (lastSnap.current === saving) { dirtyRef.current = false; app.setDirty(tab.key, false) }
+      if (lastSnap.current === saving) { dirtyRef.current = false; app.setDirty(tab.uid, false) }
     } catch (e) { app.toast(`Save failed: ${(e as Error).message}`, 'error') }
-  }, [toData, save, tab.path, tab.key, app])
+    return !dirtyRef.current
+  }, [toData, save, tab.path, tab.uid, app])
   const saver = useDebounced(doSave, 600)
-  useEffect(() => { app.registerSaver(tab.key, async () => saver.flush()); return () => app.registerSaver(tab.key, null) }, [app, tab.key, saver])
+  const { registerSaver } = app
+  useEffect(() => { registerSaver(tab.uid, saver.now); return () => registerSaver(tab.uid, null) }, [registerSaver, tab.uid, saver])
 
-  const commit = useCallback(() => { changed.current = true }, [])
+  // It is a state, not a ref, so that the effect below never runs with the drawing from before the change.
+  const commit = useCallback(() => setChanges((n) => n + 1), [])
   useEffect(() => {
-    if (!changed.current) return
-    changed.current = false
+    if (!changes) return
     const data = toData()
     if (lastSnap.current && JSON.stringify(lastSnap.current) === JSON.stringify(data)) return
     if (lastSnap.current) undo.push(lastSnap.current)
     lastSnap.current = data
     dirtyRef.current = true
-    app.setDirty(tab.key, true)
+    app.setDirty(tab.uid, true)
     if (!incoming) saver.schedule()
-  })
+  }, [changes]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const restore = (d: Erd | null) => { if (!d) return; applyData(d); lastSnap.current = d; dirtyRef.current = true; app.setDirty(tab.key, true); saver.schedule() }
+  const restore = (d: Erd | null) => { if (!d) return; applyData(d); lastSnap.current = d; dirtyRef.current = true; app.setDirty(tab.uid, true); saver.schedule() }
 
   const onNodesChange = useCallback((changes: NodeChangeset<ENode>) => {
     const removed = changes.toArray().filter((c) => c.type === 'remove').map((c) => (c as { id: string }).id)
@@ -204,7 +206,7 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
     const positions = layoutErd(entities, rels)
     setNodes((ns) => ns.map((n) => ({ ...n, position: positions.get(n.id) ?? n.position })))
     commit()
-    setTimeout(() => rf.fitView({ duration: 300 }), 50)
+    setTimeout(() => rf.fitView({ ...FIT, duration: 300 }), 50)
   }
 
   /** Add tables read from MySQL code below the ones already here. One step for undo. */
@@ -214,7 +216,7 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
     setImporting(false)
     commit()
     app.toast(`Added ${count(d.entities.length, 'table')}. Undo reverses it.`, 'info')
-    setTimeout(() => rf.fitView({ duration: 300 }), 80)
+    setTimeout(() => rf.fitView({ ...FIT, duration: 300 }), 80)
   }
 
   const sql = () => erdToMysql({ entities }, tab.path)
@@ -254,7 +256,6 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
     if ((e.target as HTMLElement).closest('input,textarea,select')) return
     if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); restore(undo.undo(toData())) }
     else if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); restore(undo.redo(toData())) }
-    else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); saver.flush() }
     else if ((e.key === 'Delete' || e.key === 'Backspace') && sel.rel) { e.preventDefault(); deleteRel(sel.rel) }
   }
 
@@ -272,11 +273,12 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
 
   if (error && !item) return <div className="empty">Could not open {tab.path}: {error}</div>
   if (!item) return <div className="empty">Loading…</div>
+  if (item.binary) return <CannotEdit size={item.size} />
 
   return (
     <ErdCtx.Provider value={ctx}>
       <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onKeyDown={onKeyDown}>
-        {deleted && <DeletedBanner onRecreate={() => api.writeFile(tab.path, JSON.stringify(toData(), null, 2) + '\n')} />}
+        {deleted && <DeletedBanner onRecreate={() => { const saving = lastSnap.current; recreate(JSON.stringify(toData(), null, 2) + '\n').then(() => { if (lastSnap.current === saving) { dirtyRef.current = false; app.setDirty(tab.uid, false) } }).catch((e) => app.toast(`Save failed: ${e.message}`, 'error')) }} />}
         {incoming && <ConflictBanner mine={JSON.stringify(toData(), null, 2)} theirs={JSON.stringify(incoming.data, null, 2)} onTheirs={acceptIncoming} onMine={() => { keepMine(); saver.schedule() }} />}
         {item.errors.length > 0 && <div className="banner err">This ERD file has errors: {item.errors.join('; ')}</div>}
         <div className="toolbar">
@@ -310,8 +312,8 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
               proOptions={PRO}
             >
               <Background gap={20} />
-              <Controls />
-              <MiniMap pannable zoomable />
+              <Controls fitViewOptions={FIT} />
+              <Overview />
             </ReactFlow>
           </div>
           <aside className="inspector" aria-label="Inspector">

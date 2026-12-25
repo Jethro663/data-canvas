@@ -9,48 +9,54 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, fileUrl } from '../api'
 import { useApp, type Tab } from '../state'
 import { useItem } from '../useItem'
+import { asEdited, asSaved } from '../lineEnds'
 import { lineDiff } from '../lineDiff.mjs'
 import { Code } from './Code'
-import { ConflictBanner, DeletedBanner } from './Conflict'
+import { CannotEdit, ConflictBanner, DeletedBanner } from './Conflict'
 
 export function FileEditor({ tab }: { tab: Tab; active: boolean }) {
   const app = useApp()
   const isImage = /\.(png|jpe?g|gif|webp|svg|ico)$/i.test(tab.path)
   const dirtyRef = useRef(false)
-  const { item, incoming, deleted, version, save, acceptIncoming, keepMine, error } = useItem(tab.path, () => dirtyRef.current)
-  const [text, setText] = useState('')
+  const { item, incoming, deleted, version, save, recreate, acceptIncoming, keepMine, error } = useItem(tab.path, () => dirtyRef.current)
+  const [text, setTextState] = useState('')
+  const textNow = useRef('') // what is on screen, also while a save is on its way
+  const setText = (t: string) => { textNow.current = t; setTextState(t) }
   const [resetKey, setResetKey] = useState(0)
 
   useEffect(() => {
     if (item?.content == null) return
-    setText(item.content)
+    setText(asEdited(item.content))
     dirtyRef.current = false
-    app.setDirty(tab.key, false)
+    app.setDirty(tab.uid, false)
     setResetKey((k) => k + 1)
   }, [version]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  const { setDirty, registerSaver, toast } = app
+  const disk = item?.content
   const doSave = useCallback(async () => {
-    if (!dirtyRef.current) return
+    if (!dirtyRef.current) return true
+    const text = textNow.current
     try {
-      await save(async (rev) => { await api.writeFile(tab.path, text, rev); return api.item(tab.path) })
-      dirtyRef.current = false
-      app.setDirty(tab.key, false)
-    } catch (e) { app.toast(`Save failed: ${(e as Error).message}`, 'error') }
-  }, [save, tab.path, tab.key, text, app])
-  useEffect(() => { app.registerSaver(tab.key, doSave); return () => app.registerSaver(tab.key, null) }, [doSave, app, tab.key])
+      await save(async (rev) => { await api.writeFile(tab.path, asSaved(text, disk), rev); return api.item(tab.path) })
+      if (textNow.current === text) { dirtyRef.current = false; setDirty(tab.uid, false) }
+    } catch (e) { toast(`Save failed: ${(e as Error).message}`, 'error') }
+    return !dirtyRef.current
+  }, [save, tab.path, tab.uid, setDirty, toast, disk])
+  useEffect(() => { registerSaver(tab.uid, doSave); return () => registerSaver(tab.uid, null) }, [doSave, registerSaver, tab.uid])
 
   if (isImage) return <div className="image-view"><img src={`${fileUrl(tab.path)}&v=${item?.rev ?? ''}`} alt={tab.path} /></div>
   if (error && !item) return <div className="empty">Could not open {tab.path}: {error}</div>
   if (!item) return <div className="empty">Loading…</div>
-  if (item.binary) return <div className="empty">This file is binary or too large to edit here ({Math.round(item.size / 1024)} KB).</div>
+  if (item.binary) return <CannotEdit size={item.size} />
   const json = /\.json$/i.test(tab.path)
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-      {deleted && <DeletedBanner onRecreate={() => api.writeFile(tab.path, text)} />}
-      {incoming && <ConflictBanner mine={text} theirs={incoming.content ?? ''} onTheirs={acceptIncoming} onMine={keepMine} />}
+      {deleted && <DeletedBanner onRecreate={() => recreate(asSaved(text, disk)).then(() => { dirtyRef.current = textNow.current !== text; app.setDirty(tab.uid, dirtyRef.current) }).catch((e) => app.toast(`Save failed: ${e.message}`, 'error'))} />}
+      {incoming && <ConflictBanner mine={text} theirs={asEdited(incoming.content ?? '')} onTheirs={acceptIncoming} onMine={keepMine} />}
       {item.errors.map((e) => <div key={e} className="banner err">{e}</div>)}
-      <Code value={text} language={json ? 'json' : /\.(md|markdown)$/i.test(tab.path) ? 'markdown' : 'text'} theme={app.theme} resetKey={resetKey} onSave={doSave}
-        onChange={(v) => { setText(v); const d = v !== item.content; dirtyRef.current = d; app.setDirty(tab.key, d) }} />
+      <Code value={text} language={json ? 'json' : /\.(md|markdown)$/i.test(tab.path) ? 'markdown' : 'text'} theme={app.theme} resetKey={resetKey}
+        onChange={(v) => { setText(v); const d = v !== asEdited(item.content ?? ''); dirtyRef.current = d; app.setDirty(tab.uid, d) }} />
     </div>
   )
 }

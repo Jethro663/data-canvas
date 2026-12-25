@@ -25,7 +25,7 @@
  */
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
-  ReactFlow, ReactFlowProvider, Background, Controls, MiniMap, Handle, Position, MarkerType, BaseEdge,
+  ReactFlow, ReactFlowProvider, Background, Controls, Handle, Position, MarkerType, BaseEdge,
   useNodesState, useReactFlow, useInternalNode, getStraightPath, type Node, type Edge, type NodeProps, type EdgeProps,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
@@ -33,8 +33,8 @@ import { api, onEvent, type Graph, type GraphEdge, type GraphNode } from '../api
 import { pendingAnchor, useApp, type Tab } from '../state'
 import { FOCUS_EVENT, takePendingFocus } from '../graphNav'
 import { Icon, fileIcon } from '../icons'
-import { exportDiagram } from './flowShared'
-import { layoutGraph, NODE_H, NODE_W, type XY } from '../graphLayout'
+import { exportDiagram, FIT, Overview } from './flowShared'
+import { layoutGraph, MANY, NODE_H, NODE_W, type XY } from '../graphLayout'
 
 type NodeData = { node: GraphNode; dim: boolean; hit: boolean }
 /** offset: sideways bend in pixels, so several links between the same two items do not overlap. */
@@ -161,7 +161,7 @@ function GraphInner({ tab, active }: { tab: Tab; active: boolean }) {
   const fitIfDue = useCallback(() => {
     if (!fitNext.current || !wrapRef.current?.offsetWidth || !rf.getNodes().length) return
     fitNext.current = false
-    rf.fitView({ padding: 0.15, maxZoom: 1.2, duration: 200 })
+    rf.fitView({ ...FIT, duration: 200 })
   }, [rf])
 
   // Lay out (keeping cards that already have a place), then fit the view on the first load or a focus change.
@@ -193,6 +193,8 @@ function GraphInner({ tab, active }: { tab: Tab; active: boolean }) {
     return dim === n.data.dim && hit === n.data.hit ? n : { ...n, data: { ...n.data, dim, hit } }
   }), [nodes, neighbours, q]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** Drawing thousands of cards at once freezes the window, so draw those in sight, and don't zoom out to all. */
+  const many = nodes.length > MANY
   const showLabels = show.labels
   const edges: GEdge[] = useMemo(() => {
     const pairKey = (e: GraphEdge) => (e.from < e.to ? `${e.from}|${e.to}` : `${e.to}|${e.from}`)
@@ -227,6 +229,7 @@ function GraphInner({ tab, active }: { tab: Tab; active: boolean }) {
 
   const doExport = async (format: 'png' | 'svg') => {
     try {
+      if (many) throw new Error('Too many items for one picture. Focus on one item first.')
       const bg = getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim() || '#ffffff'
       const name = await exportDiagram(wrapRef.current, rf.getNodes(), format, focus ? `graph-${focus.ref}` : 'workspace-graph', false, bg)
       app.toast(`Exported ${name}`)
@@ -263,7 +266,7 @@ function GraphInner({ tab, active }: { tab: Tab; active: boolean }) {
         <span className="grow" />
         <input className="input" style={{ width: 160 }} placeholder="Highlight…" aria-label="Highlight items matching" value={query} onChange={(e) => setQuery(e.target.value)} />
         <button className="tb" title="Re-arrange automatically" aria-label="Re-arrange automatically" onClick={relayout}><Icon name="layout" /></button>
-        <button className="tb" title="Fit to view" aria-label="Fit to view" onClick={() => rf.fitView({ padding: 0.15, duration: 200 })}><Icon name="fit" /></button>
+        <button className="tb" title="Fit to view" aria-label="Fit to view" onClick={() => rf.fitView({ ...FIT, duration: 200 })}><Icon name="fit" /></button>
         <select aria-label="Export" value="" onChange={(e) => { if (e.target.value) doExport(e.target.value as 'png' | 'svg') }}>
           <option value="">Export…</option><option value="png">PNG (download)</option><option value="svg">SVG (download)</option>
         </select>
@@ -281,11 +284,11 @@ function GraphInner({ tab, active }: { tab: Tab; active: boolean }) {
             onNodeDoubleClick={(_, n) => open(n.data.node)}
             onPaneClick={() => setSelected(null)}
             nodesConnectable={false} deleteKeyCode={null} forceColorMode={app.theme} zIndexMode="manual"
-            minZoom={0.05} maxZoom={2.5} proOptions={PRO}
+            minZoom={many ? 0.25 : 0.05} onlyRenderVisibleElements={many} maxZoom={2.5} proOptions={PRO}
           >
             <Background gap={24} />
-            <Controls showInteractive={false} />
-            <MiniMap pannable zoomable nodeColor={(n) => colorOf((n as GNode).data.node)} />
+            <Controls showInteractive={false} fitViewOptions={FIT} />
+            <Overview nodeColor={(n) => colorOf((n as GNode).data.node)} />
           </ReactFlow>
         </div>
         <aside className="inspector" aria-label="Graph details">

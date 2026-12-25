@@ -60,17 +60,16 @@ function mapImages(body: string, docPath: string) {
   return { out, urls }
 }
 
-export function Rich({ body, docPath, resetKey, onChange, onSave, toast }: { body: string; docPath: string; resetKey: unknown; onChange: (md: string) => void; onSave: () => void; toast: (t: string, k?: 'error' | 'info') => void }) {
+export function Rich({ body, docPath, resetKey, onChange, toast }: { body: string; docPath: string; resetKey: unknown; onChange: (md: string) => void; toast: (t: string, k?: 'error' | 'info') => void }) {
   const urlsRef = useRef(new Map<string, string>())
-  const cb = useRef({ onChange, onSave })
-  cb.current = { onChange, onSave }
+  const cb = useRef({ onChange })
+  cb.current = { onChange }
   const initial = useMemo(() => { const m = mapImages(body, docPath); urlsRef.current = m.urls; return m.out }, [resetKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const editor = useEditor({
     extensions: extensions(),
     content: initial,
     contentType: 'markdown',
-    editorProps: { handleKeyDown: (_v, e) => { if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); cb.current.onSave(); return true } return false } },
     onUpdate: ({ editor }) => {
       let md = cleanMarkdown(editor.getMarkdown())
       for (const [url, src] of urlsRef.current) md = md.split(url).join(src)

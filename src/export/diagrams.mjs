@@ -8,12 +8,12 @@
  * crow's-foot ends follow the editors (BoardEditor.tsx, ErdEditor.tsx); the
  * matching styles are in style.mjs.
  *
- * Two deliberate differences from the editors:
- *   - A board connection without a chosen side (agents often leave it out)
- *     takes the sides that give the shortest line around the other shapes. The
- *     editor draws those from top to top.
- *   - Line labels are drawn over the shapes, so none is hidden in a file
- *     where nothing can be moved.
+ * A board connection without a chosen side (agents often leave it out) takes
+ * the sides that give the shortest line around the other shapes. The board
+ * editor asks `openSides` here for the same sides.
+ *
+ * One deliberate difference from the editors: line labels are drawn over the
+ * shapes, so none is hidden in a file where nothing can be moved.
  *
  * The review tab (src/review/) uses the same drawings and passes `mark`: given
  * a slot such as "nodes/<id>" or "fields/<table>/<id>", it returns the class and
@@ -74,9 +74,34 @@ function route(a, b, from, to, obstacles) {
     // Facing sides (right to left, bottom to top) look calmest, so another pair must save some distance.
     const facing = "rl lr bt tb".includes(s + t);
     const cost = crossed(path, obstacles) * 10_000 + Math.abs(sourceX - targetX) + Math.abs(sourceY - targetY) + (facing ? 0 : 60);
-    if (!best || cost < best.cost) best = { path, x, y, cost };
+    if (!best || cost < best.cost) best = { path, x, y, cost, from: s, to: t };
   }
   return best;
+}
+
+/** Where each shape is on the board, by id. */
+function boxesOf(nodes) {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  /** A child's x/y count from its parent; `seen` stops a parent loop in a broken file. */
+  const place = (n, seen = new Set()) => {
+    const p = byId.get(n.parent);
+    const own = { x: num(n.x, 0), y: num(n.y, 0), depth: 0 };
+    if (!p || seen.has(n.id)) return own;
+    const base = place(p, seen.add(n.id));
+    return { x: base.x + own.x, y: base.y + own.y, depth: base.depth + 1 };
+  };
+  return new Map(nodes.map((n) => { const [w, h] = SHAPE_SIZE[n.kind] ?? SHAPE_SIZE.box; return [n.id, { ...place(n), w: num(n.width, w), h: num(n.height, h) }]; }));
+}
+const obstaclesOf = (nodes, boxes) => nodes.filter((n) => !CONTAINERS.has(n.kind)).map((n) => boxes.get(n.id));
+
+/** The sides each connection with an open side leaves from and arrives at, by connection id: { from: "r", to: "l" }. */
+export function openSides(nodes, edges) {
+  const open = edges.filter((e) => !SIDES[e.fromHandle] || !SIDES[e.toHandle]);
+  if (!open.length) return new Map();
+  const boxes = boxesOf(nodes);
+  // The editor asks again on every step of a drag. On a very large board, going around every shape would make that stutter.
+  const obstacles = open.length * nodes.length > 10_000 ? [] : obstaclesOf(nodes, boxes);
+  return new Map(open.filter((e) => boxes.has(e.from) && boxes.has(e.to)).map((e) => [e.id, route(boxes.get(e.from), boxes.get(e.to), e.fromHandle, e.toHandle, obstacles)]));
 }
 
 /**
@@ -86,18 +111,8 @@ function route(a, b, from, to, obstacles) {
 export function boardDiagram(board, item, mark = unmarked) {
   const nodes = list(board.nodes);
   if (!nodes.length) return "";
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  /** Position on the board. A child's x/y count from its parent; `seen` stops a parent loop in a broken file. */
-  const place = (n, seen = new Set()) => {
-    const p = byId.get(n.parent);
-    const own = { x: num(n.x, 0), y: num(n.y, 0), depth: 0 };
-    if (!p || seen.has(n.id)) return own;
-    const base = place(p, seen.add(n.id));
-    return { x: base.x + own.x, y: base.y + own.y, depth: base.depth + 1 };
-  };
-  const boxes = new Map(nodes.map((n) => { const [w, h] = SHAPE_SIZE[n.kind] ?? SHAPE_SIZE.box; return [n.id, { ...place(n), w: num(n.width, w), h: num(n.height, h) }]; }));
-
-  const obstacles = nodes.filter((n) => !CONTAINERS.has(n.kind)).map((n) => boxes.get(n.id));
+  const boxes = boxesOf(nodes);
+  const obstacles = obstaclesOf(nodes, boxes);
   const lines = [], labels = [];
   for (const e of list(board.edges)) {
     const a = boxes.get(e.from), b = boxes.get(e.to);

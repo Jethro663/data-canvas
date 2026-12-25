@@ -37,21 +37,46 @@ export async function renameFile(from, to) {
   }
 }
 
-export async function atomicWrite(file, data) {
+export function atomicWrite(file, data) {
+  return replaceFile(file, async (tmp) => {
+    const handle = await fs.open(tmp, "w");
+    try {
+      await handle.writeFile(data);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+  });
+}
+
+/** Let `make` create a temporary file next to `file`, then rename it into place. */
+export async function replaceFile(file, make) {
   await fs.mkdir(path.dirname(file), { recursive: true });
-  const tmp = path.join(path.dirname(file), `.${path.basename(file)}.jdc-tmp-${randomBytes(4).toString("hex")}`);
-  const handle = await fs.open(tmp, "w");
+  // Only the start of the name: the added part must not make a long name too long.
+  const tmp = path.join(path.dirname(file), `.${[...path.basename(file)].slice(0, 40).join("")}.jdc-tmp-${randomBytes(4).toString("hex")}`);
   try {
-    await handle.writeFile(data);
-    await handle.sync();
+    await make(tmp);
+    await renameFile(tmp, file);
   } finally {
-    await handle.close();
+    // Still there after an error, or when both names already meant the same file (a hard link).
+    await fs.rm(tmp, { force: true }).catch(() => {});
   }
-  try { await renameFile(tmp, file); } catch (err) { await fs.rm(tmp, { force: true }).catch(() => {}); throw err; }
 }
 
 export async function exists(p) {
   try { await fs.access(p); return true; } catch { return false; }
+}
+
+/**
+ * A file name of at most `max` bytes. A longer one is cut and gets a
+ * fingerprint of the whole name, so two long names stay different.
+ */
+export function shortName(name, max) {
+  const bytes = Buffer.from(name);
+  if (bytes.length <= max) return name;
+  let end = max - 17;
+  while ((bytes[end] & 0xc0) === 0x80) end--; // not in the middle of a character
+  return `${bytes.subarray(0, end).toString("utf8")}-${revisionOf(bytes)}`;
 }
 
 /** Remove a leading byte-order mark. Some Windows editors and PowerShell add one; JSON.parse refuses it. */

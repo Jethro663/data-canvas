@@ -38,21 +38,31 @@ use std::sync::atomic::{self, AtomicUsize};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration, Instant};
+use std::io::{self, ErrorKind, Write};
 use std::{fs, thread};
 
 // Settings a developer may want to change.
 
 /// Folders never looked into: dependencies, version control, build output, J-D-C's own data.
 const IGNORED_DIRS: &[&str] = &[".git", ".hg", ".svn", "node_modules", ".jdc", "dist", "build", "vendor", ".venv", "venv", "target", "__pycache__", ".next", ".cache"];
+/// Files listed that are not part of the canvas, such as code. Documents, boards
+/// and ERDs do not count, so that a large codebase never hides them.
 const MAX_FILES: usize = 20_000;
+/// Stop looking after this many files of any kind: someone opened a whole disk.
+const MAX_WALK: usize = 200_000;
 /// Larger text files are listed, but not indexed.
 const MAX_INDEX_BYTES: u64 = 2 * 1024 * 1024;
+/// Old versions kept per file: the newest ones, and before those one per hour of
+/// work, up to the limit. Boards save every few seconds, so keeping only the
+/// newest would lose yesterday's version within minutes.
+const HISTORY_NEWEST: usize = 20;
+const HISTORY_LIMIT: usize = 100;
+/// Longest name, in bytes, of a file or folder made from another name. File systems allow 255.
+const MAX_NAME: usize = 200;
 /// Longer code files are left out of packs and the impact check.
 const MAX_CODE_BYTES: u64 = 400 * 1024;
 /// Text of code sent to the page for one scan. A project with more is read in part, and the page says so.
 const MAX_SCAN_BYTES: u64 = 60 * 1024 * 1024;
-/// Old versions kept per file.
-const HISTORY_LIMIT: usize = 40;
 /// How long a file must be quiet before an outside change is read.
 const SETTLE: Duration = Duration::from_millis(150);
 /// How often to look for changes where the system cannot report them.
@@ -204,6 +214,8 @@ pub struct Entry {
     pub path: String,
     pub kind_of_file: &'static str,
     pub id: Option<String>,
+    /// The id in the file, when another file already uses it. `id` is then made from the path.
+    taken_id: Option<String>,
     pub title: String,
     pub rev: String,
     mtime: f64,
@@ -226,7 +238,7 @@ pub struct Entry {
 impl Entry {
     fn blank(rel: &str) -> Entry {
         Entry {
-            path: rel.into(), kind_of_file: item_type_of(rel), id: None, title: base_name(rel).into(), rev: String::new(), mtime: 0.0, size: 0,
+            path: rel.into(), kind_of_file: item_type_of(rel), id: None, taken_id: None, title: base_name(rel).into(), rev: String::new(), mtime: 0.0, size: 0,
             kind: None, status: None, tags: Vec::new(), refs: Vec::new(), errors: Vec::new(), problems: Vec::new(), criteria: (0, 0), haystack: String::new(), bytes: None, fingerprint: OnceLock::new(),
         }
     }
@@ -471,6 +483,8 @@ pub struct Workspace {
     /// so it is done once, and again only after files came or went.
     order: OnceLock<Vec<usize>>,
     by_id: HashMap<String, String>,
+    /// Files whose id another file uses (`taken_id`).
+    clashes: BTreeSet<String>,
     dirs: BTreeSet<String>,
     links: Vec<Value>,
     truncated: bool,
@@ -489,7 +503,7 @@ impl Workspace {
         if !root.is_dir() {
             return Err(err("NOT_FOUND", format!("Folder not found: {}", root.display())));
         }
-        let mut ws = Workspace { root, index: IndexMap::new(), order: OnceLock::new(), by_id: HashMap::new(), dirs: BTreeSet::new(), links: Vec::new(), truncated: false, emit, watcher: None, watch_error: None, fallback_root: None };
+        let mut ws = Workspace { root, index: IndexMap::new(), order: OnceLock::new(), by_id: HashMap::new(), clashes: BTreeSet::new(), dirs: BTreeSet::new(), links: Vec::new(), truncated: false, emit, watcher: None, watch_error: None, fallback_root: None };
         ws.refresh("");
         Ok(ws)
     }
@@ -519,6 +533,11 @@ impl Workspace {
     /// Content of a text file, None for binary and very large files.
     pub fn bytes(&self, rel: &str) -> Option<&[u8]> {
         self.index.get(rel)?.bytes.as_deref()
+    }
+
+    /// Content of a file that is valid text, None for everything else.
+    pub fn text(&self, rel: &str) -> Option<&str> {
+        std::str::from_utf8(self.bytes(rel)?).ok()
     }
 
     pub fn id_and_title(&self, rel: &str) -> (Option<&str>, &str) {
@@ -563,6 +582,7 @@ impl Workspace {
     /// All files and folders below `start` on disk, in name order.
     fn walk(&mut self, start: &str) -> (Vec<String>, Vec<String>) {
         let (mut files, mut dirs) = (Vec::new(), Vec::new());
+        let (mut looked, mut other) = (0, 0);
         let mut todo = vec![start.to_string()];
         while let Some(dir) = todo.pop() {
             self.watch_dir(&dir); // before reading it, so nothing added meanwhile is missed
@@ -576,10 +596,20 @@ impl Workspace {
                 if kind.is_dir() && !IGNORED_DIRS.contains(&name.as_str()) {
                     dirs.push(rel.clone());
                     below.push(rel);
-                } else if kind.is_file() && !TMP_FILE.is_match(&name) {
-                    if files.len() >= MAX_FILES {
+                } else if kind.is_file() && TMP_FILE.is_match(&name) {
+                    remove_old_temp(&join(&self.root, &rel));
+                } else if kind.is_file() {
+                    if looked >= MAX_WALK {
                         self.truncated = true;
                         return (files, dirs);
+                    }
+                    looked += 1;
+                    if item_type_of(&rel) == "file" {
+                        if other >= MAX_FILES {
+                            self.truncated = true;
+                            continue;
+                        }
+                        other += 1;
                     }
                     files.push(rel);
                 }
@@ -591,8 +621,8 @@ impl Workspace {
 
     /// Make the index match the disk below the folder `start` ("" for all).
     /// Files with the same time and size are not read again.
-    /// Returns the paths that were removed, changed and added.
-    fn refresh(&mut self, start: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
+    /// Returns what was removed, and the paths that were changed and added.
+    fn refresh(&mut self, start: &str) -> (Vec<Entry>, Vec<String>, Vec<String>) {
         if start.is_empty() {
             self.truncated = false;
         }
@@ -604,10 +634,8 @@ impl Workspace {
             self.dirs.insert(start.into());
         }
         let on_disk: HashSet<&str> = files.iter().map(String::as_str).collect();
-        let removed: Vec<String> = self.index.keys().filter(|p| below(p) && !on_disk.contains(p.as_str())).cloned().collect();
-        for p in &removed {
-            self.forget(p);
-        }
+        let gone: Vec<String> = self.index.keys().filter(|p| below(p) && !on_disk.contains(p.as_str())).cloned().collect();
+        let removed: Vec<Entry> = gone.iter().filter_map(|p| self.forget(p)).collect();
         let stale: Vec<String> = files
             .iter()
             .filter(|p| self.index.get(*p).is_none_or(|e| fs::metadata(join(&self.root, p)).map_or(true, |m| mtime_ms(&m) != e.mtime || m.len() != e.size)))
@@ -693,10 +721,11 @@ impl Workspace {
                 return;
             }
         };
-        let mut new_tree = false;
+        let (mut new_tree, mut gone) = (false, Vec::new());
         for rel in paths {
-            new_tree |= self.outside_path(&rel);
+            new_tree |= self.outside_path(&rel, &mut gone);
         }
+        self.keep_deleted(gone);
         if new_tree {
             self.emit_tree();
         }
@@ -711,35 +740,57 @@ impl Workspace {
         (self.emit)(event);
     }
 
+    /// Look at one file before changing it: another program may have written it
+    /// a moment ago, and building on the old content would undo that.
+    fn catch_up(&mut self, rel: &str) {
+        self.outside_change(Outside::Changed(vec![rel.into()]));
+    }
+
+    /// Another program deleted these files. The index still had their content, so
+    /// put it in the trash. A file that was only moved is not deleted. Other kinds
+    /// of files, such as source code, are left to Git.
+    fn keep_deleted(&self, gone: Vec<Entry>) {
+        let moved = |e: &Entry| self.index.values().any(|o| o.rev == e.rev) || e.id.as_ref().is_some_and(|id| self.by_id.contains_key(id));
+        for e in gone {
+            let Some(bytes) = e.bytes.as_ref().filter(|b| e.kind_of_file != "file" && !b.is_empty()) else { continue };
+            // A folder that cannot be read right now, or an unplugged drive, is not a deletion.
+            let missing = |p: &Path| fs::symlink_metadata(p).is_err_and(|e| e.kind() == ErrorKind::NotFound);
+            if self.root.is_dir() && missing(&join(&self.root, &e.path)) && !moved(&e) {
+                let _ = self.to_trash(&e.path, e.id.as_deref(), "outside", |file| fs::write(file, bytes));
+            }
+        }
+    }
+
     /// Look at one path again. Returns true when files or folders were added or removed.
-    fn outside_path(&mut self, rel: &str) -> bool {
+    /// Files that are no longer there are added to `gone`.
+    fn outside_path(&mut self, rel: &str, gone: &mut Vec<Entry>) -> bool {
         if !rel.is_empty() && is_ignored(rel) {
             return false;
         }
         let meta = fs::symlink_metadata(join(&self.root, rel)).ok().filter(|_| self.spelled_so(rel));
         if meta.as_ref().is_some_and(fs::Metadata::is_dir) {
             let dirs = self.dirs.clone();
-            let ids: HashMap<String, Option<String>> = self.index.values().map(|e| (e.path.clone(), e.id.clone())).collect();
             let (removed, changed, added) = self.refresh(rel);
-            for p in &removed {
-                self.announce("removed", p, ids[p].as_deref(), "outside");
+            for e in &removed {
+                self.announce("removed", &e.path, e.id.as_deref(), "outside");
             }
             for p in &changed {
                 self.announce("changed", p, self.index[p].id.as_deref(), "outside");
             }
-            return !removed.is_empty() || !added.is_empty() || dirs != self.dirs;
+            let new_tree = !removed.is_empty() || !added.is_empty() || dirs != self.dirs;
+            gone.extend(removed);
+            return new_tree;
         }
         if meta.is_none() {
             let below = format!("{rel}/");
-            let gone: Vec<String> = self.index.keys().filter(|p| *p == rel || p.starts_with(&below)).cloned().collect();
+            let paths: Vec<String> = self.index.keys().filter(|p| *p == rel || p.starts_with(&below)).cloned().collect();
             let dirs = self.dirs.len();
             self.dirs.retain(|d| d != rel && !d.starts_with(&below));
-            for p in &gone {
-                let id = self.index[p].id.clone();
-                self.forget(p);
-                self.announce("removed", p, id.as_deref(), "outside");
+            for e in paths.iter().filter_map(|p| self.forget(p)).collect::<Vec<_>>() {
+                self.announce("removed", &e.path, e.id.as_deref(), "outside");
+                gone.push(e);
             }
-            return !gone.is_empty() || dirs != self.dirs.len();
+            return !paths.is_empty() || dirs != self.dirs.len();
         }
         let Some(e) = Entry::read(&self.root, rel) else { return false };
         let old = self.index.get(rel).map(|old| old.rev.clone());
@@ -783,30 +834,50 @@ impl Workspace {
 
     // ---------------------------------------------------------------- index
 
-    fn forget(&mut self, rel: &str) {
+    fn forget(&mut self, rel: &str) -> Option<Entry> {
         self.order = OnceLock::new();
-        if let Some(e) = self.index.shift_remove(rel)
-            && let Some(id) = &e.id
-            && self.by_id.get(id).is_some_and(|p| p == rel)
-        {
-            self.by_id.remove(id);
-        }
+        self.clashes.remove(rel);
         if rel == "links.json" {
             self.links.clear();
         }
+        let e = self.index.shift_remove(rel)?;
+        if let Some(id) = &e.id {
+            self.release_id(id, rel);
+        }
+        Some(e)
+    }
+
+    /// `rel` no longer uses this id. If another file was waiting for it, that one gets it now.
+    fn release_id(&mut self, id: &str, rel: &str) {
+        if self.by_id.get(id).is_none_or(|p| p != rel) {
+            return;
+        }
+        self.by_id.remove(id);
+        let heir = self.clashes.iter().find(|p| self.index.get(*p).is_some_and(|e| e.taken_id.as_deref() == Some(id))).cloned();
+        let Some(e) = heir.as_ref().and_then(|p| self.index.get_mut(p)) else { return };
+        self.by_id.remove(&format!("path:{}", e.path));
+        self.by_id.insert(id.into(), e.path.clone());
+        self.clashes.remove(&e.path);
+        e.id = e.taken_id.take();
+        e.problems.retain(|p| !text(p, "message").starts_with(&format!("Id \"{id}\" is also used by ")));
     }
 
     fn remember(&mut self, mut e: Entry) {
         let rel = e.path.clone();
-        if let Some(old) = self.index.get(&rel).and_then(|o| o.id.as_ref())
-            && self.by_id.get(old) == Some(&rel)
-        {
-            self.by_id.remove(old);
+        self.clashes.remove(&rel);
+        if let Some(old) = self.index.get(&rel).and_then(|o| o.id.clone()) {
+            if e.id.as_ref() == Some(&old) {
+                self.by_id.remove(&old); // taken again below
+            } else {
+                self.release_id(&old, &rel);
+            }
         }
         if let Some(id) = e.id.clone() {
             if let Some(other) = self.by_id.get(&id).filter(|p| **p != rel) {
                 e.problems.push(json!({ "severity": "error", "message": format!("Id \"{id}\" is also used by {other}. Give one of them a new id.") }));
                 e.id = Some(format!("path:{rel}"));
+                e.taken_id = Some(id.clone());
+                self.clashes.insert(rel.clone());
             }
             self.by_id.insert(e.id.clone().unwrap_or(id), rel.clone());
         }
@@ -1059,17 +1130,15 @@ impl Workspace {
         let rel = self.resolve(id_or_path)?.path.clone();
         // Another program may have saved the file a moment ago. Take that in
         // first, so the content and the revision returned here belong together.
-        if self.outside_path(&rel) {
-            self.emit_tree();
-        }
+        self.catch_up(&rel);
         let e = self.index.get(&rel).ok_or_else(|| err("NOT_FOUND", format!("\"{rel}\" no longer exists.")))?;
         let mut out = e.public(&pins::stale_ids(self));
         out.insert("problems".into(), json!(e.problems));
-        if let Some(bytes) = &e.bytes {
-            let content = String::from_utf8_lossy(bytes);
+        // Text in another encoding counts as binary: showing it as UTF-8 and saving that would damage it.
+        if let Some(content) = e.bytes.as_deref().and_then(|b| std::str::from_utf8(b).ok()) {
             out.insert("content".into(), json!(content));
             if matches!(e.kind_of_file, "doc" | "timeline") {
-                let (fm, body) = frontmatter::split(&content);
+                let (fm, body) = frontmatter::split(content);
                 out.insert("frontmatter".into(), Value::Object(frontmatter::parse(fm)));
                 out.insert("body".into(), json!(body));
             } else if let Some(data) = e.data() {
@@ -1259,7 +1328,15 @@ impl Workspace {
         if actor != "timeline" {
             refuse_entry(&rel)?;
         }
-        let current = fs::read(&abs).ok();
+        let current = match fs::read(&abs) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                self.refuse_hidden(parent_of(&rel))?;
+                None
+            }
+            // Without the old bytes there is nothing for the history, so do not overwrite them.
+            Err(_) => return Err(err("IO_ERROR", format!("\"{rel}\" is there but cannot be read, so it was not replaced."))),
+        };
         if let Some(want) = if_revision {
             let Some(current) = &current else { return Err(err("NOT_FOUND", format!("\"{rel}\" no longer exists."))) };
             let now = revision_of(current);
@@ -1288,6 +1365,14 @@ impl Workspace {
         Ok(rel)
     }
 
+    /// Refuse a new folder that the app would never show.
+    fn refuse_hidden(&self, dir: &str) -> Result<()> {
+        match dir.split('/').find(|p| IGNORED_DIRS.contains(p)) {
+            Some(name) => Err(invalid(format!("J-D-C does not show folders named \"{name}\", so nothing can be put there. Choose another name."))),
+            None => Ok(()),
+        }
+    }
+
     /// `write_raw` for the API: returns the item's public fields.
     pub fn write_file(&mut self, rel: &str, bytes: &[u8], actor: &str, if_revision: Option<&str>) -> Result<Value> {
         let rel = self.write_raw(rel, bytes, actor, if_revision)?;
@@ -1297,34 +1382,31 @@ impl Workspace {
     fn save_history(&self, rel: &str, bytes: &[u8], actor: &str) -> Result<()> {
         let dir = self.root.join(".jdc").join(history_folder(rel));
         fs::create_dir_all(&dir)?;
-        let ext = Some(ext_name(rel)).filter(|e| !e.is_empty()).unwrap_or(".txt");
-        fs::write(dir.join(format!("{}__{}__{actor}{ext}", file_stamp(), revision_of(bytes))), bytes)?;
-        let names = names_in(&dir);
-        for old in &names[..names.len().saturating_sub(HISTORY_LIMIT)] {
+        let ext = Some(ext_name(rel)).filter(|e| !e.is_empty() && e.len() <= 20).unwrap_or(".txt");
+        // In one step, so that a full disk or a crash leaves no half version that could be restored later.
+        replace_file(&dir.join(format!("{}__{}__{actor}{ext}", file_stamp(), revision_of(bytes))), |tmp| fs::write(tmp, bytes))?;
+        for old in outdated(&names_in(&dir)) {
             let _ = fs::remove_file(dir.join(old));
         }
         Ok(())
     }
 
     /// Old versions follow a moved file. If the new path already has some, both are kept.
-    fn move_history(&self, from: &str, to: &str, is_dir: bool) -> Result<()> {
-        let base = self.root.join(".jdc").join("history");
-        let (from, to) = (from.replace('/', "__"), to.replace('/', "__"));
-        for name in names_in(&base) {
-            let Some(rest) = name.strip_prefix(&from).filter(|r| if is_dir { r.starts_with("__") } else { r.is_empty() }) else { continue };
-            let (source, target) = (base.join(&name), base.join(format!("{to}{rest}")));
-            // When only the case changes, Windows and macOS see one folder under
-            // both names. Merging and removing the old one would delete the history.
-            if !target.exists() || same_file::is_same_file(&source, &target)? {
-                rename_file(&source, &target)?;
-                continue;
-            }
-            for f in names_in(&source) {
-                rename_file(&source.join(&f), &target.join(&f))?;
-            }
-            fs::remove_dir_all(&source)?;
+    fn move_history(&self, from: &str, to: &str) -> Result<()> {
+        let base = self.root.join(".jdc");
+        let (source, target) = (base.join(history_folder(from)), base.join(history_folder(to)));
+        if !source.exists() {
+            return Ok(());
         }
-        Ok(())
+        // When only the case changes, Windows and macOS see one folder under
+        // both names. Merging and removing the old one would delete the history.
+        if !target.exists() || same_file::is_same_file(&source, &target)? {
+            return Ok(rename_file(&source, &target)?);
+        }
+        for f in names_in(&source) {
+            rename_file(&source.join(&f), &target.join(&f))?;
+        }
+        Ok(fs::remove_dir_all(&source)?)
     }
 
     pub fn unique_path(&self, dir: &str, stem: &str, ext: &str) -> String {
@@ -1396,8 +1478,10 @@ impl Workspace {
     /// Replace an item's content with { content } (text), { data } (JSON), or
     /// for documents change only the frontmatter keys in { meta }.
     pub fn update_item(&mut self, id_or_path: &str, body: &Value, actor: &str) -> Result<Value> {
-        let e = self.resolve(id_or_path)?;
-        let (rel, kind) = (e.path.clone(), e.kind_of_file);
+        let rel = self.resolve(id_or_path)?.path.clone();
+        self.catch_up(&rel);
+        let e = self.resolve(&rel)?;
+        let kind = e.kind_of_file;
         if e.errors.iter().any(|m| m.contains("newer than this app")) {
             return Err(err("UNSUPPORTED_VERSION", format!("\"{rel}\" uses a newer format; update J-D-C before saving it.")));
         }
@@ -1405,7 +1489,7 @@ impl Workspace {
         let bytes = if matches!(kind, "doc" | "file") {
             let mut text = match content {
                 Some(c) => c,
-                None => String::from_utf8_lossy(&fs::read(join(&self.root, &rel))?).into_owned(),
+                None => String::from_utf8(fs::read(join(&self.root, &rel))?).map_err(|_| err("INVALID_FILE", format!("\"{rel}\" is not UTF-8 text, so changing it here would damage it.")))?,
             };
             if let Some(meta) = body["meta"].as_object().filter(|_| kind == "doc") {
                 if actor != "ui" {
@@ -1449,8 +1533,10 @@ impl Workspace {
     ///   { op: "update", collection, id, set }  null removes a key
     ///   { op: "remove", collection, id }     what pointed at it goes too
     pub fn patch_item(&mut self, id_or_path: &str, body: &Value, actor: &str) -> Result<Value> {
-        let e = self.resolve(id_or_path)?;
-        let (rel, kind) = (e.path.clone(), e.kind_of_file);
+        let rel = self.resolve(id_or_path)?.path.clone();
+        self.catch_up(&rel);
+        let e = self.resolve(&rel)?;
+        let kind = e.kind_of_file;
         if !matches!(kind, "board" | "erd") {
             return Err(invalid("Patch operations work on boards and ERDs. For documents use update with content or meta."));
         }
@@ -1477,8 +1563,13 @@ impl Workspace {
         Ok(json!({ "item": self.read_item(&rel)?, "created": created }))
     }
 
-    /// Move a file to the trash. Refuses while other items point at it, unless forced.
+    /// Move a file or folder to the trash. Refuses while other items point at it, unless forced.
     pub fn delete_item(&mut self, id_or_path: &str, if_revision: Option<&str>, force: bool, actor: &str) -> Result<Value> {
+        let folder = id_or_path.replace('\\', "/");
+        let folder = folder.trim_matches('/');
+        if self.dirs.contains(folder) && self.resolve(id_or_path).is_err() {
+            return self.delete_folder(folder, force, actor);
+        }
         let e = self.resolve(id_or_path)?;
         let (rel, id) = (e.path.clone(), e.id.clone());
         if let Some(want) = if_revision.filter(|r| *r != e.rev) {
@@ -1489,28 +1580,68 @@ impl Workspace {
         }
         refuse_entry(&rel)?;
         if let Some(id) = id.as_deref().filter(|_| !force) {
-            let incoming = self.links_for(id)["incoming"].take();
-            let count = incoming.as_array().map_or(0, Vec::len);
-            if count > 0 {
-                return Err(err("BROKEN_REFERENCE", format!("{count} item(s) point to \"{}\". Remove those links first, or pass force to delete anyway.", e.title)).with("incoming", incoming));
-            }
+            refuse_pointed_at(&e.title, list(&self.links_for(id), "incoming"))?;
         }
-        let trash = self.root.join(".jdc").join("trash");
-        fs::create_dir_all(&trash)?;
-        let name = format!("{}__{}", file_stamp(), base_name(&rel));
-        rename_file(&join(&self.root, &rel), &trash.join(&name))?;
-        let note = json!({ "originalPath": rel, "id": id, "deletedAt": iso_now(), "actor": actor });
-        fs::write(trash.join(format!("{name}.jdc-trash.json")), file_json(&note))?;
+        let source = join(&self.root, &rel);
+        let name = self.to_trash(&rel, id.as_deref(), actor, |file| rename_file(&source, file))?;
         self.forget(&rel);
         self.announce("removed", &rel, id.as_deref(), actor);
         self.emit_tree();
         Ok(json!({ "trashed": name, "path": rel }))
     }
 
+    /// The folder goes to the trash as a whole, with anything in it that the app does not list.
+    fn delete_folder(&mut self, rel: &str, force: bool, actor: &str) -> Result<Value> {
+        let below = format!("{rel}/");
+        let inside: Vec<(String, Option<String>)> = self.index.values().filter(|e| e.path.starts_with(&below)).map(|e| (e.path.clone(), e.id.clone())).collect();
+        for (path, _) in &inside {
+            refuse_entry(path)?;
+        }
+        if !force {
+            let ids: BTreeSet<&str> = inside.iter().filter_map(|(_, id)| id.as_deref()).collect();
+            let from_outside = |l: &Value| !ids.contains(text(l, "from"));
+            let incoming: Vec<Value> = ids.iter().flat_map(|id| list(&self.links_for(id), "incoming").iter().filter(|l| from_outside(l)).cloned().collect::<Vec<_>>()).collect();
+            refuse_pointed_at(rel, &incoming)?;
+        }
+        let source = join(&self.root, rel);
+        let name = self.to_trash(rel, None, actor, |target| rename_file(&source, target))?;
+        self.dirs.retain(|d| d != rel && !d.starts_with(&below));
+        for (path, id) in &inside {
+            self.forget(path);
+            self.announce("removed", path, id.as_deref(), actor);
+        }
+        self.emit_tree();
+        Ok(json!({ "trashed": name, "path": rel }))
+    }
+
+    /// Put something in the trash: `put` gets the path to create there. The note
+    /// about it is written first, so a crash in between cannot leave a deleted
+    /// file that the Trash panel does not know. Returns its name in the trash.
+    fn to_trash(&self, rel: &str, id: Option<&str>, actor: &str, put: impl FnOnce(&Path) -> io::Result<()>) -> Result<String> {
+        let trash = self.root.join(".jdc").join("trash");
+        fs::create_dir_all(&trash)?;
+        let note = json!({ "originalPath": rel, "id": id, "deletedAt": iso_now(), "actor": actor });
+        let (stamp, base) = (file_stamp(), short_name(base_name(rel), MAX_NAME));
+        // Files with the same name can be deleted in the same millisecond, and must not replace each other.
+        for n in 1.. {
+            let name = if n == 1 { format!("{stamp}__{base}") } else { format!("{stamp}-{n}__{base}") };
+            let note_file = trash.join(format!("{name}.jdc-trash.json"));
+            let mut file = match fs::File::create_new(&note_file) {
+                Ok(f) => f,
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.into()),
+            };
+            let done = file.write_all(&file_json(&note)).and_then(|()| put(&trash.join(&name)));
+            done.inspect_err(|_| drop(fs::remove_file(&note_file)))?;
+            return Ok(name);
+        }
+        unreachable!("some number is free")
+    }
+
     /// Files in a folder of `.jdc`, newest first (their names start with the time).
     fn kept(&self, folder: &Path) -> Vec<(PathBuf, String)> {
         let dirs = std::iter::once(&self.root).chain(&self.fallback_root).map(|r| r.join(".jdc").join(folder));
-        let mut out: Vec<_> = dirs.flat_map(|dir| names_in(&dir).into_iter().map(move |name| (dir.clone(), name))).collect();
+        let mut out: Vec<_> = dirs.flat_map(|dir| names_in(&dir).into_iter().filter(|name| !name.contains(".jdc-tmp-")).map(move |name| (dir.clone(), name))).collect();
         out.sort_by(|a, b| b.1.cmp(&a.1));
         out
     }
@@ -1518,7 +1649,7 @@ impl Workspace {
     pub fn list_trash(&self) -> Value {
         let mut out = Vec::new();
         for (dir, file) in self.kept(Path::new("trash")) {
-            let Some(name) = file.strip_suffix(".jdc-trash.json") else { continue };
+            let Some(name) = file.strip_suffix(".jdc-trash.json").filter(|name| dir.join(name).exists()) else { continue };
             let mut item = Map::from_iter([("name".to_string(), json!(name))]);
             if let Some(Value::Object(note)) = fs::read(dir.join(file)).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
                 item.extend(note);
@@ -1542,6 +1673,20 @@ impl Workspace {
             let base = base_name(&target);
             let ext = ITEM_EXT.find(base).map_or("", |m| m.as_str());
             target = self.unique_path(parent_of(&target), &format!("{}-restored", &base[..base.len() - ext.len()]), ext);
+        }
+        if file.is_dir() {
+            if dir != own {
+                return Err(invalid("Only the person can restore a folder, in the app."));
+            }
+            let abs = join(&self.root, &target);
+            fs::create_dir_all(abs.parent().unwrap_or(&self.root))?;
+            rename_file(&file, &abs)?;
+            let _ = fs::remove_file(&note_file);
+            for rel in self.refresh("").2 {
+                self.announce("changed", &rel, self.index[&rel].id.as_deref(), actor);
+            }
+            self.emit_tree();
+            return Ok(json!({ "restored": target }));
         }
         let bytes = fs::read(&file)?;
         self.write_raw(&target, &bytes, actor, None)?;
@@ -1567,6 +1712,11 @@ impl Workspace {
             return Err(err("ALREADY_EXISTS", format!("\"{to}\" already exists.")));
         }
         let (from, to) = (to_rel(&self.root, &from_abs), to_rel(&self.root, &to_abs));
+        if matches!(from.as_str(), "jdc.json" | "links.json") {
+            return Err(err("PERMISSION_DENIED", format!("{from} is required by the workspace.")));
+        }
+        let is_dir = from_abs.is_dir();
+        self.refuse_hidden(if is_dir { &to } else { parent_of(&to) })?;
         refuse_entry(&to)?;
         for rel in self.index.keys().filter(|rel| rel.strip_prefix(from.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('/'))) {
             refuse_entry(rel)?;
@@ -1574,9 +1724,16 @@ impl Workspace {
         if let Some(dir) = to_abs.parent() {
             fs::create_dir_all(dir)?;
         }
-        let is_dir = from_abs.is_dir();
+        let below = format!("{from}/");
+        let inside: Vec<String> = self.index.keys().filter_map(|p| p.strip_prefix(&below)).map(String::from).collect();
         rename_file(&from_abs, &to_abs)?;
-        self.move_history(&from, &to, is_dir)?;
+        if is_dir {
+            for rest in inside {
+                self.move_history(&format!("{from}/{rest}"), &format!("{to}/{rest}"))?;
+            }
+        } else {
+            self.move_history(&from, &to)?;
+        }
         self.refresh("");
         (self.emit)(json!({ "type": "moved", "from": from, "to": to, "actor": actor }));
         self.emit_tree();
@@ -1585,6 +1742,7 @@ impl Workspace {
 
     pub fn mkdir(&mut self, rel: &str) -> Result<Value> {
         let abs = safe_resolve(&self.root, rel)?;
+        self.refuse_hidden(&to_rel(&self.root, &abs))?;
         fs::create_dir_all(&abs)?;
         let rel = to_rel(&self.root, &abs);
         if !rel.is_empty() {
@@ -1604,6 +1762,7 @@ impl Workspace {
 
     /// Change links.json: `edit` gets the list of links and returns the answer for the caller.
     fn save_links(&mut self, actor: &str, edit: impl FnOnce(&mut Vec<Value>) -> Result<Value>) -> Result<Value> {
+        self.catch_up("links.json");
         let entry = self.index.get("links.json");
         let rev = entry.map(|e| e.rev.clone());
         let mut doc = entry.and_then(Entry::data).filter(|d| d["links"].is_array()).unwrap_or_else(|| json!({ "formatVersion": FORMAT_VERSION, "links": [] }));
@@ -1681,7 +1840,35 @@ impl Workspace {
 
 /// Folder in `.jdc` holding the old versions of a file. "/" in its path becomes "__".
 fn history_folder(rel: &str) -> PathBuf {
-    Path::new("history").join(rel.replace('/', "__"))
+    Path::new("history").join(short_name(&rel.replace('/', "__"), MAX_NAME))
+}
+
+/// Which old versions to drop (see HISTORY_NEWEST). `names` start with the time and are sorted.
+fn outdated(names: &[String]) -> Vec<&String> {
+    let older = &names[..names.len().saturating_sub(HISTORY_NEWEST)];
+    let hour = |n: &str| n.get(..13).map(String::from); // 2026-12-25T10
+    let (mut keep, mut drop) = (Vec::new(), Vec::new());
+    for (i, name) in older.iter().enumerate() {
+        // The first of an hour is what the file was before that hour's work.
+        if i > 0 && hour(&older[i - 1]) == hour(name) { drop.push(name) } else { keep.push(name) }
+    }
+    drop.extend(&keep[..keep.len().saturating_sub(HISTORY_LIMIT - HISTORY_NEWEST)]);
+    drop
+}
+
+fn refuse_pointed_at(what: &str, incoming: &[Value]) -> Result<()> {
+    if incoming.is_empty() {
+        return Ok(());
+    }
+    Err(err("BROKEN_REFERENCE", format!("{} item(s) point to \"{what}\". Remove those links first, or pass force to delete anyway.", incoming.len())).with("incoming", incoming))
+}
+
+/// A crash in the middle of a save leaves its temporary file. The file it was for is whole, so remove it.
+fn remove_old_temp(file: &Path) {
+    let age = fs::metadata(file).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+    if age.is_some_and(|a| a > Duration::from_secs(3600)) {
+        let _ = fs::remove_file(file);
+    }
 }
 
 /// Names in a folder, sorted; empty when it does not exist.
@@ -1737,6 +1924,8 @@ fn settle_changes(rx: &Receiver<Signal>, root: &Path, mut polling: bool, handler
             }
             Err(RecvTimeoutError::Timeout) => {
                 let now = Instant::now();
+                // Take what is almost due as well, so the two halves of a move arrive together.
+                let now = now + SETTLE / 3;
                 let mut due: Vec<String> = waiting.iter().filter(|(_, t)| **t <= now).map(|(p, _)| p.clone()).collect();
                 due.sort();
                 waiting.retain(|_, t| *t > now);
@@ -1890,6 +2079,18 @@ mod tests {
     fn search_text_keeps_hyphens_inside_words() {
         assert_eq!(markdown_text("# A server-side `user_id` -- [link](x.md) a--b").trim(), "A server-side  user_id    link a  b");
         assert_eq!(markdown_text("```sql\nselect 1\n```"), " \nselect 1\n ");
+    }
+
+    #[test]
+    fn history_reaches_back_beyond_an_hour_of_autosaves() {
+        let name = |h: usize, m: usize| format!("2026-12-25T{h:02}-{m:02}-00-000Z__rev__ui.md");
+        let names: Vec<String> = [name(1, 5)].into_iter().chain((0..60).map(|m| name(9, m))).collect();
+        let drop = outdated(&names);
+        let kept: Vec<&String> = names.iter().filter(|n| !drop.contains(n)).collect();
+        assert_eq!(kept.len(), 22);
+        assert_eq!(kept[..3], [&name(1, 5), &name(9, 0), &name(9, 40)]);
+        let hourly: Vec<String> = (0..300).map(|i| format!("2026-12-{:02}T{:02}-00", i / 24 + 1, i % 24)).collect();
+        assert_eq!(hourly.len() - outdated(&hourly).len(), HISTORY_LIMIT);
     }
 
     #[test]

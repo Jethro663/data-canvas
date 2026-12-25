@@ -14,14 +14,18 @@
  *   NODE_W / NODE_H  the size the view draws an item card at (keep in step with .gnode in index.css).
  *   SPACING          the preferred distance between linked items, in pixels.
  *   ITERATIONS       more steps give a calmer layout but cost time; the cost
- *                    grows with the square of the item count, so it is capped
- *                    for large workspaces.
+ *                    grows with the square of the item count, so there are
+ *                    fewer in larger workspaces.
+ *   MANY             above this many linked items even that takes too long. They
+ *                    then go on a spiral around the most linked item, near the
+ *                    items they are linked to.
  */
 
 export const NODE_W = 190
 export const NODE_H = 48
 const SPACING = 200
 const ITERATIONS = 320
+export const MANY = 1000
 
 export interface XY { x: number; y: number }
 
@@ -52,7 +56,23 @@ export function layoutGraph(keys: string[], edges: [string, string][], previous:
   const pinned = active.map((k) => previous.has(k))
   const allPinned = n > 0 && pinned.every(Boolean)
 
-  if (n > 1 && !allPinned) {
+  if (n > MANY && !allPinned) {
+    const next: number[][] = active.map(() => [])
+    for (const [i, j] of pairs) { next[i].push(j); next[j].push(i) }
+    const placed = new Set<number>()
+    for (const start of [...next.keys()].sort((a, b) => next[b].length - next[a].length)) {
+      if (placed.has(start)) continue
+      placed.add(start)
+      const queue = [start]
+      for (const i of queue) for (const j of next[i]) if (!placed.has(j)) { placed.add(j); queue.push(j) }
+    }
+    // A sunflower: each item one golden angle further, so the spiral is filled evenly. Cards are wide, so stretch it.
+    let turn = 0
+    for (const i of placed) {
+      const r = 85 * Math.sqrt(turn), angle = turn++ * 2.399963
+      if (!pinned[i]) pos[i] = { x: Math.cos(angle) * r * 1.6, y: Math.sin(angle) * r }
+    }
+  } else if (n > 1 && !allPinned) {
     const k = SPACING
     const steps = Math.max(60, Math.min(ITERATIONS, Math.floor(4_000_000 / (n * n))))
     let temp = SPACING * 2
