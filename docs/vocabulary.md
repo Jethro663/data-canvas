@@ -1,6 +1,6 @@
 # Design vocabulary
 
-What these words mean in J-D-C. The file formats themselves are defined by the schemas in `server/schemas.mjs` and summarized in each workspace's `AGENTS.md`.
+What these words mean in J-D-C. The file formats themselves are defined by the schemas in `desktop/core/src/schemas.json` and summarized in each workspace's `AGENTS.md`.
 
 | Term | Meaning |
 | --- | --- |

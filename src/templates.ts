@@ -4,7 +4,7 @@
  * Document templates are plain Markdown bodies keyed by document type (the
  * frontmatter `type`). Edit the text here to change what "New requirement",
  * "New decision" etc. create. Board templates are lists of nodes/edges in the
- * board file format (see server/schemas.mjs).
+ * board file format (see desktop/core/src/schemas.json).
  */
 
 export const DOC_TEMPLATES: Record<string, { label: string; body: (title: string) => string }> = {

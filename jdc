@@ -1,3 +1,9 @@
 #!/usr/bin/env sh
-# jdc CLI wrapper (Linux/macOS). Agents can call this file by its absolute path.
-exec node "$(dirname "$0")/bin/jdc.mjs" "$@"
+# jdc CLI wrapper (Linux/macOS). AGENTS.md files from before 2026-12-26 name this path.
+# The program itself is in bin/, which the start script fills.
+JDC="$(dirname "$0")/bin/jdc"
+if [ ! -x "$JDC" ]; then
+  echo '{"error":{"code":"APP_UNAVAILABLE","message":"Run start.sh once; it installs the jdc command."}}'
+  exit 2
+fi
+exec "$JDC" "$@"

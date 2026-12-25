@@ -4,7 +4,7 @@
 >
 > Status (2026-12-19): **version 0.1.0 is built and runs locally.** This plan describes what exists now and what is still to do. Each feature is marked **Built**, **Partial** or **Not yet**. "Built" means it exists and was exercised in a browser or by tests on Linux. It does not mean it was tested on every platform or audited for accessibility.
 >
-> The original Tauri + Rust plan is kept at [docs/archive/phase-0-tauri/original-product-plan.md](docs/archive/phase-0-tauri/original-product-plan.md). The main change: J-D-C is now a **local web app** (a Node service and a React UI in the browser) started by a script. Since 2026-12-25 there is also a desktop app, with the service rewritten in Rust and a Tauri window (section 5).
+> The original Tauri + Rust plan is kept at [docs/archive/phase-0-tauri/original-product-plan.md](docs/archive/phase-0-tauri/original-product-plan.md). The main change: J-D-C is now a **local web app** (a small service and a React UI in the browser) started by a script. Since 2026-12-25 there is also a desktop app, with the service rewritten in Rust and a Tauri window (section 5). Since then the browser version uses the same Rust service, and the first one, in Node, is gone.
 
 ## 1. Product outcome
 
@@ -155,7 +155,7 @@ The design and code are original. Third-party libraries are listed in section 5.
 | Agent edits that would add broken structure are refused (edge to a missing node, duplicate names, missing key targets) | Built | Edits from the app's own editors skip this so autosave never fails mid-edit |
 | Links, files, folders, trash, activity log, schemas through the CLI | Built | |
 | Agent access switch; CLI gets `ACCESS_DISABLED` when off | Built | In the Agents panel; on by default |
-| `AGENTS.md` written into new workspaces; never overwrites an existing one | Built | Text in `server/agents-guide.mjs` |
+| `AGENTS.md` written into new workspaces; never overwrites an existing one | Built | Text in `desktop/core/src/agents-guide.md` |
 | Copyable agent prompt and activity log (you / agent / outside) in the Agents panel | Built | |
 | Live notices when an agent changes something | Built | |
 | Review-first agent changes: hold, keep or reject each piece, send back with notes | Built | On by default, switch in the Agents panel. Direct file edits go around it |
@@ -182,19 +182,19 @@ The design and code are original. Third-party libraries are listed in section 5.
 
 ```text
 Person ──> browser UI (React) ──HTTP + live events──┐
-                                                     ├─> Node service (server/) ──> workspace folder
+                                                     ├─> Rust service (desktop/core/) ──> workspace folder
 Agent ───> jdc CLI ─────────────HTTP────────────────┘     ├─ index + search            Markdown + JSON + assets
                                                           ├─ schemas + checks
 Other editors ──────────> workspace files ── watcher ────>├─ revisions, history, trash
                                                           └─ live events to the UI
 ```
 
-- **Service:** plain Node (`node:http`, no framework), Node 20+. Binds to 127.0.0.1, checks the Host and Origin headers, and serves the built UI from `dist/`.
+- **Service:** Rust, in `desktop/core/`, one program without a window (`jdc-server`) for the browser version. Binds to 127.0.0.1, checks the Host and Origin headers, and serves the built UI from `dist/`.
 - **Tokens:** the UI gets its token from `/api/session` (refused for cross-site requests). The CLI reads a separate agent token from a runtime file in the system temp folder (`jdc-<user>/runtime.json`, readable only by the user; override with `JDC_RUNTIME_DIR`). Both are new on every run.
 - **Live updates:** server-sent events tell the UI about every change and who made it (`ui`, `agent`, `outside`, `app`).
 - **UI:** React 19, Vite, TypeScript. CodeMirror 6 for source editing, Tiptap 3 for Write mode, React Flow (`@xyflow/react`) for boards and ERDs, markdown-it (HTML disabled) for preview, html-to-image for PNG/SVG export.
-- **Start scripts:** `start.sh` / `start.bat` check Node, install packages if missing, build if `dist/` is missing (or with `--rebuild`), then start the service and open the browser.
-- **Desktop app:** `desktop/`, in Rust. `core/` is a second implementation of the service and of `jdc`, with the same files, checks and API; `app/` (Tauri 2) runs it and shows the same UI in one window, drawn by the system's browser engine. It bundles neither Chromium nor Node.js. The Node service stays the reference for the browser version; `desktop/conformance.mjs` runs both on the same requests and compares every answer and file.
+- **Start scripts:** `start.sh` / `start.bat` check Node, install packages if missing, build if `dist/` is missing (or with `--rebuild`), download the service if `bin/` does not hold the version that belongs to this source (or build it with Rust, `desktop/service.mjs`), then start it and open the browser.
+- **Desktop app:** `desktop/`, in Rust. `core/` is the service and `jdc`; `app/` (Tauri 2) runs it and shows the same UI in one window, drawn by the system's browser engine. It bundles neither Chromium nor Node.js.
 
 ### Responsibilities
 
@@ -224,7 +224,7 @@ my-project/
   .jdc/trash/           deleted files
 ```
 
-Documents can live anywhere in the folder; the type comes from the extension and frontmatter. Folders such as `.git`, `node_modules`, `dist` and `vendor` are ignored. Limits: 20,000 files; files over 2 MB are listed but not indexed. These are constants at the top of `server/workspace.mjs`.
+Documents can live anywhere in the folder; the type comes from the extension and frontmatter. Folders such as `.git`, `node_modules`, `dist` and `vendor` are ignored. Limits: 20,000 files; files over 2 MB are listed but not indexed. These are constants at the top of `desktop/core/src/workspace.rs`.
 
 ### 6.2 Ownership and ids
 
@@ -249,7 +249,7 @@ Documents can live anywhere in the folder; the type comes from the extension and
 }
 ```
 
-The full schemas are in `server/schemas.mjs` and available with `jdc schema get <type>`. A complete example is in `examples/sample-design/`.
+The full schemas are in `desktop/core/src/schemas.json` and available with `jdc schema get <type>`. A complete example is in `examples/sample-design/`.
 
 ### 6.4 Versions
 
@@ -344,8 +344,8 @@ Phases 0 to 4 of the original plan are covered by version 0.1.0, in the web-app 
 | Type check and build (`npm run build`) | Passes |
 | Lint (`npm run lint`) | No errors; style warnings remain |
 | Browser test | Run by hand against the sample workspace: documents in all modes, board, ERD, agent edits, conflict banner, access switch, light theme |
-| Desktop conformance (`desktop/conformance.mjs`) | Sends about 400 requests and commands to the Node and the Rust service and compares answers, events and files byte by byte |
-| Desktop smoke test (`desktop/smoke.mjs`) | Runs the installed app on the sample workspace: the window, `jdc` without Node.js, a live agent edit, zoom, downloads, links, a second launch, unsaved changes on closing, no outside connections, a clean quit. On macOS only the checks from outside the window. `.github/workflows/desktop.yml` runs both on Linux, Windows and macOS |
+| Recorded answers (`tests/answers.test.mjs`) | Sends about 400 requests and commands to the service and compares answers, events and files with a recording. The recording was made with the Node service on the day it was removed |
+| Desktop smoke test (`desktop/smoke.mjs`) | Runs the installed app on the sample workspace: the window, `jdc` without Node.js, a live agent edit, zoom, downloads, links, a second launch, unsaved changes on closing, no outside connections, a clean quit. On macOS only the checks from outside the window. `.github/workflows/desktop.yml` runs it on Linux, Windows and macOS |
 | CLI smoke test | Create, patch, conflict, invalid edge, links, search, delete protection, outside-edit history |
 
 Still to add: UI component tests, a fuller automated browser test (`tests/ui-smoke.mjs` covers first start and basic editing), and recovery tests (crash during save, disk full).

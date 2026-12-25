@@ -29,7 +29,7 @@ git clone https://github.com/Jethro663/data-canvas && cd data-canvas
 ./start.sh examples/sample-design      # Windows: start.bat examples\sample-design
 ```
 
-That needs Node.js 20 or newer and opens the project from the tour below. There is a [desktop app](#desktop-app) too.
+That needs Node.js 20 or newer, nothing else, and opens the project from the tour below. There is a [desktop app](#desktop-app) too.
 
 ---
 
@@ -99,7 +99,9 @@ Start it from your applications menu, or with a folder: `data-canvas ~/designs/m
 
 ### From source, in your browser
 
-You need [Node.js](https://nodejs.org/) 20 or newer. That is the only commandment. Nothing else is installed globally. The first run installs packages and builds the app (about a minute); later runs start at once.
+You need [Node.js](https://nodejs.org/) 20 or newer. That is the only commandment. Nothing is installed globally. The first run installs packages, builds the interface and downloads the service, a Rust program of about 3 MB (about a minute); later runs start at once and need no network.
+
+The download comes from this repository's [releases](https://github.com/Jethro663/data-canvas/releases), built by GitHub from the same source as your copy. It exists for 64-bit Linux (Ubuntu 22.04, Debian 12 or newer), Windows and macOS (Intel and Apple silicon). On anything else, or after you change the service yourself, the start script builds it, and then you need [Rust](https://rustup.rs/) and a C linker.
 
 **Linux / macOS**
 
@@ -168,7 +170,7 @@ jdc timeline --limit 5                             # what changed lately, and wh
 jdc review submit --title "Password reset" --why "..." --wait  # done: ask for your review and wait for the answer
 ```
 
-Use the full path to `jdc` (Linux/macOS) or `jdc.cmd` (Windows), which the Agents panel shows: in this folder when you run from source, in the app-data folder for the desktop app. Every command prints JSON unless it exports text (`pack`, `item sql`, `trace --format md` or `csv`). Writes must pass the revision the agent last read, so an agent never silently overwrites newer work. No clobbering. Not on my watch; structural mistakes such as an edge to a missing node are refused before anything is saved. Turning agent access off in the Agents panel blocks the CLI immediately.
+Use the full path to `jdc` (`jdc.exe` on Windows), which the Agents panel shows: in `bin/` when you run from source, in the app-data folder for the desktop app. Every command prints JSON unless it exports text (`pack`, `item sql`, `trace --format md` or `csv`). Writes must pass the revision the agent last read, so an agent never silently overwrites newer work. No clobbering. Not on my watch; structural mistakes such as an edge to a missing node are refused before anything is saved. Turning agent access off in the Agents panel blocks the CLI immediately.
 
 An agent can also edit the files directly. The app notices and records those changes, but the CLI is safer because it validates first.
 
@@ -178,7 +180,7 @@ An agent can also edit the files directly. The app notices and records those cha
 - **Stale.** An item is stale when a pinned file changed or is gone. Read the item, correct it if needed, then press **Still right** (`jdc pin check`). Nobody types a status, so nobody can forget to.
 - **Pack.** Three modes: *build*, *fix* and *review*; the last two include the code of the tests. First comes the item, then pinned code, linked items, and code found by the item's words and API routes. A file that is too long becomes an outline of what it defines. What did not fit is listed.
 - **Secrets.** Files such as `.env` and private keys never go into a pack, and values that look like passwords, keys or tokens become `[removed]`. No filter knows every secret, so read a pack before you send it to anyone.
-- **Limits.** Imports and definitions are found with patterns (`server/code-rules.json`), not a compiler. They cover the common languages and can miss code that is loaded by a computed name. In C#, Java and Kotlin a file counts as using the files whose types it names, so calls of C# extension methods are missed. Files over 400 KB and what `.gitignore` names are left out. Token counts are estimates.
+- **Limits.** Imports and definitions are found with patterns (`desktop/core/src/code-rules.json`), not a compiler. They cover the common languages and can miss code that is loaded by a computed name. In C#, Java and Kotlin a file counts as using the files whose types it names, so calls of C# extension methods are missed. Files over 400 KB and what `.gitignore` names are left out. Token counts are estimates.
 
 ### Code scan
 
@@ -224,7 +226,8 @@ npm ci
 npm start -- <workspace> --no-open   # API + built UI on :4848
 npm run dev                          # Vite dev server with hot reload; proxies /api to :4848
 npm run build                        # type-check and build the UI into dist/
-npm test                             # workspace rules and platform tests (Node's built-in runner)
+npm test                             # everything the service must do (Node's built-in runner)
+node tests/answers.test.mjs --update # after changing what the service answers; read the difference
 node tests/ui-smoke.mjs              # start script + real browser; needs Playwright, see the file
 node tests/ui-unsaved.mjs            # tries to lose unsaved changes in a real browser; build first
 npm run lint
@@ -232,16 +235,16 @@ npm run lint
 
 | Path | Purpose |
 | --- | --- |
-| `server/` | Local service (plain Node, no framework): workspace index and file watcher, schemas and checks, HTTP API and live events. |
-| `bin/jdc.mjs`, `jdc`, `jdc.cmd` | Agent CLI. Finds the running app through a runtime file in the system temp folder. |
-| `desktop/` | Desktop app in Rust. `core/`: the same service and `jdc` command as `server/` and `bin/`. `app/`: the window (Tauri). `conformance.mjs` runs both services and compares every answer; `smoke.mjs` tests the installed app. |
+| `desktop/core/` | The service, in Rust: workspace index and file watcher, schemas and checks, HTTP API and live events. Also the `jdc` command, which finds the running app through a runtime file in the system temp folder. |
+| `desktop/app/` | The desktop app's window (Tauri), with the same service inside. `desktop/smoke.mjs` tests the installed app. |
+| `desktop/service.mjs` | Downloads the service and `jdc` into `bin/`, or builds them. `start.sh` and `start.bat` use it. |
 | `src/` | React UI: `shell/` (explorer, panels, dialogs), `editors/` (document, board, ERD, file, history), `code/` (Code panel, pack dialog), `review/`. |
 | `src/scan/` | The code scan. `scan.mjs` compares and drafts; `tables.mjs`, `routes.mjs` and `parts.mjs` read the code. |
 | `src/library/` | The Library. `lessons/` has one file per example, and `lessons/index.mjs` says how to add one. |
-| `tests/` | Service tests, platform tests (shells, file-name rules, file watching) and the first-start browser check that CI runs on all three systems. |
+| `tests/` | Service tests (`answers.test.mjs` compares about 1,800 answers with a recording), platform tests (shells, file-name rules, file watching) and the first-start browser check that CI runs on all three systems. |
 | `docs/archive/phase-0-tauri/` | Notes from the earlier Tauri prototype, kept for reference. |
 
-Settings you might change: default port (`--port` or `JDC_PORT`), where the runtime file lives (`JDC_RUNTIME_DIR`), where recent folders are remembered (`JDC_STATE_DIR`), file-size and file-count limits and history depth (constants at the top of `server/workspace.mjs`), document templates (`src/templates.ts`), and the agent guide text (`server/agents-guide.mjs`).
+Settings you might change: default port (`--port` or `JDC_PORT`), where the runtime file lives (`JDC_RUNTIME_DIR`), where recent folders are remembered (`JDC_STATE_DIR`), file-size and file-count limits and history depth (constants at the top of `desktop/core/src/workspace.rs`), document templates (`src/templates.ts`), and the agent guide text (`desktop/core/src/agents-guide.md`).
 
 **Known limits** (honesty is a feature): every change is tested by CI on Windows (Edge, Chrome), macOS (Chrome, WebKit, the engine in Safari) and Linux (Chrome). Those are clean GitHub machines, not somebody's real laptop. On a Mac, Option+N, W and O work as shortcuts except while you type in a text field, where they still type symbols. Firefox is untested. Write mode can reformat some Markdown (for example list markers and HTML comments); the app warns before switching and Source mode always keeps exact text. One app instance per workspace. The desktop app opens no connection beyond your computer, and CI checks that; WebView2 on Windows is Microsoft's program and follows Microsoft's settings. On macOS the window itself cannot be driven by a test, so CI only checks that it opens and connects.
 

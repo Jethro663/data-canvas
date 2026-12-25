@@ -1,5 +1,5 @@
 {
-  "about": "Rules for reading code, used by server/code.mjs and desktop/core/src/code.rs. Every pattern runs on one line at a time and must work in both JavaScript and Rust: no look-around, no \\w, \\s or \\b. A rule with \"i\" ignores case.",
+  "about": "Rules for reading code, used by desktop/core/src/code.rs and src/scan. Every pattern runs on one line at a time and must work in both JavaScript and Rust: no look-around, no \\w, \\s or \\b. A rule with \"i\" ignores case.",
   "codeExt": [".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx", ".jsx", ".vue", ".svelte", ".css", ".scss", ".less", ".html", ".rs", ".py", ".go", ".php", ".rb", ".java", ".kt", ".cs", ".swift", ".scala", ".dart", ".c", ".h", ".cc", ".cpp", ".hpp", ".sql", ".prisma", ".graphql", ".proto", ".sh", ".bat", ".ps1", ".toml", ".yaml", ".yml", ".json"],
   "skip": [
     { "re": "(^|/)(coverage|out|obj|\\.idea|\\.vscode|\\.gradle|\\.nuxt|\\.output|\\.vite)/" },

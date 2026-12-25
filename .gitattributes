@@ -7,3 +7,6 @@ jdc    text eol=lf
 
 # These are built into the desktop app, which must be the same from every system.
 desktop/core/** text eol=lf
+
+# Tests compare what the service makes of these with a recording.
+examples/** text eol=lf

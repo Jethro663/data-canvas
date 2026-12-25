@@ -1,6 +1,25 @@
-//! Pack: one Markdown file with what an agent needs to work on a canvas item,
-//! within a token budget and without secrets. What goes first, what is
-//! shortened and what the modes mean is explained in `server/pack.mjs`.
+//! Pack: one Markdown file with what an agent needs to work on a canvas item.
+//! `jdc pack <item>`, GET /api/pack and the Pack dialog use it.
+//!
+//! Order of importance, which decides what stays when the budget is small:
+//!   1. the item itself
+//!   2. its pinned code
+//!   3. items with a typed link to it, then recent timeline entries
+//!   4. code pinned to those items, then code that matches the item's words
+//!   5. items that only mention it, or that it mentions
+//!
+//! What does not fit whole is shortened (code to a list of what it defines,
+//! documents to their first part) and otherwise named under "Left out", so the
+//! reader knows what to ask for. The file never goes over the budget, counted
+//! with `tokens_of`, which is an estimate.
+//!
+//! Nothing from a file that holds secrets gets in, and values that look like
+//! secrets are replaced (see `code.rs`).
+//!
+//! Modes change the task text, and whether test code comes along:
+//!   build   make what the item describes; tests are listed by name
+//!   fix     find and repair a fault; tests are included
+//!   review  compare code and item, change nothing; tests are included
 
 use crate::code::{ImportFinder, is_search_word, is_secret_file, is_test, lines_of, redact, routes_of, symbols_of, tokens_of, words_of};
 use crate::frontmatter;

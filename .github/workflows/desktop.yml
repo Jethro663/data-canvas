@@ -1,7 +1,10 @@
-# Builds the desktop app (Rust, Tauri) for Linux, Windows and macOS, checks that
-# its service behaves like the Node one, installs it, tests the installed app
-# (desktop/smoke.mjs) and keeps the installers as downloads on the run page.
-# It does not publish a release.
+# Builds the desktop app (Rust, Tauri) for Linux, Windows and macOS, runs all tests
+# on its service, installs it, tests the installed app (desktop/smoke.mjs) and
+# keeps the installers as downloads on the run page. It does not release those.
+#
+# On main it does publish the service without a window, in a pre-release named
+# after its source (see desktop/service.mjs). start.sh and start.bat download it,
+# so that nobody needs Rust to start the browser version.
 name: Desktop app
 
 on:
@@ -9,7 +12,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    paths: ["desktop/**", "server/**", "bin/**", "src/**", "tests/platform.test.mjs", "package.json", "package-lock.json", "vite.config.ts", ".github/workflows/desktop.yml"]
+    paths: ["desktop/**", "src/**", "tests/**", "package.json", "package-lock.json", "vite.config.ts", ".github/workflows/desktop.yml"]
 
 permissions:
   contents: read
@@ -69,10 +72,10 @@ jobs:
       - run: npm ci --prefix desktop
       - name: Build the service and the jdc command
         run: node desktop/prepare.mjs ${{ matrix.target }}
-      - name: Same behaviour as the Node version
-        run: node desktop/conformance.mjs "$BUILT/jdc-server$([ "$RUNNER_OS" = Windows ] && echo .exe)"
-      - name: Platform tests on the Rust version
-        run: JDC_TEST_RUST="$BUILT" node --test tests/platform.test.mjs
+      - name: All tests, on the programs built here
+        run: |
+          node desktop/service.mjs use "$BUILT"
+          npm test
       - name: Unit tests
         working-directory: desktop
         run: cargo test --locked -p jdc-core --release --target ${{ matrix.test || matrix.target }}
@@ -90,6 +93,20 @@ jobs:
       - name: Clippy
         working-directory: desktop
         run: cargo clippy --locked --release --all-targets --target ${{ matrix.test || matrix.target }} -- -D warnings
+
+      - name: Pack the service for the start scripts
+        run: |
+          case "$RUNNER_OS" in
+            Linux) node desktop/service.mjs pack service "$BUILT" linux-x64 ;;
+            Windows) node desktop/service.mjs pack service "$BUILT" win32-x64 ;;
+            macOS)
+              node desktop/service.mjs pack service desktop/target/aarch64-apple-darwin/release darwin-arm64
+              node desktop/service.mjs pack service desktop/target/x86_64-apple-darwin/release darwin-x64 ;;
+          esac
+      - uses: actions/upload-artifact@v7
+        with:
+          name: service-${{ runner.os }}
+          path: service
 
       # Test the installed app, not just the build folder.
       - name: Install and test (Linux)
@@ -129,3 +146,44 @@ jobs:
             ${{ env.BUNDLE }}/dmg/*.dmg
             smoke.png
           if-no-files-found: error
+
+  publish:
+    name: publish the service
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # to make the release; no other job may write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: service-*
+          path: service
+          merge-multiple: true
+      - name: Make the release, unless this version of the service has one
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="service-$(node desktop/service.mjs version)"
+          state="$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || echo none)"
+          if [ "$state" = false ]; then echo "$tag is published already."; exit 0; fi
+          # A run that was cancelled halfway leaves a draft.
+          if [ "$state" = true ]; then gh release delete "$tag" --yes; fi
+          gh release create "$tag" service/*.gz --prerelease --target "$GITHUB_SHA" --title "Service $tag" \
+            --notes "Programs that start.sh and start.bat download by themselves. For the desktop app, see the README."
+
+  download:
+    name: download the service (${{ matrix.os }})
+    needs: publish
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: node desktop/service.mjs download

@@ -1,7 +1,7 @@
 /**
  * System design canvas for *.board.json files (React Flow).
  *
- * File format (see server/schemas.mjs "board"): nodes {id, kind, label, text,
+ * File format (see desktop/core/src/schemas.json "board"): nodes {id, kind, label, text,
  * x, y, width, height, parent, ref, color} and edges {id, from, to, label,
  * style, arrow, fromHandle, toHandle}. Positions of nodes inside a group or
  * trust boundary are relative to that parent. Unknown keys written by people
@@ -46,7 +46,7 @@ type NData = { raw: BNode; editing?: boolean }
 type RFNode = Node<NData, 'jnode'>
 type RFEdge = Edge<{ raw: BEdge }>
 
-/** Shapes offered in the palette, with their default size. Add a kind here and in server/schemas.mjs NODE_KINDS. */
+/** Shapes offered in the palette, with their default size. Add a kind here and in desktop/core/src/schemas.json. */
 export const KINDS: { kind: string; label: string; w: number; h: number }[] = [
   { kind: 'box', label: 'Box', w: 160, h: 70 }, { kind: 'service', label: 'Service', w: 160, h: 80 }, { kind: 'database', label: 'Database', w: 150, h: 90 },
   { kind: 'client', label: 'Client', w: 160, h: 80 }, { kind: 'queue', label: 'Queue', w: 160, h: 60 }, { kind: 'storage', label: 'Storage', w: 150, h: 80 },

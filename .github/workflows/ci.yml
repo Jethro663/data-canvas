@@ -21,14 +21,23 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
+      # The Rust service: kept between runs, because a pull request that changes it has no download yet.
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            desktop/target
+          key: service-${{ matrix.os }}-${{ hashFiles('desktop/Cargo.lock') }}
       - run: npm ci
+      - name: Get the service (download, or build it with Rust)
+        run: node desktop/service.mjs
       - name: Lint
         run: npm run lint
       - name: Build
@@ -37,7 +46,7 @@ jobs:
         run: npm test
 
   # What a new user does: a fresh copy, start.sh or start.bat, then a real browser.
-  # No npm ci here on purpose; the start script has to install and build by itself.
+  # No npm ci here on purpose; the start script has to install, build and get the service by itself.
   first-start:
     name: first start (${{ matrix.os }})
     strategy:
@@ -48,7 +57,7 @@ jobs:
           - { os: windows-latest, browsers: "msedge,chrome" }
           - { os: macos-latest, browsers: "chrome,webkit" } # webkit is the engine in Safari
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 35
     env:
       JDC_PLAYWRIGHT: ci-tmp/playwright
       JDC_BROWSERS: ${{ matrix.browsers }}
@@ -58,6 +67,13 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      # The Rust service: kept between runs, because a pull request that changes it has no download yet.
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            desktop/target
+          key: service-${{ matrix.os }}-${{ hashFiles('desktop/Cargo.lock') }}
       - name: Get the browser driver
         shell: bash
         run: |

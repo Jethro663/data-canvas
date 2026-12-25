@@ -1,7 +1,18 @@
 //! Reading code: which files are code, which are tests, what they define and
-//! import, and what must never leave the computer. The reasons are explained
-//! in `server/code.mjs`, and the patterns are in `server/code-rules.json`,
-//! which both services read. Nothing here touches the disk.
+//! import, and what must never leave the computer. Used for pinned files, packs
+//! and the impact check. Pure: paths and text in, data out.
+//!
+//! It looks at lines with patterns and does not parse, so it can miss things,
+//! such as a file that is loaded by a computed name. The patterns, file
+//! extensions and names of secret files are in `code-rules.json`, which the code
+//! scan in the page (`src/scan/`) reads too, so a new language needs no code.
+//!
+//! Secrets are kept out in two ways:
+//!   - `is_secret_file`: files that exist to hold secrets, such as .env or a
+//!     private key. They are never read into a pack and cannot be pinned.
+//!   - `redact`: values in other files that look like a password, key or token
+//!     are replaced. It prefers to replace too much. It cannot recognise every
+//!     secret, such as a password in the middle of a sentence.
 
 use crate::util::{base_name, ext_name, is_true, list, parent_of, text};
 use indexmap::{IndexMap, IndexSet};
@@ -40,7 +51,7 @@ struct ByName {
 }
 
 static RULES: LazyLock<Rules> = LazyLock::new(|| {
-    let rules: Value = serde_json::from_str(include_str!("../../../server/code-rules.json")).expect("code-rules.json is valid");
+    let rules: Value = serde_json::from_str(include_str!("code-rules.json")).expect("code-rules.json is valid");
     let one = |r: &Value| RegexBuilder::new(r.as_str().unwrap_or_else(|| text(r, "re"))).case_insensitive(is_true(r, "i")).build().expect("code-rules.json has valid patterns");
     let all = |r: &Value| -> Vec<Regex> { r.as_array().into_iter().flatten().map(one).collect() };
     let words = |key: &str| -> HashSet<String> { list(&rules, key).iter().filter_map(|v| v.as_str().map(String::from)).collect() };
@@ -285,8 +296,12 @@ fn first_group<'t>(rule: &Regex, line: &'t str) -> Option<&'t str> {
     rule.captures(line)?.get(1).map(|g| g.as_str())
 }
 
-/// Finds which files of the workspace a file imports. C#, Java and Kotlin files
-/// use the files that declare the types they name (see `server/code.mjs`).
+/// Finds which files of the workspace a file imports.
+///
+/// C# names a namespace and not a file, and Java and Kotlin need no import inside
+/// a package. There, a file uses the files that declare the types it names, when
+/// it can see their namespace. This misses extension methods, which are called
+/// without naming their class, and counts a type that is only named in a text.
 pub struct ImportFinder<'a> {
     files: IndexSet<&'a str>,
     /// Last path part without extension, lower case, and the paths that have it.
@@ -580,6 +595,32 @@ mod tests {
     }
 
     #[test]
+    fn hides_known_keys_and_not_budgets() {
+        let hidden = |s: &str| redact("a.ts", s).0;
+        // A budget of tokens is a number, not a token.
+        for plain in ["TokenBudget = \"unlimited\"", "token_count: \"three hundred\"", "token: process.env.TOKEN", "password: ${DB_PASSWORD}", "const tokens = countTokens(text);"] {
+            assert_eq!(hidden(plain), plain);
+        }
+        assert_eq!(hidden("tokenLimitKey = \"abcdef123\""), "tokenLimitKey = \"[removed]\"");
+        // Put together here, so that scanners of this repository do not take the samples for real keys.
+        for key in [["AKIA", "IOSFODNN7EXAMPLE"].concat(), format!("ghp_{}", "a1B2".repeat(9)), format!("sk-{}{}", "ant-api03-", "a1B2c3D4".repeat(5))] {
+            assert_eq!(hidden(&format!("use({key})")), "use([removed])");
+        }
+        assert!(!redact("a.yaml", "url: postgres://me:pass1234@host/db").0.contains("pass1234"));
+        assert_eq!(redact("a.yaml", "password: ${DB_PASSWORD}").0, "password: ${DB_PASSWORD}");
+        assert!([".env", "a/.env.local", "id_rsa", "server.pem"].iter().all(|f| is_secret_file(f)) && !is_secret_file("src/env.ts"));
+    }
+
+    #[test]
+    fn follows_imports_in_other_languages() {
+        let finder = ImportFinder::new(&["src/lib.rs", "src/db/mod.rs", "app/a.py", "app/b.py", "web/src/x.ts", "web/src/y/index.ts"].map(|p| (p, "")));
+        let of = |rel: &str, text: &str| finder.imports_of(rel, text).into_iter().collect::<Vec<_>>();
+        assert_eq!(of("src/lib.rs", "use crate::db::{Pool, self};"), ["src/db/mod.rs"]);
+        assert_eq!(of("app/a.py", "from .b import c"), ["app/b.py"]);
+        assert_eq!(of("web/src/x.ts", "import z from './y'\nimport react from 'react'"), ["web/src/y/index.ts"]);
+    }
+
+    #[test]
     fn follows_imports() {
         let finder = ImportFinder::new(&["core/src/lib.rs", "core/src/a.rs", "core/src/b/mod.rs", "core/src/bin/x.rs"].map(|p| (p, "")));
         let of = |rel: &str, text: &str| finder.imports_of(rel, text).into_iter().collect::<Vec<_>>();
@@ -594,6 +635,17 @@ mod tests {
         let of = |i: usize| finder.imports_of(code[i].0, code[i].1).into_iter().collect::<Vec<_>>();
         assert_eq!(of(1), ["Core/User.cs"]);
         assert_eq!(of(3), ["Core/User.cs"]);
+        let code = [
+            ("Core/User.cs", "\u{feff}namespace Shop.Core;\npublic sealed record User(int Id);\n"), ("Core/Data/Store.cs", "namespace Shop.Core.Data;\npublic partial class Store { public User Find() => null; }\n"),
+            ("Other/User.cs", "namespace Other;\nclass User {}\n"), ("App/Global.cs", "global using Shop.Core.Data;\n"), ("App/Main.cs", "namespace App;\n// asks the User\nclass Main { Store s; }\n"),
+            ("App/Full.cs", "namespace App;\nclass Full { Shop.Core.User u; }\n"), ("j/a/Order.java", "package a;\npublic class Order {}\n"), ("j/a/Cart.java", "package a;\nclass Cart { Order o; }\n"), ("j/b/Order.kt", "package b\ndata class Order(val id: Int)\n"),
+        ];
+        let finder = ImportFinder::new(&code);
+        let of = |i: usize| finder.imports_of(code[i].0, code[i].1).into_iter().collect::<Vec<_>>();
+        assert_eq!(of(1), ["Core/User.cs"], "a namespace around its own, and not the User of another project");
+        assert_eq!(of(4), ["Core/Data/Store.cs"], "through a global using; a comment does not count");
+        assert_eq!(of(5), ["Core/User.cs"]);
+        assert_eq!(of(7), ["j/a/Order.java"]);
     }
 
     #[test]

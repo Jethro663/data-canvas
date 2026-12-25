@@ -1,8 +1,8 @@
 @echo off
 rem Start J-D-C on Windows.
 rem   start.bat [workspace-folder] [--port 4848] [--no-open] [--rebuild]
-rem Installs dependencies and builds the UI on first run (needs Node.js 20+ and npm),
-rem then starts the local service on 127.0.0.1 and opens the browser.
+rem On first run it installs dependencies, builds the UI (needs Node.js 20+ and npm) and
+rem downloads the service, then starts the local service on 127.0.0.1 and opens the browser.
 rem A relative workspace folder is looked up from the folder you are in, so this
 rem script returns there (popd) before it starts the service.
 setlocal
@@ -35,5 +35,14 @@ if "%REBUILD%"=="1" (
 )
 popd
 
+rem The service itself is a small Rust program. This downloads it when needed (or builds
+rem it, see desktop\service.mjs) and prints where it is.
+set SERVICE=
+for /f "delims=" %%p in ('node "%~dp0desktop\service.mjs"') do set "SERVICE=%%p"
+if not defined SERVICE (
+  pause
+  exit /b 1
+)
+
 rem The service ignores --rebuild, so all arguments pass through as they were typed.
-node "%~dp0server\main.mjs" %*
+"%SERVICE%" --dist "%~dp0dist" --state-dir "%~dp0.jdc-local" %*

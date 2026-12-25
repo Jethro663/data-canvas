@@ -1,7 +1,6 @@
 //! JSON Schemas for every structured J-D-C file, and the checks built on them.
 //!
-//! The schemas are in `schemas.json`, a copy of `SCHEMAS` in
-//! `server/schemas.mjs`. `conformance.mjs` fails when the two differ.
+//! The schemas are in `schemas.json`.
 //! The validator supports what those schemas use: type, required, properties,
 //! items, enum and minLength. Unknown extra properties are allowed and kept.
 
@@ -191,8 +190,14 @@ fn check_erd(data: &Value, out: &mut Problems) {
     }
 }
 
-/// Checks for one entity's indexes. What each severity means is explained in
-/// `checkIndexes` in `server/schemas.mjs`.
+/// Checks for one entity's indexes. Errors block agent edits; warnings and
+/// info are advice shown in the editor and the Problems panel.
+///   - error: an index lists a field the entity does not have
+///   - error: two indexes share a name (MySQL names are unique per table), or one is named PRIMARY
+///   - warning: an index has no fields, or lists the same field twice
+///   - warning: a full-text index is also marked unique (MySQL has no unique full-text index)
+///   - info: an index repeats the primary key or another index, or indexes a TEXT/BLOB
+///     column (the DDL export then uses a prefix length)
 fn check_indexes(en: &Value, out: &mut Problems) {
     let (id, entity) = (text(en, "id"), text(en, "name"));
     let fields: HashMap<&str, &Value> = list(en, "fields").iter().map(|f| (text(f, "id"), f)).collect();

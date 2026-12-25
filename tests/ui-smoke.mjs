@@ -57,7 +57,7 @@ for (const s of [child.stdout, child.stderr]) s.on("data", (d) => { log += d; pr
 const stop = () => { if (WIN) spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"]); else child.kill(); };
 
 const ws = path.join(base, "My Designs");
-await step("the start script installs, builds and starts the app", () => until(() => { if (child.exitCode !== null) throw new Error(`it stopped with code ${child.exitCode}`); return log.includes("Press Ctrl+C"); }, "the app", 300000));
+await step("the start script installs, builds and starts the app", () => until(() => { if (child.exitCode !== null) throw new Error(`it stopped with code ${child.exitCode}`); return log.includes("Press Ctrl+C"); }, "the app", 900000));
 await step("a relative folder means the folder you are standing in", () => { if (!/^Workspace: .*My Designs\s*$/m.test(log)) throw new Error(log.match(/^(Workspace|No workspace|Could not).*$/m)?.[0]); });
 
 for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
@@ -166,7 +166,7 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
   await step(`[${name}] holds an agent's changes until they are reviewed`, async () => {
     const board = () => fs.readFile(path.join(ws, "boards", "sign-in-system.board.json"), "utf8");
     const jdc = (...args) => {
-      const r = spawnSync(process.execPath, [path.join(REPO, "bin", "jdc.mjs"), ...args], { env, encoding: "utf8" });
+      const r = spawnSync(path.join(REPO, "bin", `jdc${WIN ? ".exe" : ""}`), args, { env, encoding: "utf8" });
       if (r.status !== 0) throw new Error(r.stdout || r.stderr);
       return JSON.parse(r.stdout);
     };

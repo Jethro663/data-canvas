@@ -3,13 +3,8 @@
 // Run with: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
-import { erdToMysql, indexName, MAX_IDENTIFIER } from "../server/erd-sql.mjs";
-import { checkSemantics } from "../server/schemas.mjs";
-import { Workspace } from "../server/workspace.mjs";
-import { agentsGuide } from "../server/agents-guide.mjs";
+import { erdToMysql, indexName, MAX_IDENTIFIER } from "../src/editors/erdSql.mjs";
+import { codeOf, openWorkspace } from "./service.mjs";
 
 const users = () => ({
   id: "ent-users", name: "users",
@@ -50,7 +45,7 @@ test("skips missing fields and empty indexes, quotes and limits names", () => {
   assert.equal(indexName(long, { id: "i", fields: ["f-email"] }).length, MAX_IDENTIFIER);
 });
 
-test("reports index problems", () => {
+test("reports index problems", async () => {
   const e = users();
   e.indexes = [
     { id: "i1", name: "dup", fields: ["f-email"] },
@@ -61,7 +56,9 @@ test("reports index problems", () => {
     { id: "i6", fields: ["f-bio"], type: "fulltext", unique: true },
     { id: "i7", fields: ["f-email"] },
   ];
-  const msgs = checkSemantics("erd", { entities: [e], relationships: [] }).map((p) => `${p.severity}: ${p.message}`);
+  const ws = await openWorkspace();
+  const { problems } = await ws.check("erd", { formatVersion: 1, type: "erd", title: "x", entities: [{ ...e, x: 0, y: 0 }], relationships: [] }).finally(() => ws.done());
+  const msgs = problems.map((p) => `${p.severity}: ${p.message}`);
   const has = (re) => assert.ok(msgs.some((m) => re.test(m)), `expected ${re} in\n${msgs.join("\n")}`);
   has(/^error: Entity "users" has two indexes named "DUP"/);
   has(/^error: Index DUP on "users" lists missing field "f-missing"/);
@@ -74,19 +71,29 @@ test("reports index problems", () => {
 });
 
 test("removing a field by patch drops it from indexes", async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "jdc-test-"));
-  const ws = new Workspace(root);
+  const ws = await openWorkspace();
   try {
-    await ws.init({ name: "Test", agentsGuide: agentsGuide({ name: "Test", cliCommand: "jdc" }) });
-    await ws.open();
     const erd = await ws.createItem({ type: "erd", title: "Model", data: { entities: [users()], relationships: [] } }, "agent");
     const { item: r1 } = await ws.patchItem(erd.id, { ifRevision: erd.rev, ops: [
       { op: "add", collection: "entities/ent-users/indexes", value: { fields: ["f-org", "f-email"] } },
       { op: "add", collection: "entities/ent-users/indexes", value: { fields: ["f-org"] } },
     ] }, "agent");
     assert.equal(r1.data.entities[0].indexes.length, 2);
-    assert.equal(await ws.patchItem(erd.id, { ifRevision: r1.rev, ops: [{ op: "add", collection: "entities/ent-users/indexes", value: { fields: ["nope"] } }] }, "agent").then(() => "OK", (e) => e.code), "INVALID_INPUT");
+    assert.equal(await codeOf(ws.patchItem(erd.id, { ifRevision: r1.rev, ops: [{ op: "add", collection: "entities/ent-users/indexes", value: { fields: ["nope"] } }] }, "agent")), "INVALID_INPUT");
     const { item: r2 } = await ws.patchItem(erd.id, { ifRevision: r1.rev, ops: [{ op: "remove", collection: "entities/ent-users/fields", id: "f-org" }] }, "agent");
     assert.deepEqual(r2.data.entities[0].indexes.map((ix) => ix.fields), [["f-email"]]);
-  } finally { ws.close(); await fs.rm(root, { recursive: true, force: true }); }
+  } finally { await ws.done(); }
+});
+
+test("the app and `jdc item sql` write the same SQL", async () => {
+  const ws = await openWorkspace();
+  try {
+    const odd = { ...users(), id: "ent-odd", name: "we`ird", indexes: [{ id: "i1", fields: ["gone", "f-email"] }, { id: "i2", fields: ["gone"] }, { id: "i3", fields: ["f-bio"], type: "fulltext" }, { id: "i4", fields: ["f-bio", "f-org"], unique: true }] };
+    odd.fields = [...odd.fields, { id: "f-user", name: "user", type: "bigint unsigned", nullable: true, references: { entity: "ent-users", field: "f-id" } }, { id: "f-kind", name: "kind", type: "enum('It''s','b')", default: "'b'", unique: true }, { id: "f-none", name: "none" }];
+    const long = { ...users(), id: "ent-long", name: "x".repeat(80), indexes: [{ id: "i1", fields: ["f-email"] }] };
+    const { id, path } = await ws.createItem({ type: "erd", title: "Same", data: { entities: [users(), odd, long].map((e) => ({ ...e, x: 0, y: 0 })), relationships: [] } });
+    const { data } = await ws.readItem(id), { code, out } = ws.jdc("item", "sql", id);
+    assert.equal(code, 0, out);
+    assert.equal(out.trimEnd(), erdToMysql(data, path).trimEnd());
+  } finally { await ws.done(); }
 });

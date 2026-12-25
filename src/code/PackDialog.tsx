@@ -1,7 +1,7 @@
 /**
  * Dialog that makes a pack: one Markdown file with an item, what it links to
  * and its code, to paste into any agent. The service builds it again for each
- * choice (server/pack.mjs); this shows what went in, what did not, and why.
+ * choice (desktop/core/src/pack.rs); this shows what went in, what did not, and why.
  */
 import { useEffect, useState } from 'react'
 import { api, type Pack } from '../api'

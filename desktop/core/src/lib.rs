@@ -1,6 +1,7 @@
-//! J-D-C's service in Rust: the same files, rules and HTTP API as `server/`
-//! (Node). `desktop/conformance.mjs` runs both and compares every answer, so
-//! change the two together.
+//! J-D-C's service: workspace files, checks and the HTTP API. The browser
+//! version (`bin/jdc-server.rs`), the desktop app (`../app`) and the `jdc`
+//! command (`bin/jdc.rs`) all use it. `tests/answers.test.mjs` compares every
+//! answer with a recording.
 
 pub mod code;
 pub mod frontmatter;

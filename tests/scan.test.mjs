@@ -6,25 +6,22 @@
  * the scan builds on the service's imports and routes.
  */
 import assert from "node:assert/strict";
-import { promises as fs } from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { after, test } from "node:test";
-import { SCHEMAS, checkSemantics, validate } from "../server/schemas.mjs";
-import { Workspace } from "../server/workspace.mjs";
+import { after, before, test } from "node:test";
 import { asText, buildDraft, compare, scanCode } from "../src/scan/scan.mjs";
+import { openWorkspace } from "./service.mjs";
 
-const base = await fs.mkdtemp(path.join(os.tmpdir(), "jdc-scan-"));
-after(() => fs.rm(base, { recursive: true, force: true, maxRetries: 5 }));
+let ws;
+before(async () => { ws = await openWorkspace(); });
+after(() => ws.done());
 
 let n = 0;
 /** Scan a project given as { path: text }. */
 async function scan(files) {
-  const root = path.join(base, String(n++));
-  for (const [rel, text] of Object.entries(files)) { await fs.mkdir(path.dirname(path.join(root, rel)), { recursive: true }); await fs.writeFile(path.join(root, rel), text); }
-  const ws = new Workspace(root);
-  await ws.scan();
-  return scanCode(ws.codeForScan());
+  const folder = `${++n}`;
+  await ws.write(`${folder}/.keep`, ""); // a project may be empty
+  for (const [rel, text] of Object.entries(files)) await ws.write(`${folder}/${rel}`, text);
+  await ws.send("POST", "/api/workspace/open", { path: ws.file(folder) });
+  return scanCode(await ws.codeForScan());
 }
 const routesOf = async (files) => (await scan(files)).routes.map((r) => `${r.method} ${r.path}${r.sure ? "" : " ?"}`);
 
@@ -92,8 +89,9 @@ test("a draft of a whole project is valid, points at itself, and leaves no diffe
   assert.deepEqual(draft.files.map((f) => f.path).sort(), ["boards/code.board.json", "docs/code-routes.md", "docs/code-scan.md", "models/code.erd.json"]);
   for (const f of draft.files.filter((x) => x.path.endsWith(".json"))) {
     const data = JSON.parse(f.content);
-    assert.deepEqual(validate(SCHEMAS[data.type], data), []);
-    assert.deepEqual(checkSemantics(data.type, data).filter((p) => p.severity === "error"), []);
+    const { errors, problems } = await ws.check(data.type, data);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(problems.filter((p) => p.severity === "error"), []);
   }
   const canvas = kept(EMPTY, draft), erd = canvas.erds[0].data;
   assert.deepEqual(erd.relationships.map((r) => [r.from.cardinality, r.to.cardinality]), [["many", "one"]]);
@@ -124,7 +122,7 @@ test("drift: each change in the code is one row, and taking the rows over leaves
   ].sort());
 
   const next = kept(canvas, buildDraft(rows.filter((r) => r.on), after, NOTHING_TAKEN, TODAY)), erd = next.erds[0].data;
-  assert.deepEqual(validate(SCHEMAS.erd, erd), []);
+  assert.deepEqual((await ws.check("erd", erd)).errors, []);
   assert.equal(erd.entities[0].custom, "stays");
   assert.ok(erd.entities.some((e) => e.name === "coupons"), "what only the canvas has stays");
   assert.equal(erd.relationships.length, 2);

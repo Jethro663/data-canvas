@@ -1,7 +1,7 @@
 //! `jdc`: command-line access to a running J-D-C app, for people and coding
 //! agents. Every command prints JSON; errors print {"error": {code, message}}
 //! and exit with code 1, or 2 when the app is not running. `jdc help` lists
-//! the commands. Same behaviour as `bin/jdc.mjs`.
+//! the commands.
 //!
 //! It finds the app through the runtime file (see `util::runtime_dir`) and
 //! sends requests to 127.0.0.1 with the agent token from that file.

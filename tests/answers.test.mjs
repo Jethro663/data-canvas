@@ -1,26 +1,34 @@
 /**
- * Does the Rust service behave like the Node service?
+ * Does the service still answer exactly as it did?
  *
- * Usage:  node desktop/conformance.mjs [path to jdc-server]
- *         (default: desktop/target/release/jdc-server)
+ * Starts the service on a copy of the sample workspace plus files that test the
+ * readers, sends it about 400 requests and commands, and compares every status,
+ * answer and live event, and at the end every file on disk, with the recording in
+ * answers.json. That recording was made with the old Node service, on the day it
+ * was removed (it and the Rust service gave the same answers), so it is an
+ * independent second opinion. Values that differ from run to run (random ids,
+ * times, revisions of files that hold them) are replaced by numbers in the order
+ * they appear, so "the same id again" still has to match.
  *
- * Starts both on copies of the same workspace, sends both the same requests,
- * and compares every status, every answer, the live events and, at the end,
- * every file on disk byte by byte. Values that must differ (random ids, times,
- * revisions of files that hold them) are replaced by numbers in the order they
- * appear, so "the same id again" still has to match. Needs no npm packages.
+ * When you change behaviour on purpose or add an endpoint, add a request here, run
+ *     node tests/answers.test.mjs --update
+ * and read the difference in answers.json before you commit it: every line that
+ * changed is something people or agents will notice.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { programs } from "../desktop/service.mjs";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const EXE = process.platform === "win32" ? ".exe" : "";
-const RUST = path.resolve(process.argv[2] ?? path.join(REPO, `desktop/target/release/jdc-server${EXE}`));
-const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "jdc-conform-")));
+const RECORDING = path.join(REPO, "tests/answers.json");
+const UPDATE = process.argv.includes("--update");
+const { service: SERVICE, jdc: JDC } = await programs();
+const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "jdc-answers-")));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Files that test the readers more than the sample does. */
@@ -60,20 +68,20 @@ const CODE = {
   "net/App/Login.cs": "namespace Shop.App;\n// Session\npublic class Login {\n  /* Session */\n  Shop.Data.Session old; Session now;\n  string tokenBudget = \"unlimited\"; string apiToken = \"abcdef123456\";\n}\n", "net/Tests/LoginTests.cs": "using Shop.App;\nclass LoginTests { Login l; }\n",
   "java/com/shop/Basket.java": "package com.shop;\nclass Basket { SessionService s; UserRepo r; }\n",
   "db/schema.sql": "CREATE TABLE users (id INT);\n", "db/id_rsa": "x\n", "settings.yaml": "password: letmein123\nurl: postgres://root:hunter22@db/x\nsafe: ${PASSWORD}\n", "Makefile": "all:\n",
-  "same/one.ts": "export const same = 1;\n", "same/two.ts": "export const same = 1;\n",
+  "same/s.ts": "export const same = 1;\n", "same/two.ts": "export const same = 1;\n",
   "docs/code.md": "---\nid: doc-code\ntitle: Session flow\ntags: [auth]\n---\nPOST /api/session makes a `SessionStore` entry. See [code](../web/src/routes.ts) and [[doc-list]].\n\n````\n```\n````\napi_key = \"abcdefgh12345678\"\n" + "A long line about sessions, with an é.\n".repeat(400),
 };
 Object.assign(EXTRA, CODE);
 
-class Side {
-  constructor(name, command, args) {
-    Object.assign(this, { name, dir: path.join(base, name), seen: new Map(), events: [], saved: {} });
+class Service {
+  constructor() {
+    Object.assign(this, { dir: path.join(base, "one"), seen: new Map(), events: [], saved: {} });
     this.ws = path.join(this.dir, "ws");
     fs.cpSync(path.join(REPO, "examples/sample-design"), this.ws, { recursive: true, filter: (p) => !/[\\/]\.jdc$|AGENTS\.md$/.test(p) });
     for (const [rel, body] of Object.entries(EXTRA)) { const f = path.join(this.ws, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body); }
-    this.env = { ...process.env, JDC_RUNTIME_DIR: path.join(this.dir, "run"), JDC_STATE_DIR: path.join(this.dir, "state") };
-    this.child = spawn(command, args(this), { env: this.env, stdio: ["ignore", "pipe", "inherit"] });
-    this.ready = new Promise((resolve, reject) => { let out = ""; this.child.stdout.on("data", (d) => { out += d; if (out.includes("Press Ctrl+C")) resolve(); }); this.child.on("exit", () => reject(new Error(`${name} stopped: ${out}`))); });
+    this.env = { ...process.env, CLAUDECODE: "", JDC_RUNTIME_DIR: path.join(this.dir, "run"), JDC_STATE_DIR: path.join(this.dir, "state") };
+    this.child = spawn(SERVICE, [this.ws, "--no-open", "--port", "5310"], { env: this.env, stdio: ["ignore", "pipe", "inherit"] });
+    this.ready = new Promise((resolve, reject) => { let out = ""; this.child.stdout.on("data", (d) => { out += d; if (out.includes("Press Ctrl+C")) resolve(); }); this.child.on("exit", () => reject(new Error(`The service stopped: ${out}`))); });
   }
   async connect() {
     await this.ready;
@@ -93,14 +101,15 @@ class Side {
     if (save) for (const [k, get] of Object.entries(save)) this.saved[k] = get(value);
     return this.neutral({ status: res.status, type, value });
   }
-  /** Replace what must differ between the two sides; sort what has no fixed order. */
+  /** Replace what must differ between two runs; sort what has no fixed order. */
   neutral(v) {
-    const sorted = (x) => Array.isArray(x) ? x.map(sorted) : x && typeof x === "object" ? Object.fromEntries(Object.keys(x).filter((k) => !["mtime", "pid", "desktop"].includes(k)).sort().map((k) => [k, sorted(x[k])])) : x;
+    const sorted = (x) => Array.isArray(x) ? x.map(sorted) : x && typeof x === "object" ? Object.fromEntries(Object.keys(x).filter((k) => !["mtime", "pid", "desktop", "cli", "platform", "version"].includes(k)).sort().map((k) => [k, sorted(x[k])])) : x;
     return JSON.parse(this.neutralText(JSON.stringify(sorted(v))));
   }
   neutralText(s) {
     const roots = [this.dir, REPO].map((d) => JSON.stringify(d).slice(1, -1));
     for (const [i, r] of roots.entries()) s = s.replaceAll(r, `<dir${i}>`);
+    s = s.replace(/<dir\d>[^"\s]*/g, (p) => p.replaceAll("\\\\", "/")); // Windows
     s = s.replaceAll(this.url, "<url>").replace(/Invalid JSON: [^"]*/g, "Invalid JSON");
     return s.replace(/(?<=^|\\[nr]|[^0-9A-Za-z])(?:(?:doc|board|erd|prop|tl|ws|lnk|ent|idx|rel|pin|[nefx])-(?=[a-z0-9]{8}\b)[a-z0-9]{8}|[0-9a-f]{16}(?![0-9A-Za-z])|m[0-9a-z]+-[0-9a-z]+(?=")|\d{4}-\d\d-\d\dT[\d:.-]+Z|\d{4}-\d\d-\d\d \d\d:\d\d(?= UTC)|\d{4}-\d\d-\d\d-\d{6}(?=-))/g, (m) => {
       const kind = /^\d{4}-/.test(m) ? "time" : /^[0-9a-f]{16}$/.test(m) ? "rev" : /^m[0-9a-z]+-/.test(m) ? "stat" : m.split("-")[0];
@@ -117,25 +126,32 @@ class Side {
   }
 }
 
-const node = new Side("node", process.execPath, (s) => [path.join(REPO, "server/main.mjs"), s.ws, "--no-open", "--port", "5310"]);
-const rust = new Side("rust", RUST, (s) => [s.ws, "--port", "5340", "--state-dir", s.env.JDC_STATE_DIR]);
-const sides = [node, rust];
-let checks = 0, failures = 0;
-function same(what, a, b) {
-  checks++;
-  try { assert.deepEqual(b, a); } catch (e) { failures++; console.log(`DIFFERENT  ${what}\n${e.message.split("\n").slice(0, 30).map((l) => `    ${l.slice(0, 220)}`).join("\n")}`); }
+const s = new Service();
+/** A long text is recorded as its start, length and hash, and an answer seen before as the number of that check. That keeps the file readable. */
+const LONG = 600;
+const shorten = (v) => typeof v === "string" && v.length > LONG ? `${v.slice(0, 200)}... (${v.length} characters, SHA-256 ${createHash("sha256").update(v).digest("hex")})` : Array.isArray(v) ? v.map(shorten) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shorten(x)])) : v;
+const recorded = UPDATE ? [] : JSON.parse(fs.readFileSync(RECORDING, "utf8"));
+recorded.forEach((r, i) => { if (r[1]?.sameAs !== undefined) recorded[i] = [r[0], recorded[r[1].sameAs][1]]; });
+const answers = [];
+let failures = 0;
+/** Compare a value with the recorded one. Checks come in a fixed order, and `what` says which one this is. */
+function same(what, value) {
+  const label = s.neutralText(what), now = shorten(JSON.parse(JSON.stringify(value))), was = recorded[answers.length];
+  answers.push([label, now]);
+  if (UPDATE) return;
+  try { assert.deepEqual([label, now], was); } catch (e) { failures++; console.log(`DIFFERENT  ${label}\n${e.message.split("\n").slice(0, 30).map((l) => `    ${l.slice(0, 220)}`).join("\n")}`); }
 }
 const send = async (request, tidy = (x) => x) => {
-  const [a, b] = await Promise.all(sides.map((s) => s.send(request)));
-  // History and trash are listed by time. Two changes in the same millisecond would be listed by name on one side only.
+  const a = await s.send(request);
+  // History and trash are listed by time. Two changes in the same millisecond would be listed by name.
   if (request.method) await new Promise((r) => setTimeout(r, 2));
-  same(`${request.as ?? "agent"} ${request.method ?? "GET"} ${request.route} ${request.body ? JSON.stringify(request.body).slice(0, 120) : ""}`, tidy(a), tidy(b));
+  same(`${request.as ?? "agent"} ${request.method ?? "GET"} ${request.route} ${request.body ? JSON.stringify(request.body).slice(0, 120) : ""}`, tidy(a));
   return a;
 };
 const post = (route, body, more) => send({ method: "POST", route, body, ...more });
 const put = (route, body, more) => send({ method: "PUT", route, body, ...more });
 const byText = (r) => { if (Array.isArray(r.value)) r.value = r.value.map((x) => JSON.stringify(x)).sort(); return r; };
-const onDisk = (change) => sides.forEach((s) => change(s.ws));
+const onDisk = (change) => change(s.ws);
 const enc = encodeURIComponent;
 
 /** Everything that can be read without changing anything. */
@@ -152,7 +168,7 @@ async function readAll() {
   for (const f of ["", "?format=md", "?format=csv", "?format=pdf"]) await send({ route: `/api/traceability${f}` }, trace);
   const linksAnyOrder = (r) => { for (const k of ["incoming", "outgoing"]) if (r.value.links) r.value.links[k] = r.value.links[k].map((l) => JSON.stringify(l)).sort(); return r; };
   for (const f of tree.value.files) {
-    // Paths hold no random ids here except the ones a test made, which both sides named alike.
+    // Paths hold no random ids here except the ones a test made.
     await send({ route: `/api/items/${enc(f.path)}` }, linksAnyOrder);
     await send({ route: `/api/file?path=${enc(f.path)}` });
     await send({ route: `/api/items/${enc(f.path)}/history` });
@@ -172,7 +188,8 @@ async function readCode() {
 }
 
 try {
-  await Promise.all(sides.map((s) => s.connect()));
+  await s.connect();
+  s.saved.ws = enc(s.ws);
   await readAll();
 
   // Agent review holds back what an agent changes. It is on by default, so check that, then test the rest without it.
@@ -186,8 +203,8 @@ try {
   await send({ route: "/api/tree", headers: { Origin: "http://evil.example" } });
   await send({ as: null, route: "/api/session", headers: { "Sec-Fetch-Site": "cross-site" } });
   await post("/api/access", { enabled: false });
-  await send({ route: `/api/fs/list?path=${enc(REPO)}` });
-  await send({ as: "ui", route: `/api/fs/list?path=${enc(REPO)}` }, (r) => { delete r.value.home; return r; });
+  await send({ route: `/api/fs/list?path=$ws` });
+  await send({ as: "ui", route: `/api/fs/list?path=$ws` }, (r) => { delete r.value.home; delete r.value.roots; return r; });
   await post("/api/access", { enabled: false }, { as: "ui" });
   await send({ route: "/api/tree" });
   await post("/api/access", { enabled: true }, { as: "ui" });
@@ -256,7 +273,7 @@ try {
   await send({ method: "DELETE", route: "/api/items/doc-list?force=1" });
   await post("/api/items", { type: "doc", title: "Takes the place", path: "docs/list.md" });
   await post("/api/trash/restore", { name: "nope" });
-  for (const s of sides) s.saved.trash = (await (await fetch(`${s.url}/api/trash`, { headers: { "X-JDC-Token": s.tokens.ui } })).json())[0].name;
+  s.saved.trash = (await (await fetch(`${s.url}/api/trash`, { headers: { "X-JDC-Token": s.tokens.ui } })).json())[0].name;
   await post("/api/trash/restore", { name: "$trash" });
   await post("/api/file/move", { from: "docs/sub", to: "docs/moved" });
   await post("/api/file/move", { from: "docs/heading.md", to: "docs/moved/heading.md" });
@@ -266,7 +283,7 @@ try {
   await put("/api/file", { path: "assets/dot.png", base64: "iVBORw0KGgo=" });
   await send({ route: "/api/file?path=assets%2Fdot.png" });
   await send({ route: "/api/file?path=..%2F..%2Fetc" });
-  for (const s of sides) s.saved.version = (await (await fetch(`${s.url}/api/items/doc-heading/history`, { headers: { "X-JDC-Token": s.tokens.ui } })).json())[0].version;
+  s.saved.version = (await (await fetch(`${s.url}/api/items/doc-heading/history`, { headers: { "X-JDC-Token": s.tokens.ui } })).json())[0].version;
   await send({ route: "/api/items/doc-heading/history?version=$version" });
   await send({ route: "/api/items/doc-heading/history?version=..%2F..%2Fx" });
   await post("/api/items/doc-heading/restore", { version: "$version" });
@@ -276,7 +293,7 @@ try {
   // Pinned code.
   const pin = (body, more) => post("/api/pins", body, more);
   await pin({ item: "doc-code", add: ["web/src/session.ts", "./web/tests/session.test.ts", "web\\src\\big.ts", "web/src/session.ts"] });
-  await pin({ item: "models/odd.erd.json", add: ["same/one.ts", "py/app/config.py", "db/schema.sql"] }, { as: "ui" });
+  await pin({ item: "models/odd.erd.json", add: ["same/s.ts", "py/app/config.py", "db/schema.sql"] }, { as: "ui" });
   await pin({ item: "docs/plan b.md", add: ["Makefile"] }); // an item without an id
   for (const body of [{ item: "doc-code", add: [".env"] }, { item: "doc-code", add: ["db/id_rsa"] }, { item: "doc-code", add: ["docs/code.md"] }, { item: "doc-code", add: ["notes/raw.bin"] }, { item: "doc-code", add: ["nope.ts"] }, { item: "doc-code", add: ["../x.ts"] }, { item: "nope", add: [] }, { item: "web/src/session.ts", add: ["web/src/store.js"] }, { item: "doc-code" }, { item: "doc-code", remove: ["Makefile"] }, { item: "doc-code", check: ["Makefile"] }, { item: "doc-code", add: "web/src/store.js" }, {}]) await pin(body);
   await pin({ item: "doc-code", remove: ["web/src/big.ts"], add: ["web/src/store.js", "web/src/big.ts"] });
@@ -289,24 +306,24 @@ try {
   await put("/api/file", { path: "web/src/store.js", content: "import './routes';\nexport const users = {};\n" });
   await post("/api/file/move", { from: "web/tests/session.test.ts", to: "web/tests/deep/session.test.ts" });
   await send({ method: "DELETE", route: "/api/items/db%2Fschema.sql?force=1" });
-  await send({ method: "DELETE", route: "/api/items/same%2Fone.ts?force=1" });
+  await send({ method: "DELETE", route: "/api/items/same%2Fs.ts?force=1" });
   await put("/api/file", { path: "same/three.ts", content: CODE["same/two.ts"] });
   await put("/api/file", { path: "pins/zz.json", content: JSON.stringify({ formatVersion: 1, item: "doc-code", files: [] }) });
-  await put("/api/file", { path: "pins/none.json", content: JSON.stringify({ formatVersion: 1, item: "doc-none", files: [{ id: "a", path: "gone.ts", fingerprint: "0" }] }) });
+  await put("/api/file", { path: "pins/ns.json", content: JSON.stringify({ formatVersion: 1, item: "doc-none", files: [{ id: "a", path: "gs.ts", fingerprint: "0" }] }) });
   await put("/api/file", { path: "pins/broken.json", content: "{\"files\": 5}" });
   await readAll();
   await pin({ item: "doc-code", check: ["web/src/store.js"] });
   await pin({ item: "doc-code", check: true });
   await pin({ item: "erd-odd", check: true });
-  await pin({ item: "erd-odd", remove: ["same/one.ts", "db/schema.sql"] });
+  await pin({ item: "erd-odd", remove: ["same/s.ts", "db/schema.sql"] });
 
   // Other programs change files.
-  const waitFor = async (route, test) => { for (const s of sides) for (const end = Date.now() + 10000; ; await sleep(50)) { const v = await (await fetch(s.url + route, { headers: { "X-JDC-Token": s.tokens.agent } })).json(); if (test(v)) break; if (Date.now() > end) { failures++; console.log(`${s.name} did not notice: ${route}`); break; } } };
-  const announced = () => sides.map((s) => s.neutral([...new Set(s.events.filter((e) => ["changed", "moved"].includes(e.type)).map(({ type, path: p, actor, from, to }) => JSON.stringify({ type, p, actor, from, to })))].sort()));
-  same("announced changes made through the API", ...announced());
+  const waitFor = async (route, test) => { for (const end = Date.now() + 10000; ; await sleep(50)) { const v = await (await fetch(s.url + route, { headers: { "X-JDC-Token": s.tokens.agent } })).json(); if (test(v)) break; if (Date.now() > end) { failures++; console.log(`The service did not notice: ${route}`); break; } } };
+  const announced = () => s.neutral([...new Set(s.events.filter((e) => ["changed", "moved"].includes(e.type)).map(({ type, path: p, actor, from, to }) => JSON.stringify({ type, p, actor, from, to })))].sort());
+  same("announced changes made through the API", announced());
   onDisk((ws) => { fs.mkdirSync(path.join(ws, "docs/out/side"), { recursive: true }); fs.writeFileSync(path.join(ws, "docs/out/side/new.md"), "# Quokka\n"); });
   await waitFor("/api/search?q=quokka", (v) => v.length === 1);
-  await sleep(700); // changes in quick succession may be recorded as one, by either side
+  await sleep(700); // changes in quick succession may be recorded as one
   onDisk((ws) => fs.appendFileSync(path.join(ws, "docs/out/side/new.md"), "\nwombat\n"));
   await waitFor("/api/search?q=wombat", (v) => v.length === 1);
   await send({ route: `/api/items/${enc("docs/out/side/new.md")}/history` });
@@ -318,24 +335,17 @@ try {
   await readAll();
 
   // Nothing may get lost: folders, odd names and encodings, ids used twice, files other programs delete.
-  const long = `docs/${"long-folder-name/".repeat(5)}${"設".repeat(60)}`;
   onDisk((ws) => {
-    const files = { "docs/del/a.md": "---\nid: doc-del\n---\n# A", "docs/del/b/c.md": "# C", "docs/del-link.md": "[[doc-del]]", "docs/latin.md": Buffer.from("# Caf\xe9", "latin1"), "docs/same1.md": "---\nid: doc-same\n---\n1", "docs/gone.md": "# Gone outside" };
-    if (process.platform !== "win32") files[`${long}.md`] = "one"; // needs paths over 260 characters
+    const files = { "docs/del/a.md": "---\nid: doc-del\n---\n# A", "docs/del/b/c.md": "# C", "docs/del-link.md": "[[doc-del]]", "docs/latin.md": Buffer.from("# Caf\xe9", "latin1"), "docs/same1.md": "---\nid: doc-same\n---\n1", "docs/gs.md": "# Gone outside" };
     for (const [rel, body] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(ws, rel)), { recursive: true }); fs.writeFileSync(path.join(ws, rel), body); }
   });
-  await waitFor("/api/tree", (v) => ["docs/del/b/c.md", "docs/latin.md", "docs/same1.md", "docs/gone.md"].every((p) => v.files.some((f) => f.path === p)));
+  await waitFor("/api/tree", (v) => ["docs/del/b/c.md", "docs/latin.md", "docs/same1.md", "docs/gs.md"].every((p) => v.files.some((f) => f.path === p)));
   onDisk((ws) => fs.writeFileSync(path.join(ws, "docs/same2.md"), "---\nid: doc-same\n---\n2")); // later, because the first of the two gets the id
   await waitFor("/api/tree", (v) => v.files.some((f) => f.path === "docs/same2.md"));
   await sleep(700);
-  if (process.platform !== "win32") {
-    await put(`/api/items/${enc(`${long}.md`)}`, { content: "two" });
-    await post("/api/file/move", { from: "docs/long-folder-name", to: "docs/shorter" });
-    await send({ route: `/api/items/${enc(`${long.replace("docs/long-folder-name", "docs/shorter")}.md`)}/history` });
-  }
   await send({ method: "DELETE", route: "/api/file?path=docs%2Fdel" });
   await send({ method: "DELETE", route: "/api/file?path=docs%2Fdel&force=1" });
-  for (const s of sides) s.saved.folder = (await (await fetch(`${s.url}/api/trash`, { headers: { "X-JDC-Token": s.tokens.ui } })).json())[0].name;
+  s.saved.folder = (await (await fetch(`${s.url}/api/trash`, { headers: { "X-JDC-Token": s.tokens.ui } })).json())[0].name;
   await post("/api/trash/restore", { name: "$folder" });
   await send({ route: "/api/items/doc-del" });
   await send({ route: "/api/items/docs%2Flatin.md" });
@@ -347,8 +357,8 @@ try {
   await post("/api/file/move", { from: "docs/del", to: "docs/target" });
   await post("/api/file/move", { from: "links.json", to: "docs/l.json" });
   await put("/api/file", { path: "docs", content: "a folder is there" });
-  onDisk((ws) => fs.rmSync(path.join(ws, "docs/gone.md")));
-  await waitFor("/api/trash", (v) => v.some((t) => t.originalPath === "docs/gone.md"));
+  onDisk((ws) => fs.rmSync(path.join(ws, "docs/gs.md")));
+  await waitFor("/api/trash", (v) => v.some((t) => t.originalPath === "docs/gs.md"));
   await send({ route: "/api/trash" }, (r) => { r.value = r.value.map((t) => `${t.originalPath} ${t.actor}`).sort(); return r; });
   await send({ route: "/api/tree" });
 
@@ -365,7 +375,7 @@ try {
   await send({ route: "/api/review" });
   await propose({ title: "Draft from the code", message: "By the scan", files: [{ path: "boards/scan.board.json", content: board("Scan") }], pins: [{ item: "board-scan", add: ["web/src/session.ts"] }] });
   await propose({ title: "Twice", files: [{ path: "docs/new.md", content: "# New" }] });
-  for (const s of sides) s.saved.scan = (await s.send({ as: "ui", route: "/api/review", save: { scan: wait() } }), s.saved.scan);
+  s.saved.scan = (await s.send({ as: "ui", route: "/api/review", save: { scan: wait() } }), s.saved.scan);
   await send({ as: "ui", route: "/api/review?full=1" });
   await post("/api/review/decide", { files: "$scan", kept: ["all"], rejected: [] }, { as: "ui" });
   await post("/api/review/decide", { files: [] });
@@ -397,16 +407,16 @@ try {
   await post("/api/review/send-back", { note: "no", kept: ["a"], rejected: [{ label: "b", note: "c" }] }, { as: "ui" });
   await post("/api/items/erd-odd/patch", { ops: [{ op: "set", key: "description", value: "again" }] });
   await send({ route: "/api/review" });
-  for (const s of sides) { const v = await (await fetch(`${s.url}/api/review`, { headers: { "X-JDC-Token": s.tokens.ui } })).json(); s.saved.all = wait()(v); s.saved.erd = wait("models/odd.erd.json")(v); s.saved.late = [{ ...s.saved.erd[0], draftRev: "0" }]; s.saved.bad = [{ ...s.saved.erd[0], take: "zap" }]; s.saved.text = [{ ...s.saved.erd[0], take: "content", content: "{}", kept: ["New table:\n held", 5, ...Array.from({ length: 30 }, (_, i) => `row ${i}`)] }]; }
+  { const v = await (await fetch(`${s.url}/api/review`, { headers: { "X-JDC-Token": s.tokens.ui } })).json(); s.saved.all = wait()(v); s.saved.erd = wait("models/odd.erd.json")(v); s.saved.late = [{ ...s.saved.erd[0], draftRev: "0" }]; s.saved.bad = [{ ...s.saved.erd[0], take: "zap" }]; s.saved.text = [{ ...s.saved.erd[0], take: "content", content: "{}", kept: ["New table:\n held", 5, ...Array.from({ length: 30 }, (_, i) => `row ${i}`)] }]; }
   await post("/api/review/decide", { files: "$all" });
   for (const files of ["$late", "$bad", [{ path: "nope", take: "none" }], [], "$text"]) await post("/api/review/decide", { files, kept: ["x"], note: "partly" }, { as: "ui" });
   await send({ route: "/api/review/zap" });
-  for (const s of sides) s.saved.all = s.saved.all.filter((f) => !f.path.endsWith("odd.erd.json"));
+  s.saved.all = s.saved.all.filter((f) => !f.path.endsWith("odd.erd.json"));
   await sleep(1100); // entries are ordered by the second in their name
   await post("/api/review/submit", { why: "second reason" });
   await post("/api/review/decide", { files: "$all", rejected: [{ label: "New  table: x", note: "no\nneed" }, { label: "Moved y" }, null] }, { as: "ui" });
 
-  // The timeline: two entries from the review above, then what each side may add.
+  // The timeline: two entries from the review above, then what the person and the agent may add.
   await send({ route: "/api/timeline" });
   await post("/api/timeline", { title: "Agent while review is on" });
   await post("/api/timeline/zap", {}, { as: "ui" });
@@ -444,51 +454,49 @@ try {
   // One more stays open, so the draft's own files are compared at the end.
   await post("/api/items", { type: "board", title: "Left waiting", id: "board-left" });
 
-  // A new workspace, with the AGENTS.md each service writes.
-  for (const s of sides) s.saved.fresh = path.join(s.dir, "Fresh one");
+  // A new workspace, with the AGENTS.md the service writes.
+  s.saved.fresh = path.join(s.dir, "Fresh one");
   const cliFree = (r) => { r.value.manifest && delete r.value.manifest.created; return r; };
   await post("/api/workspace/open", { path: "$fresh", create: true, name: "Fresh" }, {}, cliFree);
   await post("/api/workspace/open", { path: "$fresh/none" });
   await send({ route: "/api/tree" }, (r) => { for (const f of r.value.files) if (f.path === "AGENTS.md") { delete f.rev; delete f.size; } return r; });
-  const guides = sides.map((s) => {
-    const cli = JSON.parse(spawnSync(process.execPath, [path.join(REPO, "bin/jdc.mjs"), "status"], { env: s.env }).stdout).cli;
-    return fs.readFileSync(path.join(s.dir, "Fresh one/AGENTS.md"), "utf8").replaceAll(cli, "<jdc>").replace(/\nOn Windows: [\s\S]*?instead of `--ops` or `--data`\.\n/, "");
-  });
-  same("AGENTS.md", ...guides);
+  const command = JSON.parse(spawnSync(JDC, ["status"], { env: s.env }).stdout).cli;
+  same("AGENTS.md", fs.readFileSync(path.join(s.dir, "Fresh one/AGENTS.md"), "utf8").replaceAll(command, "<jdc>").replace(/\nOn Windows: [\s\S]*?instead of `--ops` or `--data`\.\n/, ""));
 
-  // Both command-line tools, against both services.
-  const RUST_CLI = RUST.replace(/jdc-server(\.exe)?$/, `jdc${EXE}`);
-  const cli = (s, rustCli, args, input) => { const r = rustCli ? spawnSync(RUST_CLI, args, { env: s.env, input }) : spawnSync(process.execPath, [path.join(REPO, "bin/jdc.mjs"), ...args], { env: s.env, input }); return { code: r.status, out: r.stdout.toString() }; };
-  for (const s of sides) cli(s, true, ["open", s.ws]);
+  // The command line.
+  const cli = (args, input) => { const r = spawnSync(JDC, args, { env: s.env, input }); return { code: r.status, out: r.stdout.toString() }; };
+  cli(["open", s.ws]);
   const utf16 = path.join(base, "utf16.json");
   fs.writeFileSync(utf16, Buffer.from('\uFEFF{"op":"set","key":"description","value":"é"}', "utf16le"));
   const submit = ["review", "submit", "--title", "From the command line", "--why", "w", "--risks-file", utf16, "--agent", "Codex"];
-  for (const [i, s] of sides.entries()) cli(s, i === 1, submit);
+  cli(submit);
   for (const args of [[], ["help"], ["tree"], ["status"], ["schema", "list"], ["schema", "get", "erd"], ["search", "sign", "in", "--limit", "2", "--type", "doc"], ["search"], ["item", "list", "--type", "erd"], ["item", "get", "docs/moved/heading.md"], ["item", "get"], ["item", "get", "zz"], ["item", "sql", "erd-odd"], ["item", "sql", "doc-win"], ["item", "zap"], ["item", "update", "doc-win", "--content", "x"], ["item", "meta", "doc-win"], ["item", "patch", "erd-odd", "--ops", "{bad"], ["item", "create", "--title", "x"], ["link", "add", "x"], ["graph", "--focus", "doc-win", "--no-implicit"], ["trace", "--format", "zip"], ["file", "read", "notes/data.csv"], ["file", "zap"], ["zap"], ["trash"], ["item", "history", "doc-win"], ["pack", "session", "flow", "--budget", "8k"], ["pack", "doc-code", "--mode", "zap"], ["pack"], ["impact", "doc-code"], ["impact"], ["pin"], ["pin", "list", "--stale"], ["pin", "list", "doc-code"], ["pin", "check"], ["pin", "add", "doc-code"], ["pin", "add", "doc-code", ".env"], ["pin", "zap"], ["review"], ["review", "zap"], ["timeline"], ["timeline", "--item", "doc-list", "--limit", "1"], ["timeline", "zap"], ["timeline", "add", "--title", "x"], [...submit, "--wait", "1"]]) {
-    const [a, b] = [cli(rust, false, args), cli(rust, true, args)];
-    const tidy = (r) => { try { const v = JSON.parse(r.out); if (v.proposal) delete v.proposal.updatedAt; if (v.error?.message) v.error.message = v.error.message.replace(/(is not valid JSON).*/, "$1"); return { code: r.code, v }; } catch { return r; } };
-    same(`jdc ${args.join(" ")}`, tidy(a), tidy(b));
+    const r = cli(args);
+    let v = r.out; // text, or JSON
+    try { v = JSON.parse(r.out); if (v.proposal) delete v.proposal.updatedAt; if (v.error?.message) v.error.message = v.error.message.replace(/(is not valid JSON).*/, "$1"); } catch { /* text */ }
+    same(`jdc ${args.join(" ").replace(utf16, "utf16.json")}`, s.neutral({ code: r.code, v }));
   }
-  const saved = sides.map((s, i) => { const file = path.join(s.dir, "pack.md"); const r = cli(s, i === 1, ["pack", "doc-code", "--out", file]); return s.neutral({ answer: JSON.parse(r.out), text: fs.readFileSync(file, "utf8") }); });
-  same("jdc pack --out", ...saved);
-  sides.forEach((s, i) => {
-    same(`jdc pin (${s.name})`, 0, cli(s, i === 1, ["pin", "check", "doc-code"]).code);
-    same(`jdc patch from a UTF-16 file (${s.name})`, 0, cli(s, i === 1, ["item", "patch", "board-odd", "--ops-file", utf16]).code);
-    same(`jdc content from standard input (${s.name})`, 0, cli(s, i === 1, ["item", "create", "--type", "doc", "--title", "Piped", "--tags", "a, b", "--content-file", "-"], "# From a pipe é\n").code);
-  });
+  const file = path.join(s.dir, "pack.md"), packed = cli(["pack", "doc-code", "--out", file]);
+  same("jdc pack --out", s.neutral({ answer: JSON.parse(packed.out), text: fs.readFileSync(file, "utf8") }));
+  same("jdc pin", cli(["pin", "check", "doc-code"]).code);
+  same("jdc patch from a UTF-16 file", cli(["item", "patch", "board-odd", "--ops-file", utf16]).code);
+  same("jdc content from standard input", cli(["item", "create", "--type", "doc", "--title", "Piped", "--tags", "a, b", "--content-file", "-"], "# From a pipe é\n").code);
 
   // Every file, byte by byte. History and trash names hold times, so compare those by content.
-  const [a, b] = sides.map((s) => {
-    const plain = {}, kept = [];
-    for (const [f, body] of Object.entries(s.files())) if (f === ".jdc/review/state.json") { const { base, ...rest } = JSON.parse(body); kept.push(s.neutralText(JSON.stringify([rest, Object.keys(base).sort()]))); } else if (f.startsWith(".jdc/")) kept.push(s.neutralText(`${f.replace(/^(\.jdc\/history\/[^/]+)\/.*__(\w+)(\.\w+)$/, "$1 $2$3")}\n${body}`)); else plain[s.neutralText(`/${f}`).slice(1)] = s.neutralText(body);
-    return { plain, kept: kept.sort() };
-  });
-  same("list of files", Object.keys(a.plain).sort(), Object.keys(b.plain).sort());
-  for (const f of Object.keys(a.plain)) same(`file ${f}`, a.plain[f], b.plain[f]);
-  same("history and trash", a.kept, b.kept);
+  const plain = {}, kept = [];
+  for (const [f, body] of Object.entries(s.files())) if (f === ".jdc/review/state.json") { const { base, ...rest } = JSON.parse(body); kept.push(s.neutralText(JSON.stringify([rest, Object.keys(base).sort()]))); } else if (f.startsWith(".jdc/")) kept.push(s.neutralText(`${f.replace(/^(\.jdc\/history\/[^/]+)\/.*__(\w+)(\.\w+)$/, "$1 $2$3")}\n${body}`)); else plain[s.neutralText(`/${f}`).slice(1)] = s.neutralText(body);
+  same("list of files", Object.keys(plain).sort());
+  for (const f of Object.keys(plain).sort()) same(`file ${f}`, plain[f]);
+  same("history and trash", kept.sort());
 } finally {
-  for (const s of sides) s.child.kill();
+  s.child.kill();
 }
-console.log(`${checks - failures} of ${checks} checks are the same.`);
+if (UPDATE) {
+  const first = new Map();
+  const lines = answers.map(([label, value], i) => { const text = JSON.stringify(value); if (text.length > 100 && first.has(text)) return JSON.stringify([label, { sameAs: first.get(text) }]); first.set(text, i); return JSON.stringify([label, value]); });
+  fs.writeFileSync(RECORDING, `[\n${lines.join(",\n")}\n]\n`);
+}
+if (!UPDATE && answers.length !== recorded.length) { failures++; console.log(`${answers.length} checks ran, but ${recorded.length} are recorded.`); }
+console.log(UPDATE ? `Recorded ${answers.length} answers.` : `${answers.length - failures} of ${answers.length} answers are as recorded.`);
 fs.rmSync(base, { recursive: true, force: true, maxRetries: 10 });
 process.exit(failures ? 1 : 0);

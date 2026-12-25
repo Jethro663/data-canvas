@@ -1,39 +1,35 @@
-/** Timeline entries (server/timeline.mjs): notes by hand, and that nothing rewrites an entry. Entries from a review are tested in review.test.mjs. */
+/** Timeline entries (desktop/core/src/timeline.rs): notes by hand, and that nothing rewrites an entry. Entries from a review are tested in review.test.mjs. */
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { promises as fs } from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { Workspace } from "../server/workspace.mjs";
-import { addNote, noteEntry } from "../server/timeline.mjs";
+import { openWorkspace } from "./service.mjs";
 
 let ws, entry;
-const file = () => fs.readFile(path.join(ws.root, entry.path), "utf8");
+const file = () => ws.read(entry.path);
+const addNote = (id, text) => ws.send("POST", `/api/timeline/${id}/notes`, { text });
 
 before(async () => {
-  ws = new Workspace(await fs.mkdtemp(path.join(os.tmpdir(), "jdc-timeline-")));
-  await ws.scan();
+  ws = await openWorkspace();
   await ws.createItem({ type: "doc", title: "One", id: "doc-one" }, "ui");
   await ws.createItem({ type: "doc", title: "Two", id: "doc-two" }, "ui");
-  entry = await noteEntry(ws, { title: "Chose One", message: "Two was slow.", items: ["docs/one.md", "doc-one"] }, "note");
+  entry = await ws.send("POST", "/api/timeline", { title: "Chose One", message: "Two was slow.", items: ["docs/one.md", "doc-one"] });
 });
-after(async () => { ws.close(); await fs.rm(ws.root, { recursive: true, force: true }); });
+after(() => ws.done());
 
-test("a note names its items once and is found by id, path and search", () => {
-  const [e] = ws.timeline({ item: "doc-one" });
+test("a note names its items once and is found by id, path and search", async () => {
+  const [e] = await ws.timeline({ item: "doc-one" });
   assert.deepEqual([e.title, e.source, e.by, e.items], ["Chose One", "note", null, ["doc-one"]]);
   assert.equal(e.body, "Two was slow.\n\n## About\n\n- [One](../docs/one.md)\n");
-  assert.equal(ws.timeline({ item: "docs/one.md" }).length, 1);
-  assert.equal(ws.timeline({ item: "doc-two" }).length, 0);
-  assert.equal(ws.search("slow", { type: "timeline" }).length, 1);
+  assert.equal((await ws.timeline({ item: "docs/one.md" })).length, 1);
+  assert.equal((await ws.timeline({ item: "doc-two" })).length, 0);
+  assert.equal((await ws.search("slow", { type: "timeline" })).length, 1);
 });
 
 test("an entry is not an item: no graph node, and it never blocks deleting", async () => {
-  assert.ok(!ws.graph().nodes.some((n) => n.path === entry.path));
-  assert.ok(!ws.listItems().some((i) => i.path === entry.path));
+  assert.ok(!(await ws.graph()).nodes.some((n) => n.path === entry.path));
+  assert.ok(!(await ws.listItems()).some((i) => i.path === entry.path));
   await ws.deleteItem("doc-one", {}, "ui");
-  assert.equal(ws.timeline({ item: "doc-one" }).length, 1);
-  assert.deepEqual(ws.problems(), []);
+  assert.equal((await ws.timeline({ item: "doc-one" })).length, 1);
+  assert.deepEqual(await ws.problems(), []);
 });
 
 test("nothing rewrites, moves or deletes an entry", async () => {
@@ -52,10 +48,10 @@ test("nothing rewrites, moves or deletes an entry", async () => {
 
 test("a later note goes below what was written", async () => {
   const before = await file();
-  await addNote(ws, entry.id, "It broke.\n\n## Fixed");
-  await addNote(ws, entry.id, "Again.");
+  await addNote(entry.id, "It broke.\n\n## Fixed");
+  await addNote(entry.id, "Again.");
   const now = await file();
   assert.ok(now.startsWith(before.trimEnd()));
   assert.match(now, /\n\n## Added later\n\n- [\d-]+ [\d:]+ UTC: It broke\.\n\n {2}#### Fixed\n- [\d-]+ [\d:]+ UTC: Again\.\n$/);
-  await assert.rejects(addNote(ws, "doc-two", "x"), { code: "INVALID_INPUT" });
+  await assert.rejects(addNote("doc-two", "x"), { code: "INVALID_INPUT" });
 });

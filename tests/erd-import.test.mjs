@@ -5,15 +5,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mysqlToErd } from "../src/editors/erdImport.mjs";
 import { layoutErd } from "../src/editors/erdLayout.mjs";
-import { erdToMysql } from "../server/erd-sql.mjs";
-import { SCHEMAS, validate, checkSemantics } from "../server/schemas.mjs";
+import { erdToMysql } from "../src/editors/erdSql.mjs";
+import { openWorkspace } from "./service.mjs";
+
+const imported = []; // everything `read` made, for the last test
 
 const read = (sql, opts) => {
   let n = 0;
   const erd = mysqlToErd(sql, { newId: (p) => `${p}-${++n}`, ...opts });
-  const data = { formatVersion: 1, id: "erd-x", type: "erd", title: "x", ...erd };
-  assert.deepEqual(validate(SCHEMAS.erd, data), []);
-  if (!opts?.existing) assert.deepEqual(checkSemantics("erd", data).filter((p) => p.severity === "error"), []);
+  const { entities, relationships } = structuredClone(erd);
+  imported.push({ data: { formatVersion: 1, type: "erd", title: "x", entities, relationships }, whole: !opts?.existing });
   return erd;
 };
 const table = (erd, name) => erd.entities.find((e) => e.name === name) ?? assert.fail(`no table ${name}`);
@@ -180,4 +181,16 @@ test("applies DROP and RENAME, and reads the spelling of other databases", () =>
   assert.equal(table(erd, "c").indexes, undefined);
   assert.deepEqual(lines(erd), ["b.a_old many? -> one? c.fresh"]);
   assert.deepEqual(erd.messages, []);
+});
+
+test("the service accepts every ERD the tests above imported", async () => {
+  const ws = await openWorkspace();
+  try {
+    assert.ok(imported.length > 5);
+    for (const { data, whole } of imported) {
+      const { errors, problems } = await ws.check("erd", data);
+      assert.deepEqual(errors, []);
+      if (whole) assert.deepEqual(problems.filter((p) => p.severity === "error"), []);
+    }
+  } finally { await ws.done(); }
 });

@@ -65,7 +65,7 @@ pub struct Options {
     pub window: Option<Box<dyn Fn(WindowRequest) + Send + Sync>>,
 }
 
-/// Remembered between runs. Same file format as the Node service.
+/// Remembered between runs.
 struct Saved {
     file: PathBuf,
     recent: Vec<String>,
@@ -130,7 +130,7 @@ pub struct Service {
 }
 
 impl Service {
-    /// Listen on the wanted port or one of the 20 after it. Requests are
+    /// Listen on the wanted port or one of the 20 after it; 0 means any free port. Requests are
     /// answered on the current tokio runtime.
     pub async fn start(options: Options) -> io::Result<Arc<Service>> {
         let mut port = options.port;
@@ -142,6 +142,7 @@ impl Service {
                 Err(e) => return Err(e),
             }
         };
+        port = listener.local_addr()?.port();
         let service = Arc::new(Service {
             port,
             ui_token: new_token(),

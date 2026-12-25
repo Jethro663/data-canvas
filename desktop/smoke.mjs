@@ -43,7 +43,7 @@ async function until(what, fn, ms = 60_000) {
 }
 const step = (text) => console.log(`ok  ${text}`);
 
-// Agent review would hold what jdc makes below; tests/review.test.mjs and conformance.mjs cover it.
+// Agent review would hold what jdc makes below; tests/review.test.mjs and answers.test.mjs cover it.
 mkdirSync(data);
 writeFileSync(path.join(data, "state.json"), '{ "agentReview": false }');
 const env = { ...process.env, JDC_DESKTOP_DATA: data, JDC_RUNTIME_DIR: path.dirname(runtime) };

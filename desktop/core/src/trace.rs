@@ -1,7 +1,20 @@
 //! Traceability report: for every requirement, what implements it, what tests
-//! it and what is still missing. The rules, such as which links count, are
-//! explained at the top of `server/traceability.mjs`. This module only reads
-//! the workspace graph; it never writes a file.
+//! it and what is still missing. Used by GET /api/traceability, `jdc trace` and
+//! the Traceability tab. Everything here is pure: it reads the workspace graph
+//! (`Workspace::graph`) and returns data or text; it never writes a file.
+//!
+//! Rules:
+//!   - A requirement is a document whose frontmatter has `type: requirement`.
+//!   - Only typed links in links.json count, and direction matters:
+//!     X implements REQ, X tests REQ, X documents REQ, REQ decided_by X,
+//!     REQ requires X, REQ depends_on X.
+//!     A plain mention ([[id]], a Markdown link, a board card) says two items
+//!     are related, not that one fulfils the other. Those and all other links
+//!     are listed under `other` and never count as coverage.
+//!   - Archived items are left out: an archived requirement needs no coverage
+//!     and an archived test or implementation gives none.
+//!   - The report shows recorded links. It does not prove that code or tests
+//!     exist or pass.
 
 use crate::util::{is_true, iso_now, list, one_line, plain, text};
 use indexmap::IndexSet;

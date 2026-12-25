@@ -3,7 +3,7 @@
  *
  * The file stores meaning (entities, fields, keys, relationships with
  * cardinality on both ends) plus each entity's x/y position; see
- * server/schemas.mjs "erd". Edges on the canvas are derived from
+ * desktop/core/src/schemas.json "erd". Edges on the canvas are derived from
  * relationships, so moving an entity never changes the model.
  *
  * Canvas: drag from a field's side dot to another entity's field to create a
@@ -11,7 +11,7 @@
  * drawn in crow's-foot notation: bar = one, fork = many, circle = optional.
  * The inspector edits entities, fields, indexes and relationships. Import MySQL
  * (erdImport.mjs) adds tables from pasted SQL. Exports: MySQL DDL
- * (server/erd-sql.mjs, shared with the CLI),
+ * (src/editors/erdSql.mjs),
  * Mermaid erDiagram, PNG/SVG. Problems (dangling keys, duplicate names) come
  * from the service's validation and are listed in the inspector.
  */
@@ -27,7 +27,7 @@ import { useItem } from '../useItem'
 import { CannotEdit, ConflictBanner, DeletedBanner } from './Conflict'
 import { FIT, Overview, useUndo, useDebounced, exportDiagram, download } from './flowShared'
 import { Icon } from '../icons'
-import { erdToMysql, indexName } from '../../server/erd-sql.mjs'
+import { erdToMysql, indexName } from './erdSql.mjs'
 import { layoutErd } from './erdLayout.mjs'
 import type { ErdImport } from './erdImport.mjs'
 import { ImportSqlDialog, count } from '../shell/ImportSql'
@@ -460,7 +460,7 @@ function withoutField(e: Entity, fid: string): Entity {
  * Each index has a name (empty = generated, shown as the placeholder), a kind
  * (ordinary, unique or MySQL full-text) and an ordered list of columns; column
  * order matters for MySQL, so columns can be moved up and down. Saved to
- * `indexes` in the ERD file and exported by server/erd-sql.mjs.
+ * `indexes` in the ERD file and exported by src/editors/erdSql.mjs.
  */
 function IndexEditor({ e, selField, update }: { e: Entity; selField?: string; update: (fn: (e: Entity) => Entity) => void }) {
   const indexes = e.indexes ?? []

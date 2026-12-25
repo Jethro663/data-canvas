@@ -15,6 +15,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { programs } from "../desktop/service.mjs";
 
 const REPO = path.resolve(process.env.JDC_REPO || path.join(path.dirname(fileURLToPath(import.meta.url)), ".."));
 const MOD = process.platform === "darwin" ? "Meta" : "Control";
@@ -28,9 +29,10 @@ const PORT = 5010;
 const URL = `http://127.0.0.1:${PORT}`;
 const env = { ...process.env, JDC_RUNTIME_DIR: path.join(base, "runtime"), JDC_STATE_DIR: path.join(base, "state") };
 
+const { service: program } = await programs();
 let service;
 async function start(folder) {
-  service = spawn(process.execPath, [path.join(REPO, "server", "main.mjs"), folder, "--no-open", "--port", String(PORT)], { env });
+  service = spawn(program, [folder, "--no-open", "--port", String(PORT), "--dist", path.join(REPO, "dist")], { env });
   let log = "";
   await new Promise((resolve, reject) => {
     for (const s of [service.stdout, service.stderr]) s.on("data", (d) => { log += d; if (log.includes("Press Ctrl+C")) resolve(); });
