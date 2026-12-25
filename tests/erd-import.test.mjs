@@ -168,3 +168,16 @@ test("the layout never puts two tables on top of each other", () => {
   for (const a of boxes) for (const b of boxes) assert.ok(a === b || a.x !== b.x || a.y + a.h < b.y || b.y + b.h < a.y);
   for (const r of rels) assert.ok(pos.get(r.from.entity).x > pos.get(r.to.entity).x);
 });
+
+test("applies DROP and RENAME, and reads the spelling of other databases", () => {
+  const erd = read(`
+    CREATE TABLE "a" ("id" int PRIMARY KEY, gone int, old text[], CONSTRAINT c UNIQUE (gone, old));
+    CREATE TABLE [dbo].[b] ([Id] int NOT NULL PRIMARY KEY, a_old text REFERENCES a (old));
+    ALTER TABLE a RENAME COLUMN old TO fresh;
+    ALTER TABLE ONLY a DROP COLUMN IF EXISTS gone, DROP COLUMN IF EXISTS never;
+    ALTER TABLE a RENAME TO c;`);
+  assert.deepEqual(table(erd, "c").fields.map((f) => `${f.name} ${f.type}`), ["id int", "fresh text[]"]);
+  assert.equal(table(erd, "c").indexes, undefined);
+  assert.deepEqual(lines(erd), ["b.a_old many? -> one? c.fresh"]);
+  assert.deepEqual(erd.messages, []);
+});
