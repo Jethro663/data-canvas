@@ -131,11 +131,6 @@ try {
   await page.getByText("Gaps (").waitFor();
   await shot("trace");
 
-  await open("Identity");
-  await page.getByTitle("Toggle theme").click();
-  await large();
-  await shot("dark");
-
   const [download] = await Promise.all([page.waitForEvent("download"), page.locator(".menu").getByRole("button", { name: "Export" }).click()]);
   const file = path.join(base, "export.html");
   await download.saveAs(file);
