@@ -162,7 +162,7 @@ test("changes made by other programs are noticed, in new folders too", async () 
 
 test("a file the app has saved is still watched when another program edits it in place", async () => {
   const doc = jdc("item", "create", "--type", "doc", "--title", "Shared").json;
-  const { rev } = jdc("item", "meta", doc.id, "--status", "review").json;
+  const { rev } = jdc("item", "meta", doc.id, "--status", "approved").json;
   await new Promise((r) => setTimeout(r, 1000)); // the save's own events are over
   await fs.appendFile(path.join(wsDir, doc.path), "\nquagga\n");
   await until(() => jdc("search", "quagga").json.length === 1, "the edit");
@@ -203,10 +203,12 @@ test("fast saves succeed while another program keeps reading the file", async ()
 
 test("renaming only the case of a file name works", async () => {
   const made = jdc("item", "create", "--type", "doc", "--title", "Case", "--path", "docs/case.md").json;
+  jdc("item", "meta", made.id, "--status", "approved"); // leaves one version in the history
   const r = jdc("file", "move", "docs/case.md", "docs/Case.md");
   assert.equal(r.code, 0, JSON.stringify(r.json));
   assert.ok((await fs.readdir(path.join(wsDir, "docs"))).includes("Case.md"));
   assert.equal(jdc("item", "get", made.id).json.path, "docs/Case.md");
+  assert.equal(jdc("item", "history", made.id).json.length, 1, "the history survives the rename");
   await new Promise((done) => setTimeout(done, 1000)); // let the watcher report the old name
   assert.deepEqual(jdc("tree").json.files.map((f) => f.path).filter((p) => /^docs\/case\.md$/i.test(p)), ["docs/Case.md"]);
 });

@@ -26,7 +26,7 @@
 import { promises as fs, watch as fsWatch } from "node:fs";
 import path from "node:path";
 import { splitFrontmatter, parseFrontmatter, setFrontmatterKeys } from "./frontmatter.mjs";
-import { SCHEMAS, FORMAT_VERSION, validate, checkSemantics, LINK_TYPES } from "./schemas.mjs";
+import { SCHEMAS, FORMAT_VERSION, validate, checkSemantics, LINK_TYPES, STATUSES, DOC_KINDS } from "./schemas.mjs";
 import { revisionOf, newId, atomicWrite, exists, slugify, stripBom, renameFile, JdcError, safeResolve, toRel } from "./util.mjs";
 
 /** Folders never scanned (dependencies, VCS, build output, J-D-C's own cache). */
@@ -57,9 +57,22 @@ export function isTextPath(rel) {
 const DEFAULT_DIR = { doc: "docs", board: "boards", erd: "models" };
 const ID_PREFIX = { doc: "doc", board: "board", erd: "erd" };
 
-/** Pull plain words out of a Markdown body for search (cheap, not a full renderer). */
+/**
+ * Pull plain words out of a Markdown body for search (cheap, not a full renderer).
+ * Hyphens and underscores inside a word stay, so "server-side" and "user_id" can be found.
+ */
 function markdownText(body) {
-  return body.replace(/```[\s\S]*?```/g, (m) => m.replace(/```\w*/g, " ")).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[#>*_`|~-]+/g, " ");
+  return body.replace(/```[\s\S]*?```/g, (m) => m.replace(/```\w*/g, " ")).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[#>*`|~]+|(?<![\p{L}\p{N}])[-_]+|[-_]+(?![\p{L}\p{N}])/gu, " ");
+}
+
+/**
+ * Refuse a document status or kind that is not in the documented lists. Agents
+ * and scripts only: the app's own editors offer the lists as menus. Files that
+ * already hold another value stay as they are until someone sets that key.
+ */
+function checkDocMeta({ status, type }) {
+  if (status != null && !STATUSES.includes(status)) throw new JdcError("INVALID_INPUT", `Status must be one of: ${STATUSES.join(", ")} (got "${status}").`);
+  if (type != null && !DOC_KINDS.includes(type)) throw new JdcError("INVALID_INPUT", `Kind must be one of: ${DOC_KINDS.join(", ")} (got "${type}").`);
 }
 
 /** Relative .md links and [[id]] mentions inside a Markdown body. */
@@ -635,14 +648,39 @@ export class Workspace {
     const isNew = !current;
     await atomicWrite(abs, bytes);
     const rev = revisionOf(bytes);
-    this.selfWrites.set(rel, rev);
-    setTimeout(() => { if (this.selfWrites.get(rel) === rev) this.selfWrites.delete(rel); }, 3000);
+    this.markSelfWrite(rel, rev);
     for (let d = path.posix.dirname(rel); d !== "."; d = path.posix.dirname(d)) this.dirs.add(d);
     const entry = await this.indexFile(rel);
     if (rel === "links.json") await this.loadLinks();
     this.emit({ type: "changed", path: rel, id: entry?.id, rev, actor });
     if (isNew) this.emit({ type: "tree" });
     return entry;
+  }
+
+  /** Remember for 3 s that the app itself produced this revision, so the watcher does not announce it again. */
+  markSelfWrite(rel, rev) {
+    this.selfWrites.set(rel, rev);
+    setTimeout(() => { if (this.selfWrites.get(rel) === rev) this.selfWrites.delete(rel); }, 3000);
+  }
+
+  /**
+   * History folders are named after the file's path ("/" becomes "__"), so a
+   * move must rename them or the old versions can no longer be listed. If the
+   * new path already has history from an earlier file, the versions are merged.
+   */
+  async moveHistory(from, to, isDir) {
+    const base = path.join(this.root, ".jdc", "history");
+    const fromKey = from.replace(/\//g, "__"), toKey = to.replace(/\//g, "__");
+    for (const name of await fs.readdir(base).catch(() => [])) {
+      if (isDir ? !name.startsWith(fromKey + "__") : name !== fromKey) continue;
+      const target = path.join(base, toKey + name.slice(fromKey.length));
+      // When only the case changes, Windows and macOS see one folder under both
+      // names. Merging and then removing the old one would delete the history.
+      const [a, b] = await Promise.all([fs.stat(path.join(base, name)), fs.stat(target).catch(() => null)]);
+      if (!b || (a.ino === b.ino && a.dev === b.dev)) { await renameFile(path.join(base, name), target); continue; }
+      for (const f of await fs.readdir(path.join(base, name))) await renameFile(path.join(base, name, f), path.join(target, f));
+      await fs.rm(path.join(base, name), { recursive: true, force: true });
+    }
   }
 
   async saveHistory(rel, bytes, actor) {
@@ -677,6 +715,7 @@ export class Workspace {
     if (this.byId.has(id)) throw new JdcError("ALREADY_EXISTS", `Id "${id}" is already used by ${this.byId.get(id)}.`);
     let bytes;
     if (type === "doc") {
+      if (actor !== "ui") checkDocMeta({ status: input.status, type: input.kind });
       const meta = { id, title, type: input.kind || "doc", status: input.status || "draft", tags: input.tags?.length ? input.tags : null };
       const body = input.content != null ? String(input.content) : `# ${title}\n\n`;
       bytes = Buffer.from(setFrontmatterKeys(body, meta));
@@ -715,6 +754,7 @@ export class Workspace {
     let bytes;
     if (entry.type === "doc" || entry.type === "file") {
       let text = content != null ? String(content) : (await fs.readFile(path.join(this.root, entry.path), "utf8"));
+      if (meta && entry.type === "doc" && actor !== "ui") checkDocMeta(meta);
       if (meta && entry.type === "doc") text = setFrontmatterKeys(text, meta);
       bytes = Buffer.from(text);
     } else if (data !== undefined) {
@@ -880,11 +920,17 @@ export class Workspace {
     const caseOnly = fromAbs !== toAbs && fromAbs.toLowerCase() === toAbs.toLowerCase();
     if ((await exists(toAbs)) && !(caseOnly && (await sameFile()))) throw new JdcError("ALREADY_EXISTS", `"${toRel_}" already exists.`);
     await fs.mkdir(path.dirname(toAbs), { recursive: true });
+    const from = toRel(this.root, fromAbs), to = toRel(this.root, toAbs);
+    const isDir = (await fs.stat(fromAbs)).isDirectory();
     await renameFile(fromAbs, toAbs);
+    await this.moveHistory(from, to, isDir);
     await this.scan();
-    this.emit({ type: "moved", from: toRel(this.root, fromAbs), to: toRel(this.root, toAbs), actor });
+    // The watcher will report the new paths too; mark them as our own so the
+    // move is not also logged as an outside edit.
+    for (const [rel, entry] of this.index) if (rel === to || rel.startsWith(to + "/")) this.markSelfWrite(rel, entry.rev);
+    this.emit({ type: "moved", from, to, actor });
     this.emit({ type: "tree" });
-    return { from: toRel(this.root, fromAbs), to: toRel(this.root, toAbs) };
+    return { from, to };
   }
 
   async mkdir(rel) {

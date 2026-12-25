@@ -285,7 +285,7 @@ jdc file read|write|move|mkdir ... | jdc trash list|restore <name> | jdc activit
 
 ### End-to-end proof (done)
 
-With the app open in a browser on the sample workspace, the CLI added a board node and edge (they appeared at once with a notice). It changed a document's status while that document had unsaved edits (the conflict banner and diff appeared). It was refused with `ACCESS_DISABLED` after access was switched off. A stale revision returned `REVISION_CONFLICT`, and an edge to a missing node was refused. Not yet repeated with Claude Code or Codex driving the CLI themselves.
+With the app open in a browser on the sample workspace, the CLI added a board node and edge (they appeared at once with a notice). It changed a document's status while that document had unsaved edits (the conflict banner and diff appeared). It was refused with `ACCESS_DISABLED` after access was switched off. A stale revision returned `REVISION_CONFLICT`, and an edge to a missing node was refused. Claude Code repeated the scenario by driving the CLI itself on 2026-12-25; see the [run record](docs/agent-runs/2026-12-25-claude-code/README.md). Not yet repeated with Codex.
 
 ## 8. UX layout
 
@@ -320,7 +320,7 @@ Phases 0 to 4 of the original plan are covered by version 0.1.0, in the web-app 
 ### Next (0.2)
 
 1. ~~Run on Windows and macOS and fix what breaks.~~ Done.
-2. Have Claude Code and Codex run the end-to-end agent scenario themselves; record the results.
+2. Have Codex run the end-to-end agent scenario itself; record the results. ([Claude Code run](docs/agent-runs/2026-12-25-claude-code/README.md) is done.)
 3. Board: lock, distribute and layer order (copy/paste and the object list are done).
 4. ERD: SQL import (the index editor is done).
 5. ~~Workspace graph view~~ (done) and a traceability report.
@@ -337,7 +337,7 @@ Phases 0 to 4 of the original plan are covered by version 0.1.0, in the web-app 
 
 | Layer | What exists |
 |---|---|
-| Service tests (`npm test`) | 17 tests: create and search, stale revision refused, patch validation and cascade, protected delete and trash, history on overwrite, frontmatter round trip, workspace graph (links, mentions, board cards, broken targets, focus depth), board copy/paste rules (`tests/board-clipboard.test.mjs`), and ERD index DDL export, checks and field-removal cascade (`tests/erd-indexes.test.mjs`) |
+| Service tests (`npm test`) | 20 tests: create and search, stale revision refused, patch validation and cascade, protected delete and trash, history on overwrite, frontmatter round trip, search for hyphenated words, status and kind checks, history kept on move, workspace graph (links, mentions, board cards, broken targets, focus depth), board copy/paste rules (`tests/board-clipboard.test.mjs`), and ERD index DDL export, checks and field-removal cascade (`tests/erd-indexes.test.mjs`) |
 | Type check and build (`npm run build`) | Passes |
 | Lint (`npm run lint`) | No errors; style warnings remain |
 | Browser test | Run by hand against the sample workspace: documents in all modes, board, ERD, agent edits, conflict banner, access switch, light theme |
@@ -352,7 +352,8 @@ Still to add: UI component tests, a fuller automated browser test (`tests/ui-smo
 - [x] Revision checks, history, trash and conflict handling
 - [x] Sample workspace and README
 - [x] Windows and macOS verified (CI machines)
-- [ ] Real Claude Code / Codex end-to-end run recorded
+- [x] Real Claude Code end-to-end run [recorded](docs/agent-runs/2026-12-25-claude-code/README.md)
+- [ ] Real Codex end-to-end run recorded
 - [ ] Accessibility pass (keyboard-only and screen reader)
 - [ ] Automated UI tests
 - [ ] Recovery and large-workspace tests
@@ -371,7 +372,7 @@ Still to add: UI component tests, a fuller automated browser test (`tests/ui-smo
 ## 14. Next backlog
 
 1. ~~Run `start.bat` and the CLI on Windows.~~ Done.
-2. Ask Claude Code to follow `AGENTS.md` on the sample workspace and record the commands and results.
+2. ~~Ask Claude Code to follow `AGENTS.md` on the sample workspace and record the commands and results.~~ Done: [run record](docs/agent-runs/2026-12-25-claude-code/README.md). Next: the same with Codex.
 3. Add board lock, distribute and layer order.
 4. ~~Add an ERD index editor.~~ Done.
 5. ~~Add a workspace graph panel.~~ Done: graph tab, impact focus and `jdc graph`. Next: a traceability report.
