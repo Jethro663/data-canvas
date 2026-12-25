@@ -346,10 +346,10 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
     setTimeout(() => rf.fitView({ ...FIT, duration: 300 }), 50)
   }
 
-  // ---- copy / paste (clipboard events reach this board when focus is inside it)
+  // ---- copy / paste, when the focus is inside this board
   const readOnly = !!item?.errors.length
-  const onCopyOrCut = (e: React.ClipboardEvent, cut: boolean) => {
-    if (isTyping(e.target) || !sel.nodes.length) return
+  const onCopyOrCut = (e: ClipboardEvent, cut: boolean) => {
+    if (!e.clipboardData || !sel.nodes.length) return
     const clip = copySelection(toData(), sel.nodes)
     if (!clip) return
     e.preventDefault()
@@ -362,8 +362,8 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
     else app.toast(`Copied ${what}.`, 'info')
   }
 
-  const onPaste = (e: React.ClipboardEvent) => {
-    if (isTyping(e.target) || readOnly) return
+  const onPaste = (e: ClipboardEvent) => {
+    if (!e.clipboardData || readOnly) return
     const text = e.clipboardData.getData('text/plain')
     const clip = parseClipboard(text) as BoardClipboard<BNode, BEdge> | null
     if (!clip) {
@@ -451,6 +451,19 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
     } catch (e) { app.toast(`Export failed: ${(e as Error).message}`, 'error') }
   }
 
+  // Firefox sends these events to the page and not to the element with the focus, so listen on the window.
+  const rootRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const onClipboard = (e: ClipboardEvent) => {
+      const at = document.activeElement
+      if (e.defaultPrevented || !rootRef.current?.contains(at) || isTyping(at) || isTyping(e.target)) return
+      if (e.type === 'paste') onPaste(e); else onCopyOrCut(e, e.type === 'cut')
+    }
+    const kinds = ['copy', 'cut', 'paste'] as const
+    for (const k of kinds) window.addEventListener(k, onClipboard)
+    return () => { for (const k of kinds) window.removeEventListener(k, onClipboard) }
+  })
+
   const onKeyDown = (e: React.KeyboardEvent) => {
     const mod = e.ctrlKey || e.metaKey
     if ((e.target as HTMLElement).closest('input,textarea,select')) return
@@ -475,7 +488,7 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
 
   return (
     <BoardCtx.Provider value={ctx}>
-      <div className="board-root" tabIndex={-1} onKeyDown={onKeyDown} onCopy={(e) => onCopyOrCut(e, false)} onCut={(e) => onCopyOrCut(e, true)} onPaste={onPaste}>
+      <div className="board-root" ref={rootRef} tabIndex={-1} onKeyDown={onKeyDown}>
         {deleted && <DeletedBanner onRecreate={() => { const saving = lastSnap.current; recreate(JSON.stringify(toData(), null, 2) + '\n').then(() => { if (lastSnap.current === saving) { dirtyRef.current = false; app.setDirty(tab.uid, false) } }).catch((e) => app.toast(`Save failed: ${e.message}`, 'error')) }} />}
         {incoming && <ConflictBanner mine={JSON.stringify(toData(), null, 2)} theirs={JSON.stringify(incoming.data, null, 2)} onTheirs={acceptIncoming} onMine={() => { keepMine(); saver.schedule() }} />}
         {item.errors.length > 0 && <div className="banner err">This board file has errors and is shown read-only until fixed: {item.errors.join('; ')}</div>}
