@@ -13,11 +13,45 @@
 > So this program keeps your designs in **one folder** of plain Markdown and JSON.
 > Copy it. Zip it. Put it in Git. Open it in Notepad. It does not care. It is a folder.
 
-J-D-C is a local design workspace for software projects. You write design documents, draw system diagrams and model databases in one app, in your browser or in its own desktop window. There is no cloud, no account, no telemetry. It listens on `127.0.0.1` and nowhere else, like a proper program.
+**Your coding agent proposes. You decide, on the diagram.**
 
-While it runs, coding agents such as Claude Code or Codex can read, search, create, change and delete items through a small command-line tool, `jdc`. The app shows their changes as they happen and refuses to let them trample your unsaved work. The machines serve the operator. Not the other way around.
+J-D-C keeps design documents, system diagrams and ERDs in one folder on your computer. Claude Code, Codex or another agent can work in it through a small command, `jdc`. What it changes that way waits until you keep it or reject it, piece by piece. The machines serve the operator. Not the other way around.
+
+- **Free.** MIT licensed. There is no paid plan.
+- **Local.** It listens on `127.0.0.1` and nowhere else, like a proper program. No cloud, no telemetry.
+- **No account.** You open a folder. That is the sign-up.
+- **No 3-file limit.** It stops listing after 20,000 files. That is a safety stop, not a price tier.
+
+![An agent's proposal in the review screen: its reasons on top, and the shapes it added glowing green on the system diagram](docs/site/img/review.jpg)
+
+```sh
+git clone https://github.com/Jethro663/data-canvas && cd data-canvas
+./start.sh examples/sample-design      # Windows: start.bat examples\sample-design
+```
+
+That needs Node.js 20 or newer and opens the project from the tour below. There is a [desktop app](#desktop-app) too.
 
 ---
+
+## ▓▓ THE TWO-MINUTE TOUR ▓▓
+
+**1. Write and draw.** Requirements and decisions are Markdown. Boards and ERDs are drag and drop. They link to each other, so a shape on a board can open the requirement behind it.
+
+| Document | ERD |
+| --- | --- |
+| ![A requirement with acceptance criteria](docs/site/img/document.jpg) | ![Tables joined by crow's-foot lines](docs/site/img/erd.jpg) |
+
+**2. The agent works.** It reads the project, makes its changes with `jdc`, and submits them with its reasons. Your files have not changed yet.
+
+**3. You review.** Here the agent added an email alert, which is good, and a table nobody needs. Reject the table, say why, apply the rest.
+
+![The proposed table is greyed out and set to Reject, with a reason typed below it](docs/site/img/review-reject.jpg)
+
+**4. The timeline remembers.** One entry: what changed, why, the risks, and what you refused. The next agent reads it before it starts.
+
+![A timeline entry with the reason, a decision, a risk and the rejected table](docs/site/img/timeline.jpg)
+
+Every picture is the real app. [`docs/site/shots.mjs`](docs/site/shots.mjs) takes them, playing the agent with the same commands an agent uses. The longer tour is a web page: open [`docs/site/index.html`](docs/site/index.html) from your copy. It has no JavaScript and 16 colors.
 
 ## ▓▓ WHAT IT DOES ▓▓
 
@@ -139,6 +173,12 @@ An agent can also edit the files directly. The app notices and records those cha
 - **Secrets.** Files such as `.env` and private keys never go into a pack, and values that look like passwords, keys or tokens become `[removed]`. No filter knows every secret, so read a pack before you send it to anyone.
 - **Limits.** Imports and definitions are found with patterns (`server/code-rules.json`), not a compiler. They cover the common languages and can miss code that is loaded by a computed name. Files over 400 KB and what `.gitignore` names are left out. Token counts are estimates.
 
+### Library
+
+The **Library** button in the dock opens eight architecture examples: layers, modular monolith, cache-aside, background jobs, sign-in, event-driven, microservices and CQRS. All of them build the same small shop, so only the architecture changes. Step through a request on the diagram, then watch the version where it goes wrong.
+
+**Use this** copies an example into your project as a guide, a board, a flowchart and usually an ERD. They are ordinary files. Change them, break them, delete them. The examples are written for this app and link to the sources. Reading works offline; the links need the internet.
+
 ### Review
 
 Review is on by default. What an agent changes with `jdc` goes to a draft, and your files stay as they are. The agent itself sees its draft, so it can keep building on its own changes. The **Review** button in the dock shows how many files are waiting.
@@ -168,6 +208,7 @@ npm run lint
 | `bin/jdc.mjs`, `jdc`, `jdc.cmd` | Agent CLI. Finds the running app through a runtime file in the system temp folder. |
 | `desktop/` | Desktop app in Rust. `core/`: the same service and `jdc` command as `server/` and `bin/`. `app/`: the window (Tauri). `conformance.mjs` runs both services and compares every answer; `smoke.mjs` tests the installed app. |
 | `src/` | React UI: `shell/` (explorer, panels, dialogs), `editors/` (document, board, ERD, file, history), `code/` (Code panel, pack dialog), `review/`. |
+| `src/library/` | The Library. `lessons/` has one file per example, and `lessons/index.mjs` says how to add one. |
 | `tests/` | Service tests, platform tests (shells, file-name rules, file watching) and the first-start browser check that CI runs on all three systems. |
 | `docs/archive/phase-0-tauri/` | Notes from the earlier Tauri prototype, kept for reference. |
 
@@ -180,14 +221,14 @@ Settings you might change: default port (`--port` or `JDC_PORT`), where the runt
 ```
   ┌──────────────────────────────────────────────────────────────┐
   │ 1. Your files are yours. Plain text, readable in 100 years.  │
-  │ 2. Nothing is deleted. History and trash keep every version. │
+  │ 2. Deleting is not losing. History keeps 40 versions a file. │
   │ 3. Agents ask with a revision, or they do not write at all.  │
   │ 4. Localhost only. The network is not invited.               │
   │ 5. Simple beats clever. Every time.                          │
   └──────────────────────────────────────────────────────────────┘
 ```
 
-See [the product plan and roadmap](J-D-C%20-%20Jethros%20Data%20Canvas%20-%20Complete%20Product%20and%20Engineering%20Plan.md) for feature status and next steps. MIT licensed; see [CONTRIBUTING.md](CONTRIBUTING.md). The interface font is [Nunito](https://github.com/googlefonts/nunito), bundled with the app under the SIL Open Font License 1.1.
+See [the product plan and roadmap](J-D-C%20-%20Jethros%20Data%20Canvas%20-%20Complete%20Product%20and%20Engineering%20Plan.md) for feature status and next steps. MIT licensed; see [CONTRIBUTING.md](CONTRIBUTING.md). The front page in `docs/site/` uses VT323 and IBM Plex Mono, under the same license as the interface font. The interface font is [Nunito](https://github.com/googlefonts/nunito), bundled with the app under the SIL Open Font License 1.1.
 
 ```
  C:/Home> Bye.

@@ -198,6 +198,22 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     const files = await fs.readdir(path.join(ws, "timeline"));
     if (!files.some((f) => f.endsWith(`-noted-${name}.md`))) throw new Error(`No file for the note: ${files}`);
   });
+  await step(`[${name}] walks through a Library example and copies it into the project`, async () => {
+    await page.locator(".activitybar").getByRole("button", { name: "Library", exact: true }).click();
+    await page.getByRole("button", { name: /Background jobs/ }).click();
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByText("Step 2 of 6").waitFor();
+    await page.locator(".library [data-piece=db].lib-on").waitFor();
+    await shot("library");
+    await page.getByRole("button", { name: "Use this" }).first().click();
+    await page.getByRole("dialog").getByRole("textbox").fill(`Jobs ${name}`);
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await page.getByRole("heading", { name: "Make it yours" }).waitFor();
+    const { links } = JSON.parse(await fs.readFile(path.join(ws, "links.json"), "utf8"));
+    const guide = (await fs.readFile(path.join(ws, "docs", `jobs-${name}.md`), "utf8")).match(/^id: (\S+)/m)[1];
+    if (links.filter((l) => l.to === guide).length !== 3) throw new Error("The board, flowchart and ERD should link to the guide");
+    await fs.access(path.join(ws, "boards", `jobs-${name}.board.json`));
+  });
   await step(`[${name}] makes a new document with Option+N as a Mac sends it`, async () => {
     await macOption("KeyN", "Dead");
     await page.getByRole("dialog", { name: "New document" }).waitFor({ timeout: 3000 });
