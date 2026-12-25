@@ -735,6 +735,8 @@ export class Workspace {
     this.markSelfWrite(rel, rev);
     for (let d = path.posix.dirname(rel); d !== "."; d = path.posix.dirname(d)) this.dirs.add(d);
     const entry = await this.indexFile(rel);
+    // Images and other files that are not text have a revision made of time and size, known only now.
+    if (entry && entry.rev !== rev) this.markSelfWrite(rel, entry.rev);
     if (rel === "links.json") await this.loadLinks();
     this.emit({ type: "changed", path: rel, id: entry?.id, rev, actor });
     if (isNew) this.emit({ type: "tree" });
