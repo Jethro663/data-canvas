@@ -69,6 +69,7 @@ jobs:
       - name: Start the app and use it
         run: node tests/ui-smoke.mjs
       - name: Try to lose unsaved changes
+        if: ${{ !cancelled() }} # also when the step before failed, so one run shows all problems
         run: node tests/ui-unsaved.mjs
       - uses: actions/upload-artifact@v7
         if: always()
