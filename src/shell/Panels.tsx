@@ -197,7 +197,7 @@ export function Explorer() {
         onDragOver={(e) => e.preventDefault()} onDrop={(e) => onDrop(e, '')}>
         {tree.children.map((c) => row(c, 0))}
         {!tree.children.length && <div className="empty"><p>This folder is empty.</p><button className="btn" onClick={() => app.newItem('doc', 'docs')}>New document</button></div>}
-        {app.status.workspace?.truncated && <div className="empty">Only the first 20,000 files are listed.</div>}
+        {app.status.workspace?.truncated && <div className="empty">This folder is very large. Of the files that are not documents, boards or ERDs, only 20,000 are listed.</div>}
         <div style={{ height: 40 }} onContextMenu={(e) => { e.preventDefault(); setMenu({ at: { x: e.clientX, y: e.clientY }, items: dirMenu('') }) }} />
       </div>
       {menu && <ContextMenu at={menu.at} items={menu.items} onClose={() => setMenu(null)} />}

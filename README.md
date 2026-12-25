@@ -20,7 +20,7 @@ J-D-C keeps design documents, system diagrams and ERDs in one folder on your com
 - **Free.** MIT licensed. There is no paid plan.
 - **Local.** It listens on `127.0.0.1` and nowhere else, like a proper program. No cloud, no telemetry.
 - **No account.** You open a folder. That is the sign-up.
-- **No 3-file limit.** It stops listing after 20,000 files. That is a safety stop, not a price tier.
+- **No 3-file limit.** Code stops being listed after 20,000 files. Documents and boards never do. That is a safety stop, not a price tier.
 
 ![An agent's proposal in the review screen: its reasons on top, and the shapes it added glowing green on the system diagram](docs/site/img/review.jpg)
 
@@ -64,6 +64,7 @@ Every picture is the real app. [`docs/site/shots.mjs`](docs/site/shots.mjs) take
 | Workspace graph | One canvas showing every document, board and ERD and how they link: typed links from `links.json` plus `[[id]]` mentions, Markdown links and board cards. Filter by type, focus on one item to see what it touches (1 to 3 links away), spot broken links and unlinked items, double-click to open. Export PNG or SVG. |
 | Traceability report | One row per requirement: what implements it, what tests it, its acceptance criteria and decisions. Lists the gaps: requirements nobody implements or tests, test plans that test nothing, broken links. Only typed links count; a mention is not a test. Export Markdown or CSV (also `jdc trace --format md`). |
 | Code and packs | Keep the code in the same folder and pin the files that build an item to it. When one of them changes, the item is marked **stale** until you or an agent say it is still right. The **Code** panel also shows what a change touches: what to read again, what may break, which tests to run. **Make a pack** gives one Markdown file with the item, what it links to and its code, inside a token budget, to paste into any agent. |
+| Code scan | Reads the code in the folder and drafts a board of its parts, an ERD of its tables, a list of its API routes and the pins between them. The draft waits in **Review**, where you keep or reject each part. Later the same scan compares: tables, columns, routes and parts that are in the code and not on the canvas, or the other way round. Tick what the canvas should take over, ignore what you planned that way, or copy the list for an agent. See [what it can and cannot read](#code-scan). |
 | Share | **Export** in the menu bar saves the whole project as one HTML file: every document, board and ERD, the images in documents, the graph and the traceability report. Anyone can open it in a browser, on a phone too, without this app or the internet. It leaves out `AGENTS.md`, `CLAUDE.md`, other files, history and trash. It is a copy to read, not to edit. |
 | Safety | Every overwrite keeps the previous version in `.jdc/history/`: the newest 20, then one per hour of work. Deletes go to `.jdc/trash/`, also when another program deletes a document, board or ERD while the app is open. If a file changes on disk while you have unsaved edits, you choose: compare, load theirs or keep yours. |
 | Agents | The `jdc` CLI, an `AGENTS.md` written into each workspace, an on/off switch for agent access and a log of recent changes by you, agents or other programs. |
@@ -173,6 +174,26 @@ An agent can also edit the files directly. The app notices and records those cha
 - **Secrets.** Files such as `.env` and private keys never go into a pack, and values that look like passwords, keys or tokens become `[removed]`. No filter knows every secret, so read a pack before you send it to anyone.
 - **Limits.** Imports and definitions are found with patterns (`server/code-rules.json`), not a compiler. They cover the common languages and can miss code that is loaded by a computed name. Files over 400 KB and what `.gitignore` names are left out. Token counts are estimates.
 
+### Code scan
+
+Open the folder that holds your code, then press **Draft from the code in this folder…** on the start page, or use the **Code** panel or the command palette. Nothing is run, and nothing leaves your computer: the scan reads the code as text.
+
+| It drafts | From |
+| --- | --- |
+| Tables | SQL files (MySQL, PostgreSQL, SQLite, SQL Server), `CREATE TABLE` inside code, Prisma, Rails `schema.rb`, Diesel, Drizzle, Laravel and Knex migrations, Django, SQLAlchemy, SQLModel, EF Core, TypeORM, JPA, Mongoose, Sequelize |
+| API routes | Express and routers like it, Next.js, SvelteKit, Nuxt, NestJS, Flask, FastAPI, Django, Spring, ASP.NET, Laravel, Rails, common Go and Rust routers |
+| Parts | Folders, the imports between them, and packages for databases, queues and outside services that it knows |
+
+A text reader misses things, so the app says where it is unsure:
+
+- A dashed line on the board is a guess: one side mentions an address that the other answers.
+- A route whose full address could not be worked out is marked in the list.
+- `Code scan: what to check` lists what was skipped, and what no scan can know, such as why the parts are split this way.
+- "No differences found" covers names, types, routes and connections. It does not say that your text is still right. That is what the **stale** mark asks when a pinned file changes.
+- What only the canvas has is never ticked for removal, unless an earlier scan drew it. It may be a plan.
+
+Once something from a scan is on the canvas, the app compares again after each change and shows the number of differences on the **Code** button. It changes nothing by itself. A project that takes longer than 1.5 seconds to read is compared only while the **Code scan** tab is open.
+
 ### Library
 
 The **Library** button in the dock opens eight architecture examples: layers, modular monolith, cache-aside, background jobs, sign-in, event-driven, microservices and CQRS. All of them build the same small shop, so only the architecture changes. Step through a request on the diagram, then watch the version where it goes wrong.
@@ -209,6 +230,7 @@ npm run lint
 | `bin/jdc.mjs`, `jdc`, `jdc.cmd` | Agent CLI. Finds the running app through a runtime file in the system temp folder. |
 | `desktop/` | Desktop app in Rust. `core/`: the same service and `jdc` command as `server/` and `bin/`. `app/`: the window (Tauri). `conformance.mjs` runs both services and compares every answer; `smoke.mjs` tests the installed app. |
 | `src/` | React UI: `shell/` (explorer, panels, dialogs), `editors/` (document, board, ERD, file, history), `code/` (Code panel, pack dialog), `review/`. |
+| `src/scan/` | The code scan. `scan.mjs` compares and drafts; `tables.mjs`, `routes.mjs` and `parts.mjs` read the code. |
 | `src/library/` | The Library. `lessons/` has one file per example, and `lessons/index.mjs` says how to add one. |
 | `tests/` | Service tests, platform tests (shells, file-name rules, file watching) and the first-start browser check that CI runs on all three systems. |
 | `docs/archive/phase-0-tauri/` | Notes from the earlier Tauri prototype, kept for reference. |

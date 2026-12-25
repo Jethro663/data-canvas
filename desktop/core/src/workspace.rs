@@ -20,7 +20,7 @@
 //! All methods block and expect the caller to hold a lock, so two changes
 //! never interleave.
 
-use crate::code::{Ignores, is_code};
+use crate::code::{Ignores, ImportFinder, is_code, is_test, lines_of, routes_of};
 use crate::frontmatter;
 use crate::{impact, pack, pins};
 use crate::schemas::{self, FORMAT_VERSION, SCHEMAS, check_semantics, validate};
@@ -45,7 +45,11 @@ use std::{fs, thread};
 
 /// Folders never looked into: dependencies, version control, build output, J-D-C's own data.
 const IGNORED_DIRS: &[&str] = &[".git", ".hg", ".svn", "node_modules", ".jdc", "dist", "build", "vendor", ".venv", "venv", "target", "__pycache__", ".next", ".cache"];
+/// Files listed that are not part of the canvas, such as code. Documents, boards
+/// and ERDs do not count, so that a large codebase never hides them.
 const MAX_FILES: usize = 20_000;
+/// Stop looking after this many files of any kind: someone opened a whole disk.
+const MAX_WALK: usize = 200_000;
 /// Larger text files are listed, but not indexed.
 const MAX_INDEX_BYTES: u64 = 2 * 1024 * 1024;
 /// Old versions kept per file: the newest ones, and before those one per hour of
@@ -57,6 +61,8 @@ const HISTORY_LIMIT: usize = 100;
 const MAX_NAME: usize = 200;
 /// Longer code files are left out of packs and the impact check.
 const MAX_CODE_BYTES: u64 = 400 * 1024;
+/// Text of code sent to the page for one scan. A project with more is read in part, and the page says so.
+const MAX_SCAN_BYTES: u64 = 60 * 1024 * 1024;
 /// How long a file must be quiet before an outside change is read.
 const SETTLE: Duration = Duration::from_millis(150);
 /// How often to look for changes where the system cannot report them.
@@ -69,6 +75,9 @@ macro_rules! re {
         static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($pattern).unwrap());
     };
 }
+// Styles and data say nothing about tables, routes or parts, so a scan gets them without their text.
+re!(NO_SCAN_TEXT, r"(?i)\.(css|scss|less|json)$");
+re!(SCAN_ANYWAY, r"(?i)(^|/)(package|composer)\.json$");
 re!(TEXT_NAME, r"(?i)(^|/)(readme|license|agents|claude)(\.[0-9A-Za-z_]+)?$|(^|/)(\.gitignore|dockerfile|makefile)$");
 re!(HEADING, r"(?m)^#\s+([^\r\n\u{2028}\u{2029}]+)");
 re!(MD_EXT, r"(?i)\.(md|markdown)$");
@@ -573,6 +582,7 @@ impl Workspace {
     /// All files and folders below `start` on disk, in name order.
     fn walk(&mut self, start: &str) -> (Vec<String>, Vec<String>) {
         let (mut files, mut dirs) = (Vec::new(), Vec::new());
+        let (mut looked, mut other) = (0, 0);
         let mut todo = vec![start.to_string()];
         while let Some(dir) = todo.pop() {
             self.watch_dir(&dir); // before reading it, so nothing added meanwhile is missed
@@ -589,9 +599,17 @@ impl Workspace {
                 } else if kind.is_file() && TMP_FILE.is_match(&name) {
                     remove_old_temp(&join(&self.root, &rel));
                 } else if kind.is_file() {
-                    if files.len() >= MAX_FILES {
+                    if looked >= MAX_WALK {
                         self.truncated = true;
                         return (files, dirs);
+                    }
+                    looked += 1;
+                    if item_type_of(&rel) == "file" {
+                        if other >= MAX_FILES {
+                            self.truncated = true;
+                            continue;
+                        }
+                        other += 1;
                     }
                     files.push(rel);
                 }
@@ -1242,6 +1260,30 @@ impl Workspace {
         let mut out: Vec<_> = self.entries().filter(|e| e.kind_of_file == "file" && e.size <= MAX_CODE_BYTES && is_code(&e.path) && !ignored.has(&e.path)).filter_map(|e| Some((e.path.as_str(), String::from_utf8_lossy(e.bytes.as_deref()?)))).collect();
         out.sort_by_key(|(path, _)| *path);
         out
+    }
+
+    /// All code, for the scan and the drift check, which run in the page
+    /// (src/scan/): `{ path, lines, test, imports, routes, text }`. `text` is null
+    /// where it cannot help or the limit is reached; `cut` counts the latter.
+    pub fn code_for_scan(&self) -> Value {
+        let code = self.code_files();
+        let finder = ImportFinder::new(code.iter().map(|(path, _)| *path));
+        let (mut left, mut cut) = (MAX_SCAN_BYTES, 0);
+        let files: Vec<Value> = code
+            .iter()
+            .map(|(rel, text)| {
+                let useful = !NO_SCAN_TEXT.is_match(rel) || SCAN_ANYWAY.is_match(rel);
+                let size = self.index[*rel].size;
+                let fits = useful && size <= left;
+                if fits {
+                    left -= size;
+                } else if useful {
+                    cut += 1;
+                }
+                json!({ "path": rel, "lines": lines_of(text).count(), "test": is_test(rel), "imports": Vec::from_iter(finder.imports_of(rel, text)), "routes": Vec::from_iter(routes_of(text)), "text": fits.then_some(text) })
+            })
+            .collect();
+        json!({ "files": files, "cut": cut, "truncated": self.truncated })
     }
 
     /// Pinned code: of one item, or of every item that has pins (rules in pins.rs).

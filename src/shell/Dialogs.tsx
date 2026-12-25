@@ -132,7 +132,7 @@ export function FolderPicker({ onClose, onOpen, start }: { onClose: () => void; 
   )
 }
 
-export function Welcome({ recent, onPick, onOpenRecent, cli, hasWorkspace, onNew, onImport }: { recent: string[]; onPick: () => void; onOpenRecent: (p: string) => void; cli: string; hasWorkspace: boolean; onNew?: (t: 'doc' | 'board' | 'erd') => void; onImport?: () => void }) {
+export function Welcome({ recent, onPick, onOpenRecent, cli, hasWorkspace, onNew, onImport, onScan }: { recent: string[]; onPick: () => void; onOpenRecent: (p: string) => void; cli: string; hasWorkspace: boolean; onNew?: (t: 'doc' | 'board' | 'erd') => void; onImport?: () => void; onScan?: () => void }) {
   return (
     <div className="welcome">
       <h1>J-D-C</h1>
@@ -145,6 +145,7 @@ export function Welcome({ recent, onPick, onOpenRecent, cli, hasWorkspace, onNew
             <button className="link" onClick={() => onNew('board')}><Icon name="board" />New system design board</button>
             <button className="link" onClick={() => onNew('erd')}><Icon name="erd" />New ERD</button>
             {onImport && <button className="link" onClick={onImport}><Icon name="database" />ERD from MySQL code…</button>}
+            {onScan && <button className="link" onClick={onScan}><Icon name="code" />Draft from the code in this folder…</button>}
           </>}
           <button className="link" onClick={onPick}><Icon name="folderOpen" />Open or create a folder…</button>
           <h3 style={{ marginTop: 24 }}>Recent</h3>

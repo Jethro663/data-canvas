@@ -8,6 +8,8 @@
  * whatever panels and editors subscribed with `onEvent`.
  */
 
+import type { Draft, ScannedCode } from './scan/scan.mjs'
+
 export type ItemType = 'doc' | 'board' | 'erd' | 'file' | 'workspace' | 'links' | 'pins' | 'timeline'
 
 export interface Entry {
@@ -56,7 +58,7 @@ export interface ReviewChange {
 }
 export interface ReviewInfo {
   enabled: boolean
-  proposal: { id: string; status: 'working' | 'ready' | 'sent_back'; title: string | null; message: string | null; why?: string; decisions?: string; risks?: string; agent?: string; startedAt: string; updatedAt: string; changes: ReviewChange[] } | null
+  proposal: { id: string; by?: 'scan'; status: 'working' | 'ready' | 'sent_back'; title: string | null; message: string | null; why?: string; decisions?: string; risks?: string; agent?: string; startedAt: string; updatedAt: string; changes: ReviewChange[] } | null
   decision: { action: 'finished' | 'sent_back'; at: string; title: string | null; note: string | null; kept: string[]; rejected: { label: string; path: string; note?: string }[] } | null
 }
 /** What GET /api/timeline returns (server/timeline.mjs). `items` are ids; some may be deleted by now. */
@@ -166,6 +168,10 @@ export const api = {
   review: (full = false) => call<ReviewInfo>('GET', `/api/review${full ? '?full=1' : ''}`),
   decideReview: (body: ReviewSummary & { files: { path: string; draftRev: string | null; liveRev: string | null; take: string; content?: string; move?: boolean; kept?: string[] }[] }) => call<ReviewInfo & { entry: { id: string; path: string; title: string } | null }>('POST', '/api/review/decide', body),
   sendBackReview: (body: ReviewSummary) => call<ReviewInfo>('POST', '/api/review/send-back', body),
+  /** Every code file with its text, for the code scan (src/scan/). */
+  code: () => call<ScannedCode>('GET', '/api/code'),
+  /** Put what the code scan drafted into review. */
+  propose: (body: Draft & { title: string; message: string; why: string; agent: string }) => call('POST', '/api/review/propose', body),
   timeline: (limit: number) => call<TimelineEntry[]>('GET', `/api/timeline?limit=${limit}`),
   addTimelineEntry: (body: { title: string; message?: string; items?: string[] }) => call<{ id: string; path: string; title: string }>('POST', '/api/timeline', body),
   addTimelineNote: (id: string, text: string) => call('POST', `/api/timeline/${enc(id)}/notes`, { text }),

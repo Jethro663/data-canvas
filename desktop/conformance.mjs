@@ -124,6 +124,8 @@ function same(what, a, b) {
 }
 const send = async (request, tidy = (x) => x) => {
   const [a, b] = await Promise.all(sides.map((s) => s.send(request)));
+  // History and trash are listed by time. Two changes in the same millisecond would be listed by name on one side only.
+  if (request.method) await new Promise((r) => setTimeout(r, 2));
   same(`${request.as ?? "agent"} ${request.method ?? "GET"} ${request.route} ${request.body ? JSON.stringify(request.body).slice(0, 120) : ""}`, tidy(a), tidy(b));
   return a;
 };
@@ -158,6 +160,8 @@ async function readAll() {
 
 /** Pins, packs and the impact check. */
 async function readCode() {
+  await send({ route: "/api/code" });
+  await send({ as: "ui", route: "/api/code" });
   for (const q of ["", "?item=doc-code", "?item=session%20FLOW", "?item=doc-list", "?item=web/src/session.ts", "?item=nope"]) await send({ route: `/api/pins${q}` });
   for (const item of ["doc-code", "doc-list", "board-odd", "erd-odd", "doc-win", "sign-in-system", "web/src/session.ts", "web/src/util/clock.ts", "api/src/db.rs", "py/app/models.py", "go/session/session.go", "java/com/shop/db/UserRepo.java", "web/src/base.css", ".env", "links.json", "", "nope"]) await send({ route: `/api/impact?item=${enc(item)}` });
   for (const q of ["item=doc-code", "item=doc-code&budget=2000", "item=doc-code&budget=6k&mode=fix", "item=doc-code&budget=200K&mode=review", "item=doc-list&mode=review", "item=board-odd", "item=erd-odd&budget=9000", "item=board-bad", "item=doc-win&mode=fix", "item=doc-code&format=md", "item=doc-code&mode=zap", "item=doc-code&budget=12", "item=doc-code&budget=", "item=doc-code&budget=1e4", "item=web/src/session.ts", "item=nope", ""]) await send({ route: `/api/pack?${q}` });
@@ -310,11 +314,13 @@ try {
   // Nothing may get lost: folders, odd names and encodings, ids used twice, files other programs delete.
   const long = `docs/${"long-folder-name/".repeat(5)}${"設".repeat(60)}`;
   onDisk((ws) => {
-    const files = { "docs/del/a.md": "---\nid: doc-del\n---\n# A", "docs/del/b/c.md": "# C", "docs/del-link.md": "[[doc-del]]", "docs/latin.md": Buffer.from("# Caf\xe9", "latin1"), "docs/same1.md": "---\nid: doc-same\n---\n1", "docs/same2.md": "---\nid: doc-same\n---\n2", "docs/gone.md": "# Gone outside" };
+    const files = { "docs/del/a.md": "---\nid: doc-del\n---\n# A", "docs/del/b/c.md": "# C", "docs/del-link.md": "[[doc-del]]", "docs/latin.md": Buffer.from("# Caf\xe9", "latin1"), "docs/same1.md": "---\nid: doc-same\n---\n1", "docs/gone.md": "# Gone outside" };
     if (process.platform !== "win32") files[`${long}.md`] = "one"; // needs paths over 260 characters
     for (const [rel, body] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(ws, rel)), { recursive: true }); fs.writeFileSync(path.join(ws, rel), body); }
   });
-  await waitFor("/api/tree", (v) => ["docs/del/b/c.md", "docs/latin.md", "docs/same2.md", "docs/gone.md"].every((p) => v.files.some((f) => f.path === p)));
+  await waitFor("/api/tree", (v) => ["docs/del/b/c.md", "docs/latin.md", "docs/same1.md", "docs/gone.md"].every((p) => v.files.some((f) => f.path === p)));
+  onDisk((ws) => fs.writeFileSync(path.join(ws, "docs/same2.md"), "---\nid: doc-same\n---\n2")); // later, because the first of the two gets the id
+  await waitFor("/api/tree", (v) => v.files.some((f) => f.path === "docs/same2.md"));
   await sleep(700);
   if (process.platform !== "win32") {
     await put(`/api/items/${enc(`${long}.md`)}`, { content: "two" });
@@ -344,6 +350,18 @@ try {
   await post("/api/review/mode", { enabled: true }, { as: "ui" });
   const wait = (id) => (v) => v.proposal.changes.filter((c) => !id || c.path === id).map((c) => ({ path: c.path, draftRev: c.draftRev, liveRev: c.liveRev, take: c.draftRev ? "draft" : "delete", move: !!c.from }));
   await post("/api/review/submit", { title: "Too early" });
+  // The app's own draft from a code scan: all of it or nothing, and only from the app.
+  const board = (title) => JSON.stringify({ formatVersion: 1, id: "board-scan", type: "board", title, nodes: [], edges: [] });
+  const propose = (body, as = "ui") => post("/api/review/propose", body, { as });
+  await propose({ files: [{ path: "boards/scan.board.json", content: board("Scan") }] }, "agent");
+  for (const files of [[], [{ path: "web/src/x.ts", content: "x" }], [{ path: "docs/list.md", content: "x" }], [{ path: "docs/list.md", content: "x", ifRevision: "0" }], [{ path: "docs/new.md", content: "# New" }, { path: "docs/../../out.md", content: "x" }]]) await propose({ title: "Refused", files });
+  await propose({ title: "Refused", files: [{ path: "boards/scan.board.json", content: board("Scan") }], pins: [{ item: "board-scan", add: ["nope.ts"] }] });
+  await send({ route: "/api/review" });
+  await propose({ title: "Draft from the code", message: "By the scan", files: [{ path: "boards/scan.board.json", content: board("Scan") }], pins: [{ item: "board-scan", add: ["web/src/session.ts"] }] });
+  await propose({ title: "Twice", files: [{ path: "docs/new.md", content: "# New" }] });
+  for (const s of sides) s.saved.scan = (await s.send({ as: "ui", route: "/api/review", save: { scan: wait() } }), s.saved.scan);
+  await send({ as: "ui", route: "/api/review?full=1" });
+  await post("/api/review/decide", { files: "$scan", kept: ["all"], rejected: [] }, { as: "ui" });
   await post("/api/review/decide", { files: [] });
   await post("/api/items", { type: "doc", title: "Held", id: "doc-held", content: "# Held\n" });
   await put("/api/items/doc-heading", { content: "---\nid: doc-heading\n---\nheld [[doc-held]]\n" });

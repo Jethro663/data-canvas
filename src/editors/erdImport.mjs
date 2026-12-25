@@ -10,7 +10,10 @@
  *   - whole dumps (mysqldump, phpMyAdmin) and pasted SHOW CREATE TABLE output,
  *     also in the \G form and without semicolons between tables
  *   - CREATE TABLE, CREATE INDEX, DROP TABLE
- *   - ALTER TABLE with ADD, MODIFY and CHANGE (phpMyAdmin adds its keys that way)
+ *   - ALTER TABLE with ADD, MODIFY, CHANGE, DROP and RENAME (phpMyAdmin adds its keys that way)
+ * The code scan (src/scan/tables.mjs) also gives it PostgreSQL, SQLite and SQL
+ * Server files, so the common spellings of those are understood too: [names],
+ * text[], timestamp with time zone, IF NOT EXISTS and ONLY.
  * INSERTs, views, triggers and routines are stepped over.
  *
  * What the ERD format has no place for goes where a person still sees it:
@@ -67,6 +70,9 @@ function* statements(sql) {
     if (sql.startsWith(end, i)) { yield tokens; tokens = []; data = false; i += end.length; continue; }
     const s = i;
     let t, v;
+    // SQL Server puts names in brackets. An empty pair or a number belongs to a PostgreSQL array.
+    const bracket = c === "[" ? /^\[([A-Za-z_][^\]\n]*)\]/.exec(sql.slice(i, i + 130)) : null;
+    if (bracket) { i += bracket[0].length; if (!data || !tokens.length) tokens.push({ t: "quoted", v: bracket[1], s, e: i }); continue; }
     WORD.lastIndex = i;
     const word = WORD.exec(sql)?.[0];
     if (c === "'" || c === '"' || c === "`") { i = quotedEnd(sql, i); t = "quoted"; v = data ? "" : unquote(sql.slice(s, i)); }
@@ -149,6 +155,8 @@ function readType(r) {
   const more = second && r.takeAny(...second);
   if (more) type += ` ${more.toLowerCase()}`;
   if (r.is("(")) type += `(${r.parens().parts().map((p) => p.text(0, p.tokens.length)).join(",")})`;
+  if (/^time/.test(type)) for (const w of ["WITH", "WITHOUT"]) if (r.take(w, "TIME", "ZONE")) type += ` ${w.toLowerCase()} time zone`;
+  while (r.is("[")) { while (!r.done && !r.take("]")) r.i++; type += "[]"; }
   for (let w; (w = r.takeAny("UNSIGNED", "SIGNED", "ZEROFILL")); ) if (w !== "SIGNED") type += ` ${w.toLowerCase()}`;
   return type;
 }
@@ -185,7 +193,7 @@ function readTarget(r) {
 }
 
 /** Add a sentence to a field's or index's note. */
-const addNote = (x, text) => { if (text) x.note = x.note ? `${x.note}. ${text}` : text; };
+const addNote = (x, text) => { if (text && !x.note?.includes(text)) x.note = x.note ? `${x.note}. ${text}` : text; };
 
 /** A column definition: name, type and attributes in any order. Keys it declares go to `table`. */
 function readColumn(r, table, ctx) {
@@ -194,7 +202,8 @@ function readColumn(r, table, ctx) {
   if (type) f.type = type;
   f.nullable = true;
   let comment = "", onUpdate = "";
-  if (type === "serial") Object.assign(f, { type: "bigint unsigned", nullable: false, unique: true, note: "Auto increment" });
+  if (/^(small|big)?serial$/.test(type) && ctx.keepSerial) Object.assign(f, { nullable: false, note: "Auto increment" });
+  else if (type === "serial") Object.assign(f, { type: "bigint unsigned", nullable: false, unique: true, note: "Auto increment" });
   while (!r.done) {
     if (r.take("NOT", "NULL")) f.nullable = false;
     else if (r.take("NULL")) f.nullable = true;
@@ -223,6 +232,9 @@ function countCheck(r, ctx) { if (!/^\(\s*json_valid\s*\(/i.test(r.parensText())
 
 /** Does this line of a table define a key or a check instead of a column? */
 const KEY_LINE = ["PRIMARY", "UNIQUE", "KEY", "INDEX", "FULLTEXT", "SPATIAL", "CONSTRAINT", "FOREIGN", "CHECK"];
+
+/** SQLite and PostgreSQL allow a column named key: `key varchar(20)`, where an index would be `key name (column)`. */
+const columnNamedKey = (r) => (r.is("KEY") || r.is("INDEX")) && /^(var|n?var|big|small|tiny|medium|long)?(char|text|int|integer|blob|uuid|json|jsonb|real|numeric)$/i.test(r.tokens[1]?.v ?? "") && (!r.is("(", 2) || /^\d+$/.test(r.tokens[3]?.v ?? ""));
 
 function readKey(r, table, ctx) {
   let name = "";
@@ -271,7 +283,7 @@ function guarded(ctx, where, run) {
 function readLine(p, table, ctx) {
   const line = p.text(0, p.tokens.length).replace(/\s+/g, " ").slice(0, 60);
   guarded(ctx, `In ${table.name}, "${line}"`, () => {
-    if (KEY_LINE.some((w) => p.is(w))) readKey(p, table, ctx);
+    if (KEY_LINE.some((w) => p.is(w)) && !columnNamedKey(p)) readKey(p, table, ctx);
     else table.fields.push(readColumn(p, table, ctx));
   });
 }
@@ -297,7 +309,46 @@ function createTable(r, ctx) {
 /** ALTER actions that change how a table is stored or filled, not its design. */
 const ALTER_IGNORE = ["DISABLE", "ENABLE", "ENGINE", "AUTO_INCREMENT", "COMMENT", "ORDER", "CONVERT", "CHARACTER", "CHARSET", "DEFAULT", "COLLATE", "ROW_FORMAT", "FORCE", "LOCK", "ALGORITHM"];
 
+/** DROP and RENAME inside ALTER TABLE. False when it is something else. */
+function alterNames(p, table, ctx) {
+  const drop = p.take("DROP");
+  if (!drop && !p.take("RENAME")) return false;
+  const what = p.takeAny("COLUMN", "CONSTRAINT", "INDEX", "KEY", "PRIMARY", "FOREIGN", "CHECK");
+  const maybe = p.take("IF", "EXISTS");
+  if (!drop && !what && p.takeAny("TO", "AS")) {
+    const old = table.name;
+    table.name = p.name();
+    for (const t of ctx.tables) for (const k of t.foreignKeys) if (k.table === old) k.table = table.name;
+    return true;
+  }
+  if (what === "PRIMARY" || what === "FOREIGN") p.take("KEY");
+  if (what === "PRIMARY") { table.keys = table.keys.filter((k) => k.kind !== "PRIMARY"); for (const f of table.fields) delete f.pk; return true; }
+  const name = p.name(), hit = (c) => same(c, name);
+  if (what && what !== "COLUMN") { if (drop) table.keys = table.keys.filter((k) => !hit(k.name || "")); return true; }
+  if (!maybe && !table.fields.some((f) => hit(f.name))) return false;
+  if (drop) {
+    table.fields = table.fields.filter((f) => !hit(f.name));
+    table.keys = table.keys.filter((k) => !k.columns.some(hit));
+    table.foreignKeys = table.foreignKeys.filter((k) => !k.from.some(hit));
+    return true;
+  }
+  p.take("TO");
+  renameColumn(table, name, p.name(), ctx);
+  return true;
+}
+
+/** Give a column another name, also in the keys and references that mention it. */
+function renameColumn(table, old, next, ctx) {
+  const rename = (c) => (same(c, old) ? next : c);
+  for (const f of table.fields) f.name = rename(f.name);
+  for (const k of table.keys) k.columns = k.columns.map(rename);
+  for (const k of table.foreignKeys) k.from = k.from.map(rename);
+  for (const t of ctx.tables) for (const k of t.foreignKeys) if (findTable(ctx.tables, k.table) === table) k.columns = k.columns.map(rename);
+}
+
 function alterTable(r, ctx) {
+  r.take("IF", "EXISTS");
+  r.take("ONLY");
   const name = r.tableName();
   const table = findTable(ctx.tables, name);
   const actions = r.parts().filter((p) => !ALTER_IGNORE.some((w) => p.is(w)));
@@ -306,6 +357,7 @@ function alterTable(r, ctx) {
     const add = p.take("ADD");
     if (add && KEY_LINE.some((w) => p.is(w))) { p.tokens = p.tokens.slice(p.i); p.i = 0; readLine(p, table, ctx); continue; }
     const change = !add && p.take("CHANGE");
+    if (!add && !change && alterNames(p, table, ctx)) continue;
     if (!add && !change && !p.take("MODIFY")) { ctx.messages.push(`ALTER TABLE ${table.name} ${p.text(0, p.tokens.length).slice(0, 60)} was not applied.`); continue; }
     guarded(ctx, `A change to ${table.name}`, () => {
       p.take("COLUMN");
@@ -322,10 +374,7 @@ function alterTable(r, ctx) {
         // Keys are not part of MODIFY, so a column keeps the ones it had. References follow a rename.
         const before = table.fields[at];
         Object.assign(field, { id: before.id, ...(before.pk ? { pk: true } : {}), ...(before.unique ? { unique: true } : {}) });
-        const rename = (c) => (same(c, old) ? field.name : c);
-        for (const k of table.keys) k.columns = k.columns.map(rename);
-        for (const k of table.foreignKeys) k.from = k.from.map(rename);
-        for (const t of ctx.tables) for (const k of t.foreignKeys) if (findTable(ctx.tables, k.table) === table) k.columns = k.columns.map(rename);
+        renameColumn(table, old, field.name, ctx);
         if (!place) { table.fields[at] = field; return; }
         table.fields.splice(at, 1);
       }
@@ -352,11 +401,17 @@ function readStatement(r, ctx) {
       // Views, triggers, routines and temporary tables: nothing in them belongs in the ERD.
       if (!r.take("INDEX")) return;
       guarded(ctx, "A CREATE INDEX", () => {
-        const name = r.name();
+        r.takeAny("CONCURRENTLY");
+        r.take("IF", "NOT", "EXISTS");
+        const name = r.is("ON") ? "" : r.name();
         if (r.take("USING")) r.i++;
         if (!r.take("ON")) throw new Unreadable("ON is missing");
+        r.take("ONLY");
         const on = r.tableName(), table = findTable(ctx.tables, on);
-        if (table) addKey(table, kind, name, r, ctx); else ctx.missingAlter.add(on);
+        if (r.take("USING")) r.i++;
+        // With WHERE, only some rows are unique, so the columns are not.
+        const some = r.tokens.slice(r.i).some((k) => k.t === "word" && k.v.toUpperCase() === "WHERE");
+        if (table) addKey(table, some && kind === "UNIQUE" ? undefined : kind, name, r, ctx); else ctx.missingAlter.add(on);
       });
     }
     r.i--; // the loop steps forward again
@@ -392,7 +447,7 @@ function applyForeignKeys(table, all, ctx) {
     const where = `${table.name}.${k.from.join(", ")}`;
     if (fields.includes(undefined)) { ctx.messages.push(`A foreign key on ${where} names a column that is not there and was left out.`); continue; }
     const target = findTable(all, k.table);
-    if (!target) { ctx.messages.push(`${where} points at ${k.table}, which is not in this code, so it has no line.`); continue; }
+    if (!target) { ctx.missing.push(...k.from.map((field, i) => ({ table: table.name, field, to: k.table, toField: k.columns[i] }))); ctx.messages.push(`${where} points at ${k.table}, which is not in this code, so it has no line.`); continue; }
     const pks = target.fields.filter((f) => f.pk);
     const targets = fields.map((_, i) => (k.columns.length ? target.fields.find((f) => same(f.name, k.columns[i] ?? "")) : pks[i]));
     if (targets.includes(undefined)) { ctx.messages.push(`${where} points at a column that ${target.name} does not have, so it has no line.`); continue; }
@@ -422,13 +477,15 @@ const randomId = (prefix) => `${prefix}-${Math.random().toString(36).slice(2, 10
  * @param {object} [opts]
  * @param {object[]} [opts.existing]  tables already in the ERD: never changed, but new foreign keys
  *                                    may point at them, and the new tables are placed below them
+ * @param {boolean} [opts.keepSerial]  leave SERIAL as it is, for PostgreSQL, instead of MySQL's meaning of it
  * @param {(prefix: string) => string} [opts.newId]  id generator, replaced in tests
- * @returns {{entities: object[], relationships: object[], messages: string[]}}
+ * @returns {{entities: object[], relationships: object[], messages: string[], missing: object[]}}
+ *   `missing` holds the foreign keys whose table is not in the code, as { table, field, to, toField }
  */
-export function mysqlToErd(sql, { existing = [], newId = randomId } = {}) {
+export function mysqlToErd(sql, { existing = [], newId = randomId, keepSerial = false } = {}) {
   // SHOW CREATE TABLE ... \G puts labels between the tables.
   if (/^\*+ \d+\. row \*+\s*$/m.test(sql)) sql = sql.replace(/^\*+ \d+\. row \*+\s*$/gm, ";").replace(/^ *Table: .*$/gm, "").replace(/^ *Create Table: /gm, "");
-  const ctx = { tables: [], existing, messages: [], missingAlter: new Set(), checks: 0, newId };
+  const ctx = { tables: [], existing, messages: [], missingAlter: new Set(), missing: [], checks: 0, newId, keepSerial };
   for (const tokens of statements(sql)) if (tokens.length) readStatement(new Reader(tokens, sql), ctx);
 
   const { tables, messages } = ctx;
@@ -445,5 +502,5 @@ export function mysqlToErd(sql, { existing = [], newId = randomId } = {}) {
     const { x, y } = positions.get(id);
     return { id, name, ...(description ? { description } : {}), x: x + left, y: y + top, fields, ...(indexes ? { indexes } : {}) };
   });
-  return { entities, relationships, messages: [...new Set(messages)] };
+  return { entities, relationships, messages: [...new Set(messages)], missing: ctx.missing };
 }

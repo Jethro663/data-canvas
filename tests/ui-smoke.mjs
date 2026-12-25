@@ -214,6 +214,25 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     if (links.filter((l) => l.to === guide).length !== 3) throw new Error("The board, flowchart and ERD should link to the guide");
     await fs.access(path.join(ws, "boards", `jobs-${name}.board.json`));
   });
+  await step(`[${name}] drafts an ERD from code, and tells when the code moves on`, async () => {
+    const table = `parcels_${name}`, sql = path.join(ws, `code-${name}`, "schema.sql"), models = path.join(ws, "models");
+    await fs.mkdir(path.dirname(sql), { recursive: true });
+    await fs.writeFile(sql, `CREATE TABLE ${table} (id serial PRIMARY KEY, weight integer NOT NULL);\n`);
+    const open = page.locator(".scan-open");
+    if (!(await open.isVisible())) await page.getByRole("button", { name: "Code", exact: true }).click();
+    await open.click();
+    // The scan may be on screen from before the new file; wait until it has read it.
+    await page.getByRole("region", { name: "ERD", exact: true }).getByText(/tables?$/).or(page.getByRole("region", { name: "ERD", exact: true }).getByText(table)).first().waitFor();
+    await page.screenshot({ path: path.join(shots, `${process.platform}-${name}-scan.png`) });
+    await page.getByRole("button", { name: /^Review (the draft|\d+ changes?)$/ }).click();
+    await page.getByRole("button", { name: /^Apply/ }).click();
+    const drawn = async () => { for (const f of await fs.readdir(models)) if (f.endsWith(".erd.json") && (await fs.readFile(path.join(models, f), "utf8")).includes(table)) return true; return false; };
+    await until(drawn, "the table in an ERD");
+    await fs.appendFile(sql, `ALTER TABLE ${table} ADD COLUMN colour text;\n`);
+    await page.getByRole("tab", { name: "Code scan" }).click();
+    await page.getByText(`${table}.colour`, { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Ignore" }).first().waitFor();
+  });
   await step(`[${name}] makes a new document with Option+N as a Mac sends it`, async () => {
     await macOption("KeyN", "Dead");
     await page.getByRole("dialog", { name: "New document" }).waitFor({ timeout: 3000 });

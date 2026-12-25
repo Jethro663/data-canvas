@@ -14,8 +14,9 @@
  */
 import { createContext, useContext } from 'react'
 import type { Entry, Status, Tree } from './api'
+import type { CodeScan } from './scan/useScan'
 
-export interface Tab { uid: string; key: string; path: string; view: 'item' | 'history' | 'graph' | 'trace' | 'review' | 'timeline' | 'library' | 'welcome' | 'agents-guide'; deleted?: boolean }
+export interface Tab { uid: string; key: string; path: string; view: 'item' | 'history' | 'graph' | 'trace' | 'review' | 'timeline' | 'library' | 'scan' | 'welcome' | 'agents-guide'; deleted?: boolean }
 export interface Group { id: string; tabs: Tab[]; active: string | null }
 export type Toast = { id: number; text: string; kind: 'info' | 'error' | 'agent'; action?: { label: string; run: () => void } }
 
@@ -39,6 +40,8 @@ export interface AppCtx {
   ask: (opts: AskOptions) => Promise<string | null>
   refresh: () => Promise<void>
   runCommand: (id: string) => void
+  /** The last comparison of the code with the canvas (scan/useScan.ts). */
+  scan: CodeScan
   /** Open the dialog that makes a pack of this item. */
   makePack: (path: string) => void
   newItem: (type: 'doc' | 'board' | 'erd', dir?: string, opts?: { kind?: string; title?: string; content?: string }) => Promise<void>
