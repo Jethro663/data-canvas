@@ -26,8 +26,9 @@
 import { promises as fs, watch as fsWatch } from "node:fs";
 import path from "node:path";
 import { splitFrontmatter, parseFrontmatter, setFrontmatterKeys } from "./frontmatter.mjs";
-import { SCHEMAS, FORMAT_VERSION, validate, checkSemantics, LINK_TYPES } from "./schemas.mjs";
-import { revisionOf, newId, atomicWrite, exists, slugify, JdcError, safeResolve, toRel } from "./util.mjs";
+import { SCHEMAS, FORMAT_VERSION, validate, checkSemantics, LINK_TYPES, STATUSES, DOC_KINDS } from "./schemas.mjs";
+import { buildTraceability, countCriteria } from "./traceability.mjs";
+import { revisionOf, newId, atomicWrite, exists, slugify, stripBom, renameFile, JdcError, safeResolve, toRel } from "./util.mjs";
 
 /** Folders never scanned (dependencies, VCS, build output, J-D-C's own cache). */
 const IGNORED_DIRS = new Set([".git", ".hg", ".svn", "node_modules", ".jdc", "dist", "build", "vendor", ".venv", "venv", "target", "__pycache__", ".next", ".cache"]);
@@ -57,9 +58,22 @@ export function isTextPath(rel) {
 const DEFAULT_DIR = { doc: "docs", board: "boards", erd: "models" };
 const ID_PREFIX = { doc: "doc", board: "board", erd: "erd" };
 
-/** Pull plain words out of a Markdown body for search (cheap, not a full renderer). */
+/**
+ * Pull plain words out of a Markdown body for search (cheap, not a full renderer).
+ * Hyphens and underscores inside a word stay, so "server-side" and "user_id" can be found.
+ */
 function markdownText(body) {
-  return body.replace(/```[\s\S]*?```/g, (m) => m.replace(/```\w*/g, " ")).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[#>*_`|~-]+/g, " ");
+  return body.replace(/```[\s\S]*?```/g, (m) => m.replace(/```\w*/g, " ")).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[#>*`|~]+|(?<![\p{L}\p{N}])[-_]+|[-_]+(?![\p{L}\p{N}])/gu, " ");
+}
+
+/**
+ * Refuse a document status or kind that is not in the documented lists. Agents
+ * and scripts only: the app's own editors offer the lists as menus. Files that
+ * already hold another value stay as they are until someone sets that key.
+ */
+function checkDocMeta({ status, type }) {
+  if (status != null && !STATUSES.includes(status)) throw new JdcError("INVALID_INPUT", `Status must be one of: ${STATUSES.join(", ")} (got "${status}").`);
+  if (type != null && !DOC_KINDS.includes(type)) throw new JdcError("INVALID_INPUT", `Kind must be one of: ${DOC_KINDS.join(", ")} (got "${type}").`);
 }
 
 /** Relative .md links and [[id]] mentions inside a Markdown body. */
@@ -107,6 +121,7 @@ export class Workspace {
     this.pending = new Map(); // rel -> timer (debounced watcher events)
     this.selfWrites = new Map(); // rel -> rev written by the app, to tell app writes from outside edits
     this.watcher = null;
+    this.dirWatchers = null; // Linux: folder -> its watcher
     this.truncated = false;
   }
 
@@ -122,6 +137,7 @@ export class Workspace {
 
   close() {
     this.watcher?.close();
+    clearInterval(this.pollTimer);
     for (const t of this.pending.values()) clearTimeout(t);
   }
 
@@ -159,6 +175,7 @@ export class Workspace {
         if (ent.isDirectory()) {
           if (IGNORED_DIRS.has(ent.name)) continue;
           this.dirs.add(rel);
+          this.watchDir(rel); // before reading it, so nothing added meanwhile is missed
           await walk(abs);
         } else if (ent.isFile()) {
           count++;
@@ -171,20 +188,81 @@ export class Workspace {
   }
 
   startWatcher() {
-    try {
-      this.watcher = fsWatch(this.root, { recursive: true }, (_evt, filename) => {
-        if (!filename) return;
-        const rel = String(filename).split(path.sep).join("/");
-        if (rel.split("/").some((part) => IGNORED_DIRS.has(part))) return;
-        if (/\.jdc-tmp-[0-9a-f]+$/.test(rel)) return;
-        clearTimeout(this.pending.get(rel));
-        this.pending.set(rel, setTimeout(() => { this.pending.delete(rel); this.onFsChange(rel).catch(() => {}); }, 150));
-      });
-    } catch (err) {
-      // Recursive watching is unavailable on some file systems; fall back to polling every 2 s.
-      this.pollTimer = setInterval(() => this.poll().catch(() => {}), 2000);
-      this.watchError = String(err.message || err);
+    if (process.platform === "linux") {
+      this.dirWatchers = new Map();
+      this.watcher = { close: () => { for (const w of this.dirWatchers?.values() ?? []) w.close(); this.dirWatchers = null; } };
+      for (const rel of ["", ...this.dirs]) this.watchDir(rel);
+      return;
     }
+    try {
+      this.watcher = fsWatch(this.root, { recursive: true }, (_evt, filename) => { if (filename) this.queueFsChange(String(filename).split(path.sep).join("/")); });
+      // Windows reports an error here when the workspace folder itself is deleted
+      // or its drive is unplugged. Without a listener that would end the service.
+      this.watcher.on("error", (err) => { this.watcher?.close(); this.startPolling(err); });
+    } catch (err) {
+      this.startPolling(err);
+    }
+  }
+
+  /** Handle a file-system event a moment later, once a burst of events for the same file is over. */
+  queueFsChange(rel) {
+    if (rel.split("/").some((part) => IGNORED_DIRS.has(part))) return;
+    if (/\.jdc-tmp-[0-9a-f]+$/.test(rel)) return;
+    clearTimeout(this.pending.get(rel));
+    this.pending.set(rel, setTimeout(() => { this.pending.delete(rel); this.onFsChange(rel).catch(() => {}); }, 150));
+  }
+
+  /**
+   * Linux only: watch one folder, not its subfolders. Node's own recursive mode
+   * watches each file there, and in Node 22 it goes deaf to a file once that
+   * file is replaced by a rename, which is how every save here works. A folder
+   * watcher sees both replaced files and files edited in place.
+   */
+  watchDir(rel) {
+    if (!this.dirWatchers || this.dirWatchers.has(rel)) return;
+    try {
+      const w = fsWatch(path.join(this.root, rel), (type, name) => {
+        if (!name) return;
+        const child = rel ? `${rel}/${name}` : String(name);
+        // A folder that was removed or replaced needs a new watcher; onFsChange adds it.
+        if (type === "rename") this.unwatchDir(child);
+        this.queueFsChange(child);
+      });
+      w.on("error", (err) => { this.watcher?.close(); this.startPolling(err); });
+      this.dirWatchers.set(rel, w);
+    } catch (err) {
+      if (err.code === "ENOENT") return; // removed in the meantime
+      this.watcher?.close();
+      this.startPolling(err); // for example, the system's limit on watchers is reached
+    }
+  }
+
+  unwatchDir(rel) {
+    for (const [dir, w] of this.dirWatchers ?? []) if (dir === rel || dir.startsWith(rel + "/")) { w.close(); this.dirWatchers.delete(dir); }
+  }
+
+  /** Recursive watching is unavailable on some file systems, or stopped; look every 2 s instead. */
+  startPolling(err) {
+    this.watcher = null;
+    this.watchError = String(err.message || err);
+    clearInterval(this.pollTimer);
+    this.pollTimer = setInterval(() => this.poll().catch(() => {}), 2000);
+  }
+
+  /**
+   * Is `rel` on disk with exactly this spelling? Windows and macOS find
+   * "case.md" when the file is really "Case.md", so after such a rename the
+   * event for the old name must count as a removal, not as a second file.
+   */
+  async spelledSo(rel) {
+    if (process.platform !== "win32" && process.platform !== "darwin") return true;
+    let dir = this.root;
+    for (const part of rel.split("/")) {
+      const names = await fs.readdir(dir).catch(() => []);
+      if (!names.some((n) => n.normalize() === part.normalize())) return false;
+      dir = path.join(dir, part);
+    }
+    return true;
   }
 
   async poll() {
@@ -203,7 +281,7 @@ export class Workspace {
   async onFsChange(rel) {
     const abs = path.join(this.root, rel);
     const st = await fs.stat(abs).catch(() => null);
-    if (!st) {
+    if (!st || !(await this.spelledSo(rel))) {
       if (this.index.has(rel)) {
         const old = this.index.get(rel);
         this.removeFromIndex(rel);
@@ -217,7 +295,7 @@ export class Workspace {
       return;
     }
     if (st.isDirectory()) {
-      if (!this.dirs.has(rel)) { await this.scan(); this.emit({ type: "tree" }); }
+      if (!this.dirs.has(rel) || (this.dirWatchers && !this.dirWatchers.has(rel))) { await this.scan(); this.emit({ type: "tree" }); }
       return;
     }
     const isNew = !this.index.has(rel);
@@ -291,11 +369,12 @@ export class Workspace {
       entry.tags = Array.isArray(meta.tags) ? meta.tags : meta.tags ? [meta.tags] : [];
       entry.text = `${entry.title}\n${markdownText(body)}`;
       entry.refs = markdownRefs(body, rel);
+      if (entry.kind === "requirement") entry.criteria = countCriteria(body);
       return;
     }
     if (type === "file") { entry.text = text.length < 200000 ? text : ""; return; }
     let data;
-    try { data = JSON.parse(text); } catch (err) { entry.errors.push(`Invalid JSON: ${err.message}`); return; }
+    try { data = JSON.parse(stripBom(text)); } catch (err) { entry.errors.push(`Invalid JSON: ${err.message}`); return; }
     entry.data = data;
     if (type === "workspace") { entry.id = "workspace"; entry.title = data.name || "Workspace"; this.manifest = data; }
     if (type === "links") { entry.id = "links"; entry.title = "Links"; }
@@ -367,7 +446,9 @@ export class Workspace {
   /** Find an entry by id, or by workspace-relative path. */
   resolve(idOrPath) {
     if (!idOrPath) throw new JdcError("INVALID_INPUT", "An item id or path is required.");
-    const rel = this.byId.get(idOrPath) ?? (this.index.has(idOrPath) ? idOrPath : this.index.has(idOrPath.replace(/^\.\//, "")) ? idOrPath.replace(/^\.\//, "") : null);
+    // Accept docs\login.md and ./docs/login.md too; the index uses docs/login.md.
+    const typed = idOrPath.replace(/\\/g, "/").replace(/^\.\//, "");
+    const rel = this.byId.get(idOrPath) ?? (this.index.has(idOrPath) ? idOrPath : this.index.has(typed) ? typed : null);
     if (!rel) throw new JdcError("NOT_FOUND", `No item or file "${idOrPath}". Try \`jdc item list\` or \`jdc search\`.`);
     return this.index.get(rel);
   }
@@ -483,6 +564,11 @@ export class Workspace {
     return { nodes: outNodes, edges: outEdges, ...(startKey ? { focus: startKey, depth: limit } : {}) };
   }
 
+  /** Requirements with what implements and tests them, plus the gaps (rules in traceability.mjs). */
+  traceability() {
+    return buildTraceability(this.graph(), { name: this.summary().name, criteriaOf: (key) => this.resolve(key).criteria ?? { done: 0, total: 0 } });
+  }
+
   async readItem(idOrPath) {
     const entry = this.resolve(idOrPath);
     const abs = path.join(this.root, entry.path);
@@ -569,14 +655,39 @@ export class Workspace {
     const isNew = !current;
     await atomicWrite(abs, bytes);
     const rev = revisionOf(bytes);
-    this.selfWrites.set(rel, rev);
-    setTimeout(() => { if (this.selfWrites.get(rel) === rev) this.selfWrites.delete(rel); }, 3000);
+    this.markSelfWrite(rel, rev);
     for (let d = path.posix.dirname(rel); d !== "."; d = path.posix.dirname(d)) this.dirs.add(d);
     const entry = await this.indexFile(rel);
     if (rel === "links.json") await this.loadLinks();
     this.emit({ type: "changed", path: rel, id: entry?.id, rev, actor });
     if (isNew) this.emit({ type: "tree" });
     return entry;
+  }
+
+  /** Remember for 3 s that the app itself produced this revision, so the watcher does not announce it again. */
+  markSelfWrite(rel, rev) {
+    this.selfWrites.set(rel, rev);
+    setTimeout(() => { if (this.selfWrites.get(rel) === rev) this.selfWrites.delete(rel); }, 3000);
+  }
+
+  /**
+   * History folders are named after the file's path ("/" becomes "__"), so a
+   * move must rename them or the old versions can no longer be listed. If the
+   * new path already has history from an earlier file, the versions are merged.
+   */
+  async moveHistory(from, to, isDir) {
+    const base = path.join(this.root, ".jdc", "history");
+    const fromKey = from.replace(/\//g, "__"), toKey = to.replace(/\//g, "__");
+    for (const name of await fs.readdir(base).catch(() => [])) {
+      if (isDir ? !name.startsWith(fromKey + "__") : name !== fromKey) continue;
+      const target = path.join(base, toKey + name.slice(fromKey.length));
+      // When only the case changes, Windows and macOS see one folder under both
+      // names. Merging and then removing the old one would delete the history.
+      const [a, b] = await Promise.all([fs.stat(path.join(base, name)), fs.stat(target).catch(() => null)]);
+      if (!b || (a.ino === b.ino && a.dev === b.dev)) { await renameFile(path.join(base, name), target); continue; }
+      for (const f of await fs.readdir(path.join(base, name))) await renameFile(path.join(base, name, f), path.join(target, f));
+      await fs.rm(path.join(base, name), { recursive: true, force: true });
+    }
   }
 
   async saveHistory(rel, bytes, actor) {
@@ -611,6 +722,7 @@ export class Workspace {
     if (this.byId.has(id)) throw new JdcError("ALREADY_EXISTS", `Id "${id}" is already used by ${this.byId.get(id)}.`);
     let bytes;
     if (type === "doc") {
+      if (actor !== "ui") checkDocMeta({ status: input.status, type: input.kind });
       const meta = { id, title, type: input.kind || "doc", status: input.status || "draft", tags: input.tags?.length ? input.tags : null };
       const body = input.content != null ? String(input.content) : `# ${title}\n\n`;
       bytes = Buffer.from(setFrontmatterKeys(body, meta));
@@ -649,6 +761,7 @@ export class Workspace {
     let bytes;
     if (entry.type === "doc" || entry.type === "file") {
       let text = content != null ? String(content) : (await fs.readFile(path.join(this.root, entry.path), "utf8"));
+      if (meta && entry.type === "doc" && actor !== "ui") checkDocMeta(meta);
       if (meta && entry.type === "doc") text = setFrontmatterKeys(text, meta);
       bytes = Buffer.from(text);
     } else if (data !== undefined) {
@@ -767,7 +880,7 @@ export class Workspace {
     await fs.mkdir(trashDir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     const name = `${stamp}__${path.basename(entry.path)}`;
-    await fs.rename(path.join(this.root, entry.path), path.join(trashDir, name));
+    await renameFile(path.join(this.root, entry.path), path.join(trashDir, name));
     await fs.writeFile(path.join(trashDir, `${name}.jdc-trash.json`), JSON.stringify({ originalPath: entry.path, id: entry.id, deletedAt: new Date().toISOString(), actor }, null, 2));
     this.removeFromIndex(entry.path);
     this.selfWrites.set(entry.path, "deleted");
@@ -808,13 +921,23 @@ export class Workspace {
     const fromAbs = await safeResolve(this.root, fromRel);
     const toAbs = await safeResolve(this.root, toRel_);
     if (!(await exists(fromAbs))) throw new JdcError("NOT_FOUND", `"${fromRel}" does not exist.`);
-    if (await exists(toAbs)) throw new JdcError("ALREADY_EXISTS", `"${toRel_}" already exists.`);
+    // On Windows and macOS "Case.md" exists as soon as "case.md" does. Same file
+    // and same letters means only the case changes, which is a normal rename.
+    const sameFile = async () => { const [a, b] = await Promise.all([fs.stat(fromAbs), fs.stat(toAbs)]); return a.ino === b.ino && a.dev === b.dev; };
+    const caseOnly = fromAbs !== toAbs && fromAbs.toLowerCase() === toAbs.toLowerCase();
+    if ((await exists(toAbs)) && !(caseOnly && (await sameFile()))) throw new JdcError("ALREADY_EXISTS", `"${toRel_}" already exists.`);
     await fs.mkdir(path.dirname(toAbs), { recursive: true });
-    await fs.rename(fromAbs, toAbs);
+    const from = toRel(this.root, fromAbs), to = toRel(this.root, toAbs);
+    const isDir = (await fs.stat(fromAbs)).isDirectory();
+    await renameFile(fromAbs, toAbs);
+    await this.moveHistory(from, to, isDir);
     await this.scan();
-    this.emit({ type: "moved", from: toRel(this.root, fromAbs), to: toRel(this.root, toAbs), actor });
+    // The watcher will report the new paths too; mark them as our own so the
+    // move is not also logged as an outside edit.
+    for (const [rel, entry] of this.index) if (rel === to || rel.startsWith(to + "/")) this.markSelfWrite(rel, entry.rev);
+    this.emit({ type: "moved", from, to, actor });
     this.emit({ type: "tree" });
-    return { from: toRel(this.root, fromAbs), to: toRel(this.root, toAbs) };
+    return { from, to };
   }
 
   async mkdir(rel) {

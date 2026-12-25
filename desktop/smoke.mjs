@@ -67,8 +67,15 @@ try {
 
   const status = jdc("status");
   assert.equal(path.resolve(status.workspace.root), workspace);
-  assert(status.cli.includes(data), "the app must advertise the jdc command it installed");
+  assert(status.cli.includes(data.replaceAll("\\", windows ? "/" : "\\")), "the app must advertise the jdc command it installed");
   console.log("ok  jdc works without Node.js on the PATH");
+
+  const gitBash = "C:\\Program Files\\Git\\bin\\bash.exe";
+  if (windows && existsSync(gitBash)) {
+    const out = execFileSync(gitBash, [path.join(data, "bin", "jdc").replaceAll("\\", "/"), "search", "sign in"], { env });
+    assert(JSON.parse(out).length > 0);
+    console.log("ok  jdc works in Git Bash");
+  }
 
   const made = jdc("item", "create", "--type", "doc", "--title", "SmokeTest");
   await until("the new document in the window", () => evaluate("document.body.innerText.includes('SmokeTest')"));

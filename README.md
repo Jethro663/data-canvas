@@ -28,6 +28,7 @@ While it runs, coding agents such as Claude Code or Codex can read, search, crea
 | ERDs | Entities with typed fields, primary/unique/not-null flags and foreign keys. Draw a relationship by dragging between fields; crow's-foot notation; one-to-one, one-to-many and many-to-many (with a "create join table" helper). Indexes (ordinary, unique, full-text) with ordered columns. Problems list (missing primary key, broken references, bad indexes). Export MySQL DDL (also `jdc item sql <erd>`), Mermaid, a Markdown document, PNG or SVG. |
 | VS Code shell | Explorer with drag-and-drop, quick open (`Ctrl+P`), command palette (`Ctrl+Shift+P`), search (`Ctrl+Shift+F`), tabs, split editor (`Ctrl+\`), links, problems, history and trash panels, dark and light themes. |
 | Workspace graph | One canvas showing every document, board and ERD and how they link: typed links from `links.json` plus `[[id]]` mentions, Markdown links and board cards. Filter by type, focus on one item to see what it touches (1 to 3 links away), spot broken links and unlinked items, double-click to open. Export PNG or SVG. |
+| Traceability report | One row per requirement: what implements it, what tests it, its acceptance criteria and decisions. Lists the gaps: requirements nobody implements or tests, test plans that test nothing, broken links. Only typed links count; a mention is not a test. Export Markdown or CSV (also `jdc trace --format md`). |
 | Safety | Every overwrite keeps the previous version in `.jdc/history/`; deletes go to `.jdc/trash/`. If a file changes on disk while you have unsaved edits, you choose: compare, load theirs or keep yours. |
 | Agents | The `jdc` CLI, an `AGENTS.md` written into each workspace, an on/off switch for agent access and a log of recent changes by you, agents or other programs. |
 
@@ -109,10 +110,11 @@ jdc item patch board-signin01 --if-revision <rev> --ops '[{"op":"add","collectio
 jdc item sql erd-identity01 > identity.sql      # MySQL DDL, indexes included
 jdc link add doc-test01 tests doc-signin01
 jdc graph --focus doc-signin01 --depth 2         # everything within two links of the requirement
+jdc trace                                        # requirements nothing implements or tests, and other gaps
 jdc problems
 ```
 
-Use the full path to `jdc` (Linux/macOS) or `jdc.cmd` (Windows), which the Agents panel shows: in this folder when you run from source, in the app-data folder for the desktop app. Every command prints JSON. Writes must pass the revision the agent last read, so an agent never silently overwrites newer work. No clobbering. Not on my watch; structural mistakes such as an edge to a missing node are refused before anything is saved. Turning agent access off in the Agents panel blocks the CLI immediately.
+Use the full path to `jdc` (Linux/macOS) or `jdc.cmd` (Windows), which the Agents panel shows: in this folder when you run from source, in the app-data folder for the desktop app. Every command prints JSON unless it exports text (`item sql`, `trace --format md` or `csv`). Writes must pass the revision the agent last read, so an agent never silently overwrites newer work. No clobbering. Not on my watch; structural mistakes such as an edge to a missing node are refused before anything is saved. Turning agent access off in the Agents panel blocks the CLI immediately.
 
 An agent can also edit the files directly. The app notices and records those changes, but the CLI is safer because it validates first.
 
@@ -123,7 +125,8 @@ npm ci
 npm start -- <workspace> --no-open   # API + built UI on :4848
 npm run dev                          # Vite dev server with hot reload; proxies /api to :4848
 npm run build                        # type-check and build the UI into dist/
-npm test                             # workspace rule tests (Node's built-in runner)
+npm test                             # workspace rules and platform tests (Node's built-in runner)
+node tests/ui-smoke.mjs              # start script + real browser; needs Playwright, see the file
 npm run lint
 ```
 
@@ -133,12 +136,12 @@ npm run lint
 | `bin/jdc.mjs`, `jdc`, `jdc.cmd` | Agent CLI. Finds the running app through a runtime file in the system temp folder. |
 | `desktop/` | Desktop app: Electron window around the same service, installer settings and a smoke test. Has its own `package.json`. `npm start --prefix desktop` runs it without packaging. |
 | `src/` | React UI: `shell/` (explorer, panels, dialogs), `editors/` (document, board, ERD, file, history). |
-| `tests/` | Service tests. |
+| `tests/` | Service tests, platform tests (shells, file-name rules, file watching) and the first-start browser check that CI runs on all three systems. |
 | `docs/archive/phase-0-tauri/` | Notes from the earlier Tauri prototype, kept for reference. |
 
 Settings you might change: default port (`--port` or `JDC_PORT`), where the runtime file lives (`JDC_RUNTIME_DIR`), where recent folders are remembered (`JDC_STATE_DIR`), file-size and file-count limits and history depth (constants at the top of `server/workspace.mjs`), document templates (`src/templates.ts`), and the agent guide text (`server/agents-guide.mjs`).
 
-**Known limits** (honesty is a feature): tested on Linux with Chromium-based browsers; Windows scripts are written for `cmd.exe` but not yet tested on a Windows machine. Write mode can reformat some Markdown (for example list markers and HTML comments); the app warns before switching and Source mode always keeps exact text. One app instance per workspace. The desktop app has no spellcheck on Linux and Windows, because Chromium would download dictionaries from Google.
+**Known limits** (honesty is a feature): every change is tested by CI on Windows (Edge, Chrome), macOS (Chrome, WebKit, the engine in Safari) and Linux (Chrome). Those are clean GitHub machines, not somebody's real laptop. On a Mac, Option+N, W and O work as shortcuts except while you type in a text field, where they still type symbols. Firefox is untested. Write mode can reformat some Markdown (for example list markers and HTML comments); the app warns before switching and Source mode always keeps exact text. One app instance per workspace. The desktop app has no spellcheck on Linux and Windows, because Chromium would download dictionaries from Google.
 
 ## ▓▓ THE LAW ▓▓
 

@@ -1,5 +1,6 @@
 /**
- * Text of the small `jdc` script the desktop app writes for coding agents.
+ * Text of the small `jdc` scripts the desktop app writes for coding agents:
+ * one for sh (Linux, macOS and Git Bash on Windows), one for cmd.exe and PowerShell.
  *
  * exe:    the running app's executable. ELECTRON_RUN_AS_NODE makes it behave as
  *         plain Node, so no separate Node.js install is needed.
@@ -11,18 +12,10 @@
  */
 const CLOSED = JSON.stringify({ error: { code: "APP_UNAVAILABLE", message: "Data Canvas is not running. Open it and try again. While it is closed you may edit the workspace files directly." } });
 
-export function cliWrapper({ exe, script, platform = process.platform, env = process.env }) {
-  if (platform === "win32") {
-    // cmd.exe misreads non-English letters in a script, and user names have
-    // them, so write the user's folder as a variable. A literal % is doubled.
-    const quote = (p) => {
-      const home = env.LOCALAPPDATA;
-      const inHome = home && p.toLowerCase().startsWith(home.toLowerCase() + "\\");
-      return `"${inHome ? "%LOCALAPPDATA%" : ""}${(inHome ? p.slice(home.length) : p).replaceAll("%", "%%")}"`;
-    };
-    return ["@echo off", "setlocal", `if not exist ${quote(exe)} (`, `  echo ${CLOSED}`, "  exit /b 2", ")", "set ELECTRON_RUN_AS_NODE=1", `${quote(exe)} ${quote(script)} %*`, ""].join("\r\n");
-  }
-  const quote = (p) => `'${p.replaceAll("'", "'\\''")}'`;
+export function shellScript({ exe, script }) {
+  // Forward slashes also work on Windows and need no escaping in sh.
+  const windows = /^[a-z]:\\/i.test(exe);
+  const quote = (p) => `'${(windows ? p.replaceAll("\\", "/") : p).replaceAll("'", "'\\''")}'`;
   return `#!/bin/sh
 if [ ! -x ${quote(exe)} ]; then
   echo '${CLOSED}'
@@ -30,4 +23,15 @@ if [ ! -x ${quote(exe)} ]; then
 fi
 ELECTRON_RUN_AS_NODE=1 exec ${quote(exe)} ${quote(script)} "$@"
 `;
+}
+
+export function cmdScript({ exe, script, env = process.env }) {
+  // cmd.exe misreads non-English letters in a script, and user names have
+  // them, so write the user's folder as a variable. A literal % is doubled.
+  const quote = (p) => {
+    const home = env.LOCALAPPDATA;
+    const inHome = home && p.toLowerCase().startsWith(home.toLowerCase() + "\\");
+    return `"${inHome ? "%LOCALAPPDATA%" : ""}${(inHome ? p.slice(home.length) : p).replaceAll("%", "%%")}"`;
+  };
+  return ["@echo off", "setlocal", `if not exist ${quote(exe)} (`, `  echo ${CLOSED}`, "  exit /b 2", ")", "set ELECTRON_RUN_AS_NODE=1", `${quote(exe)} ${quote(script)} %*`, ""].join("\r\n");
 }

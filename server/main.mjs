@@ -21,8 +21,8 @@
  * App state (recent workspaces, last workspace, agent access) is kept in
  * .jdc-local/state.json next to the app, so a copied app folder stays portable.
  * The desktop app (desktop/main.mjs) imports this file and sets JDC_STATE_DIR
- * and JDC_CLI, because an installed app cannot write next to itself and has its
- * own copy of the `jdc` command.
+ * and JDC_CLI_DIR, because an installed app cannot write next to itself and has its
+ * own `jdc` command in another folder.
  */
 import http from "node:http";
 import os from "node:os";
@@ -32,9 +32,10 @@ import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Workspace } from "./workspace.mjs";
+import { traceabilityToCsv, traceabilityToMarkdown } from "./traceability.mjs";
 import { agentsGuide } from "./agents-guide.mjs";
 import { SCHEMAS, STATUSES, DOC_KINDS, NODE_KINDS, LINK_TYPES } from "./schemas.mjs";
-import { JdcError, STATUS_HTTP, exists, atomicWrite } from "./util.mjs";
+import { JdcError, STATUS_HTTP, exists, atomicWrite, cliCommandFor } from "./util.mjs";
 
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DIST = path.join(APP_DIR, "dist");
@@ -57,7 +58,7 @@ try { state = { ...state, ...JSON.parse(await fs.readFile(STATE_FILE, "utf8")) }
 const saveState = () => atomicWrite(STATE_FILE, JSON.stringify(state, null, 2)).catch(() => {});
 
 /** Command an agent should run to reach this install's CLI (written into AGENTS.md). */
-const cliCommand = `"${process.env.JDC_CLI || path.join(APP_DIR, process.platform === "win32" ? "jdc.cmd" : "jdc")}"`;
+const cliCommand = cliCommandFor(process.env.JDC_CLI_DIR || APP_DIR);
 
 let ws = null;
 const clients = new Set(); // SSE responses
@@ -273,6 +274,14 @@ async function handleApi(req, res, url) {
     return send(res, 200, ws.graph({ focus: url.searchParams.get("focus") || undefined, depth: url.searchParams.has("depth") ? Number(url.searchParams.get("depth")) : 1, implicit: url.searchParams.get("implicit") !== "0" }));
   }
 
+  // Traceability report: JSON by default, or ?format=md / ?format=csv as text.
+  if (p === "/api/traceability" && method === "GET") {
+    const format = url.searchParams.get("format") || "json";
+    if (!["json", "md", "csv"].includes(format)) throw new JdcError("INVALID_INPUT", `format must be json, md or csv (got "${format}").`);
+    const report = ws.traceability();
+    return send(res, 200, format === "md" ? traceabilityToMarkdown(report) : format === "csv" ? traceabilityToCsv(report) : report);
+  }
+
   // Links
   if (p === "/api/links" && method === "GET") return send(res, 200, ws.links);
   if (p === "/api/links" && method === "POST") return send(res, 201, await ws.addLink(await readBody(req), actor));
@@ -318,7 +327,8 @@ function listen(p) {
 
 for (let attempt = 0; ; attempt++) {
   try { await listen(port); break; } catch (err) {
-    if (err.code !== "EADDRINUSE" || attempt > 20) { console.error(`Could not start on port ${port}: ${err.message}`); process.exit(1); }
+    // EACCES: Windows reserves port ranges for Hyper-V and WSL; the next port may be free.
+    if (!["EADDRINUSE", "EACCES"].includes(err.code) || attempt > 20) { console.error(`Could not start on port ${port}: ${err.message}`); process.exit(1); }
     port++;
   }
 }
@@ -337,7 +347,7 @@ console.log("Press Ctrl+C to stop.");
 
 if (!flag("--no-open") && !process.env.JDC_NO_OPEN) {
   const opener = process.platform === "win32" ? ["cmd", ["/c", "start", "", appUrl]] : process.platform === "darwin" ? ["open", [appUrl]] : ["xdg-open", [appUrl]];
-  try { spawn(opener[0], opener[1], { stdio: "ignore", detached: true }).on("error", () => {}).unref(); } catch { /* user opens the URL */ }
+  try { spawn(opener[0], opener[1], { stdio: "ignore", detached: true, windowsHide: true }).on("error", () => {}).unref(); } catch { /* user opens the URL */ }
 }
 
 /** Close the workspace and remove the runtime file, so the CLI knows the app is gone. */
@@ -351,3 +361,4 @@ export async function stop() {
 const shutdown = () => stop().finally(() => process.exit(0));
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
+process.on("SIGHUP", shutdown); // the terminal window was closed (on Windows too)

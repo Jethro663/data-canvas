@@ -23,7 +23,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { cliWrapper } from "./cli-wrapper.mjs";
+import { cmdScript, shellScript } from "./cli-wrapper.mjs";
 
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // JDC_DESKTOP_DATA moves all app data elsewhere (used by smoke.mjs).
@@ -44,19 +44,21 @@ function folderFrom(args, cwd) {
   return null;
 }
 
+/** Write the `jdc` command and return its folder. Windows also gets the plain one, for Git Bash. */
 async function writeCli() {
-  const windows = process.platform === "win32";
-  const file = path.join(DATA_DIR, "bin", windows ? "jdc.cmd" : "jdc");
-  await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, cliWrapper({ exe: process.execPath, script: path.join(APP_DIR, "bin", "jdc.mjs") }));
-  if (!windows) await chmod(file, 0o755);
-  return file;
+  const dir = path.join(DATA_DIR, "bin");
+  await mkdir(dir, { recursive: true });
+  const app = { exe: process.execPath, script: path.join(APP_DIR, "bin", "jdc.mjs") };
+  await writeFile(path.join(dir, "jdc"), shellScript(app));
+  await chmod(path.join(dir, "jdc"), 0o755);
+  if (process.platform === "win32") await writeFile(path.join(dir, "jdc.cmd"), cmdScript(app));
+  return dir;
 }
 
 /** Start the service in this process. It reads its settings from argv and env. */
 async function startService() {
   process.env.JDC_STATE_DIR = DATA_DIR;
-  process.env.JDC_CLI = await writeCli();
+  process.env.JDC_CLI_DIR = await writeCli();
   const folder = folderFrom(process.argv.slice(app.isPackaged ? 1 : 2), process.cwd());
   process.argv = [process.execPath, "server/main.mjs", ...(folder ? [folder] : []), "--no-open"];
   return import("../server/main.mjs");

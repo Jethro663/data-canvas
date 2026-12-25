@@ -15,6 +15,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { erdToMysql } from "../server/erd-sql.mjs";
+import { stripBom } from "../server/util.mjs";
 
 const RUNTIME_FILE = path.join(process.env.JDC_RUNTIME_DIR || path.join(os.tmpdir(), `jdc-${os.userInfo().username}`), "runtime.json");
 
@@ -40,6 +41,8 @@ const HELP = `jdc — work with the running J-D-C app (all output is JSON)
   jdc link list | jdc link add <from> <type> <to> [--note N] | jdc link remove <link-id>
   jdc graph [--focus <id|path>] [--depth N] [--no-implicit]
                                                items as nodes, links as edges (--focus: only items within N links)
+  jdc trace [--format json|md|csv]             traceability report: what implements and tests each requirement, and gaps
+                                               (md and csv print text, not JSON)
   jdc problems
   jdc file read <path> | jdc file write <path> (--content TEXT | --content-file F) [--if-revision R]
   jdc file move <from> <to> | jdc file mkdir <path>
@@ -69,11 +72,23 @@ function parseArgs(argv) {
 }
 
 const out = (value) => { process.stdout.write(JSON.stringify(value, null, 2) + "\n"); };
-const fail = (code, message, extra = {}, exit = 1) => { out({ error: { code, message, ...extra } }); process.exit(exit); };
+/**
+ * Stop with an exit code by unwinding to the end of the program. Do not call
+ * process.exit() here: it can cut off output that is still going into a pipe,
+ * and on Windows it can crash Node while a finished fetch is closing.
+ */
+class Stop extends Error {}
+const stop = (exit) => { process.exitCode = exit; throw new Stop(); };
+const fail = (code, message, extra = {}, exit = 1) => { out({ error: { code, message, ...extra } }); stop(exit); };
+
+/** Bytes to text. PowerShell's ">" and Out-File can write UTF-16 or add a byte-order mark. */
+function decode(bytes) {
+  return stripBom(bytes.toString(bytes[0] === 0xff && bytes[1] === 0xfe ? "utf16le" : "utf8"));
+}
 
 async function readInput(file) {
-  if (file === "-") { const chunks = []; for await (const c of process.stdin) chunks.push(c); return Buffer.concat(chunks).toString("utf8"); }
-  return fs.readFile(path.resolve(file), "utf8");
+  if (file === "-") { const chunks = []; for await (const c of process.stdin) chunks.push(c); return decode(Buffer.concat(chunks)); }
+  return decode(await fs.readFile(path.resolve(file)));
 }
 async function jsonOpt(opts, inline, fileKey) {
   if (opts[inline] !== undefined && opts[inline] !== true) { try { return JSON.parse(opts[inline]); } catch (e) { fail("INVALID_INPUT", `--${inline} is not valid JSON: ${e.message}`); } }
@@ -102,7 +117,7 @@ async function api(method, route, body, { raw = false } = {}) {
   }
   if (raw && res.ok) return Buffer.from(await res.arrayBuffer()).toString("utf8");
   const data = await res.json().catch(() => ({ error: { code: "IO_ERROR", message: `HTTP ${res.status}` } }));
-  if (!res.ok) { out(data); process.exit(1); }
+  if (!res.ok) { out(data); stop(1); }
   return data;
 }
 const enc = encodeURIComponent;
@@ -182,6 +197,12 @@ async function main() {
       if (opts["no-implicit"]) q.set("implicit", "0");
       return out(await api("GET", `/api/graph${q.size ? `?${q}` : ""}`));
     }
+    case "trace": {
+      const format = opts.format ?? "json";
+      if (format === "json") return out(await api("GET", "/api/traceability"));
+      process.stdout.write(await api("GET", `/api/traceability?format=${enc(format)}`, undefined, { raw: true }));
+      return;
+    }
     case "file":
       if (sub === "read") { if (!rest[0]) fail("INVALID_INPUT", "Usage: jdc file read <path>"); process.stdout.write(await api("GET", `/api/file?path=${enc(rest[0])}`, undefined, { raw: true })); return; }
       if (sub === "write") {
@@ -200,4 +221,8 @@ async function main() {
   }
 }
 
-main().catch((e) => fail("IO_ERROR", e?.message || String(e)));
+main().catch((e) => {
+  if (e instanceof Stop) return;
+  out({ error: { code: "IO_ERROR", message: e?.message || String(e) } });
+  process.exitCode = 1;
+});

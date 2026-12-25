@@ -4,7 +4,13 @@
  * It tells coding agents such as Claude Code or Codex how to work in the
  * folder. `cliCommand` is the absolute command for this install's CLI.
  */
-export function agentsGuide({ name, cliCommand }) {
+export function agentsGuide({ name, cliCommand, platform = process.platform }) {
+  const windows = platform !== "win32" ? "" : `
+On Windows: ${cliCommand.startsWith('"') ? `in PowerShell put \`&\` before the command (\`& ${cliCommand} status\`);
+in Git Bash leave out \`.cmd\` (\`${cliCommand.replace('.cmd"', '"')} status\`). ` : ""}PowerShell
+and cmd can strip the quotes inside JSON, so write JSON to a file and pass it with
+\`--ops-file\` or \`--data-file\` instead of \`--ops\` or \`--data\`.
+`;
   return `# ${name} — J-D-C design workspace
 
 This folder is a J-D-C (Jethro's Data Canvas) workspace: software design
@@ -42,10 +48,11 @@ ${cliCommand} item patch <id> --if-revision <rev> --ops '[{"op":"add","collectio
 ${cliCommand} item delete <id> --if-revision <rev>                             # goes to .jdc/trash
 ${cliCommand} link add <from-id> implements <to-id>
 ${cliCommand} graph --focus <id> --depth 2                                     # what an item touches, before changing or deleting it
+${cliCommand} trace                                                        # requirements with no implements/tests link, and other gaps (--format md|csv)
 ${cliCommand} problems
 ${cliCommand} schema get board
 \`\`\`
-
+${windows}
 Patch ops for boards and ERDs: \`set\` {key, value}; \`add\` {collection, value};
 \`update\` {collection, id, set}; \`remove\` {collection, id}. Collections:
 \`nodes\`, \`edges\`, \`entities\`, \`relationships\`, \`entities/<entityId>/fields\`,

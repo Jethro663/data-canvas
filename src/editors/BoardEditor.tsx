@@ -35,6 +35,7 @@ import { useUndo, useDebounced, exportDiagram, download } from './flowShared'
 import { Icon } from '../icons'
 import { BOARD_TEMPLATES } from '../templates'
 import { copySelection, parseClipboard, pasteNodes, payloadBounds, type BoardClipboard } from './boardClipboard.mjs'
+import { letterOf } from '../keys'
 
 type BNode = { id: string; kind: string; label?: string; text?: string; x: number; y: number; width?: number; height?: number; parent?: string; ref?: string; color?: string; [k: string]: unknown }
 type BEdge = { id: string; from: string; to: string; label?: string; style?: 'solid' | 'dashed'; arrow?: 'end' | 'both' | 'none'; fromHandle?: string; toHandle?: string; [k: string]: unknown }
@@ -442,7 +443,7 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
     else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); saver.flush() }
     else if (mod && e.key.toLowerCase() === 'g') { e.preventDefault(); groupSelection() }
     else if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); selectAll() }
-    else if (e.altKey && e.key.toLowerCase() === 'o') { e.preventDefault(); toggleList(true) }
+    else if (e.altKey && letterOf(e) === 'o') { e.preventDefault(); toggleList(true) }
   }
 
   const onSelectionChange = useCallback(({ nodes: n, edges: e }: { nodes: RFNode[]; edges: RFEdge[] }) => {
