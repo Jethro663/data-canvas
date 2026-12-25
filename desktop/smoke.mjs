@@ -77,6 +77,7 @@ async function attach() {
   socket.onmessage = (m) => { const r = JSON.parse(m.data); waiting.get(r.id)?.(r.result); };
   const cdp = (method, params = {}) => new Promise((resolve) => { waiting.set(++id, resolve); socket.send(JSON.stringify({ id, method, params })); });
   page = {
+    mouse: async (x, y) => { for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }); },
     evaluate: async (expression) => { const r = await cdp("Runtime.evaluate", { expression, returnByValue: true, userGesture: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description); return r.result.value; },
     screenshot: async () => (await cdp("Page.captureScreenshot")).data,
   };
@@ -158,6 +159,15 @@ try {
     assert.equal(readFileSync(saved, "utf8"), "select 1;");
     if (platform === "linux") assert(readdirSync(path.join(temp, "Downloads")).length === 1);
     step(`downloads are saved (${path.basename(saved)}) and the window says where`);
+
+    // WebView2 lets a page save one file per real mouse click, and the file above was the one it allows without.
+    if (page.mouse) await page.mouse(...await page.evaluate("(() => { const r = [...document.querySelectorAll('.menu button')].find((b) => b.innerText === 'Export').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()"));
+    else await click(".menu button", "Export");
+    const exported = await until("the project export", () => page.evaluate("/Saved (.+\\.html)/.exec(document.body.innerText)?.[1]"), 20_000);
+    const html = readFileSync(exported, "utf8");
+    assert(html.trimEnd().endsWith("</html>") && html.includes("Sign-in requirement") && html.includes("user_roles"), "the exported file should be complete");
+    assert(!html.includes("token=") && !html.includes(workspace), "the exported file should hold no access token and no path of this computer");
+    step(`the project exports as one HTML file (${path.basename(exported)})`);
 
     const before = await page.evaluate("location.href");
     await page.evaluate("void (() => { const a = document.createElement('a'); a.href = 'about:blank#'; a.href = 'nonsense://outside'; document.body.append(a); a.click(); a.remove() })()");

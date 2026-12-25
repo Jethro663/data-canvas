@@ -154,10 +154,12 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
 
   const doSave = useCallback(async () => {
     if (!dirtyRef.current) return
-    const data = toData()
+    const data = toData(), saving = lastSnap.current
     try {
       await save((rev) => api.update(tab.path, { ifRevision: rev, data }))
-      if (JSON.stringify(lastSnap.current) === JSON.stringify(data)) { dirtyRef.current = false; app.setDirty(tab.key, false) }
+      // Every edit and undo replaces lastSnap, so the same object means nothing changed during the save.
+      // (Comparing the JSON fails after undo to the version read from disk: its keys may be in another order.)
+      if (lastSnap.current === saving) { dirtyRef.current = false; app.setDirty(tab.key, false) }
     } catch (e) { app.toast(`Save failed: ${(e as Error).message}`, 'error') }
   }, [toData, save, tab.path, tab.key, app])
   const saver = useDebounced(doSave, 600)

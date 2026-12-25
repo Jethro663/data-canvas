@@ -174,7 +174,8 @@ The design and code are original. Third-party libraries are listed in section 5.
 | Windows | Done | CI runs `start.bat`, the CLI (cmd, PowerShell 5 and 7, Git Bash), Edge and Chrome on every pull request |
 | macOS | Done | CI runs `start.sh`, the CLI, Chrome and WebKit on every pull request |
 | Accessibility audit (keyboard-only, screen reader, contrast) | Not yet | See [docs/accessibility-baseline.md](docs/accessibility-baseline.md) |
-| Whole-workspace export (zip) or HTML/PDF document export | Not yet | The folder itself is the portable export |
+| Whole project as one HTML file | Built | Documents, boards, ERDs, document images, graph and traceability; read-only, works offline; made in the UI (`src/export/`), so not in the CLI |
+| Whole-workspace export (zip) or PDF export | Not yet | The folder itself is the portable export; the HTML file prints one item per page |
 
 ## 5. Architecture
 
@@ -330,7 +331,7 @@ Phases 0 to 4 of the original plan are covered by version 0.1.0, in the web-app 
 
 - Dry-run and batch commands; optional review-first mode for agent changes.
 - Structured API endpoint files with OpenAPI export.
-- Whole-workspace export (zip, HTML), PDF export, JSON Canvas import/export.
+- Whole-workspace export (zip), PDF export, JSON Canvas import/export.
 - Accessibility audit; performance budgets on large workspaces (1,000 documents, 500-node boards).
 - Desktop app: ~~packaging~~ (done, `desktop/`); code signing, auto-update and published releases.
 
@@ -338,7 +339,7 @@ Phases 0 to 4 of the original plan are covered by version 0.1.0, in the web-app 
 
 | Layer | What exists |
 |---|---|
-| Service tests (`npm test`) | 43 tests on Linux, 47 on Windows: create and search, stale revision refused, patch validation and cascade, protected delete and trash, history on overwrite, frontmatter round trip, search for hyphenated words, status and kind checks, history kept on move, workspace graph (links, mentions, board cards, broken targets, focus depth), board copy/paste rules (`tests/board-clipboard.test.mjs`), ERD index DDL export, checks and field-removal cascade (`tests/erd-indexes.test.mjs`), the traceability report (`tests/traceability.test.mjs`), and the shells, file names and file watching that differ between systems (`tests/platform.test.mjs`) |
+| Service tests (`npm test`) | 48 tests on Linux, 52 on Windows: create and search, stale revision refused, patch validation and cascade, protected delete and trash, history on overwrite, frontmatter round trip, search for hyphenated words, status and kind checks, history kept on move, workspace graph (links, mentions, board cards, broken targets, focus depth), board copy/paste rules (`tests/board-clipboard.test.mjs`), ERD index DDL export, checks and field-removal cascade (`tests/erd-indexes.test.mjs`), the traceability report (`tests/traceability.test.mjs`), the project export (`tests/export.test.mjs`), and the shells, file names and file watching that differ between systems (`tests/platform.test.mjs`) |
 | Type check and build (`npm run build`) | Passes |
 | Lint (`npm run lint`) | No errors; style warnings remain |
 | Browser test | Run by hand against the sample workspace: documents in all modes, board, ERD, agent edits, conflict banner, access switch, light theme |
