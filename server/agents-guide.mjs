@@ -42,6 +42,7 @@ ${cliCommand} item patch <id> --if-revision <rev> --ops '[{"op":"add","collectio
 ${cliCommand} item delete <id> --if-revision <rev>                             # goes to .jdc/trash
 ${cliCommand} link add <from-id> implements <to-id>
 ${cliCommand} graph --focus <id> --depth 2                                     # what an item touches, before changing or deleting it
+${cliCommand} trace                                                        # requirements with no implements/tests link, and other gaps (--format md|csv)
 ${cliCommand} problems
 ${cliCommand} schema get board
 \`\`\`

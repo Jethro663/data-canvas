@@ -109,7 +109,7 @@ export function GraphView(props: { tab: Tab; active: boolean }) {
   return <ReactFlowProvider><GraphInner {...props} /></ReactFlowProvider>
 }
 
-function GraphInner({ tab }: { tab: Tab; active: boolean }) {
+function GraphInner({ tab, active }: { tab: Tab; active: boolean }) {
   const app = useApp()
   const rf = useReactFlow<GNode, GEdge>()
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -154,6 +154,14 @@ function GraphInner({ tab }: { tab: Tab; active: boolean }) {
     return { nodes: ns, edges: es }
   }, [graph, show])
 
+  // Fit the view once after a layout change asked for it. Never while the tab is hidden: a hidden
+  // canvas is 0 x 0, and fitting to that sends React Flow into an endless update that blanks the app.
+  const fitIfDue = useCallback(() => {
+    if (!fitNext.current || !wrapRef.current?.offsetWidth || !rf.getNodes().length) return
+    fitNext.current = false
+    rf.fitView({ padding: 0.15, maxZoom: 1.2, duration: 200 })
+  }, [rf])
+
   // Lay out (keeping cards that already have a place), then fit the view on the first load or a focus change.
   useEffect(() => {
     const pos = layoutGraph(visible.nodes.map((n) => n.key), visible.edges.map((e) => [e.from, e.to]), positions.current)
@@ -162,8 +170,10 @@ function GraphInner({ tab }: { tab: Tab; active: boolean }) {
       const sel = new Set(old.filter((n) => n.selected).map((n) => n.id))
       return visible.nodes.map((n) => ({ id: n.key, type: 'item', position: pos.get(n.key)!, data: { node: n, dim: false, hit: false }, selected: sel.has(n.key), width: NODE_W, height: NODE_H, zIndex: 2 }))
     })
-    if (fitNext.current && visible.nodes.length) { fitNext.current = false; setTimeout(() => rf.fitView({ padding: 0.15, maxZoom: 1.2, duration: 200 }), 60) }
-  }, [visible, setNodes, rf])
+    if (visible.nodes.length) setTimeout(fitIfDue, 60)
+  }, [visible, setNodes, fitIfDue])
+  // A fit that came due while another tab was in front happens when this tab is shown again.
+  useEffect(() => { if (active) { const t = setTimeout(fitIfDue, 60); return () => clearTimeout(t) } }, [active, fitIfDue])
 
   const neighbours = useMemo(() => {
     if (!selected) return null

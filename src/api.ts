@@ -32,6 +32,20 @@ export interface GraphNode { key: string; id: string | null; path: string | null
 export interface GraphEdge { key: string; from: string; to: string; type: string; explicit?: boolean; implicit?: boolean; linkId?: string | null; note?: string; count?: number; via?: string[] }
 export interface Graph { nodes: GraphNode[]; edges: GraphEdge[]; focus?: string; depth?: number }
 
+/** Traceability report from GET /api/traceability (rules in server/traceability.mjs). */
+export interface TraceItem { id: string; title: string; path: string | null; type: GraphNode['type']; kind: string | null; status: string | null; missing?: boolean }
+export interface TraceRequirement extends TraceItem {
+  tags: string[]; criteria: { done: number; total: number }; implemented: boolean; tested: boolean
+  implementedBy: TraceItem[]; testedBy: TraceItem[]; documentedBy: TraceItem[]; decisions: TraceItem[]; dependsOn: TraceItem[]
+  other: (TraceItem & { link: string; direction: 'to' | 'from'; typed: boolean })[]
+}
+export interface TraceReport {
+  workspace: string; generatedAt: string
+  summary: { requirements: number; implemented: number; tested: number; covered: number; criteriaDone: number; criteriaTotal: number; archivedSkipped: number; gaps: number }
+  requirements: TraceRequirement[]
+  gaps: { code: 'not_implemented' | 'not_tested' | 'criteria_open' | 'unlinked' | 'broken_link'; item: TraceItem; message: string }[]
+}
+
 export interface Problem { path: string; id: string | null; severity: 'error' | 'warning' | 'info'; message: string; target?: string }
 
 export interface ItemDetail extends Entry {
@@ -87,6 +101,8 @@ export const api = {
   search: (q: string, type?: string) => call<(Entry & { score: number; matches: string[] })[]>('GET', `/api/search?q=${enc(q)}${type ? `&type=${type}` : ''}`),
   problems: () => call<Problem[]>('GET', '/api/problems'),
   graph: (opts: { focus?: string; depth?: number; implicit?: boolean } = {}) => call<Graph>('GET', `/api/graph?${new URLSearchParams({ ...(opts.focus ? { focus: opts.focus, depth: String(opts.depth ?? 1) } : {}), ...(opts.implicit === false ? { implicit: '0' } : {}) })}`),
+  traceability: () => call<TraceReport>('GET', '/api/traceability'),
+  traceabilityText: async (format: 'md' | 'csv') => { const t = await ensureToken(); const r = await fetch(`/api/traceability?format=${format}`, { headers: { 'X-JDC-Token': t } }); if (!r.ok) throw new Error(`Export failed (HTTP ${r.status})`); return r.text() },
   links: () => call<LinkRow[]>('GET', '/api/links'),
   addLink: (from: string, type: string, to: string) => call<LinkRow>('POST', '/api/links', { from, type, to }),
   removeLink: (id: string) => call('DELETE', `/api/links/${enc(id)}`),

@@ -29,6 +29,7 @@ import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Workspace } from "./workspace.mjs";
+import { traceabilityToCsv, traceabilityToMarkdown } from "./traceability.mjs";
 import { agentsGuide } from "./agents-guide.mjs";
 import { SCHEMAS, STATUSES, DOC_KINDS, NODE_KINDS, LINK_TYPES } from "./schemas.mjs";
 import { JdcError, STATUS_HTTP, exists, atomicWrite } from "./util.mjs";
@@ -265,6 +266,14 @@ async function handleApi(req, res, url) {
   // Workspace graph: items as nodes, explicit and implicit links as edges.
   if (p === "/api/graph" && method === "GET") {
     return send(res, 200, ws.graph({ focus: url.searchParams.get("focus") || undefined, depth: url.searchParams.has("depth") ? Number(url.searchParams.get("depth")) : 1, implicit: url.searchParams.get("implicit") !== "0" }));
+  }
+
+  // Traceability report: JSON by default, or ?format=md / ?format=csv as text.
+  if (p === "/api/traceability" && method === "GET") {
+    const format = url.searchParams.get("format") || "json";
+    if (!["json", "md", "csv"].includes(format)) throw new JdcError("INVALID_INPUT", `format must be json, md or csv (got "${format}").`);
+    const report = ws.traceability();
+    return send(res, 200, format === "md" ? traceabilityToMarkdown(report) : format === "csv" ? traceabilityToCsv(report) : report);
   }
 
   // Links

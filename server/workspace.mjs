@@ -27,6 +27,7 @@ import { promises as fs, watch as fsWatch } from "node:fs";
 import path from "node:path";
 import { splitFrontmatter, parseFrontmatter, setFrontmatterKeys } from "./frontmatter.mjs";
 import { SCHEMAS, FORMAT_VERSION, validate, checkSemantics, LINK_TYPES } from "./schemas.mjs";
+import { buildTraceability, countCriteria } from "./traceability.mjs";
 import { revisionOf, newId, atomicWrite, exists, slugify, JdcError, safeResolve, toRel } from "./util.mjs";
 
 /** Folders never scanned (dependencies, VCS, build output, J-D-C's own cache). */
@@ -291,6 +292,7 @@ export class Workspace {
       entry.tags = Array.isArray(meta.tags) ? meta.tags : meta.tags ? [meta.tags] : [];
       entry.text = `${entry.title}\n${markdownText(body)}`;
       entry.refs = markdownRefs(body, rel);
+      if (entry.kind === "requirement") entry.criteria = countCriteria(body);
       return;
     }
     if (type === "file") { entry.text = text.length < 200000 ? text : ""; return; }
@@ -481,6 +483,11 @@ export class Workspace {
       .map((n) => ({ ...n, degree: degree.get(n.key) ?? 0, ...(keep ? { distance: keep.get(n.key) } : {}) }))
       .sort((a, b) => (a.path ?? "~").localeCompare(b.path ?? "~") || a.key.localeCompare(b.key));
     return { nodes: outNodes, edges: outEdges, ...(startKey ? { focus: startKey, depth: limit } : {}) };
+  }
+
+  /** Requirements with what implements and tests them, plus the gaps (rules in traceability.mjs). */
+  traceability() {
+    return buildTraceability(this.graph(), { name: this.summary().name, criteriaOf: (key) => this.resolve(key).criteria ?? { done: 0, total: 0 } });
   }
 
   async readItem(idOrPath) {
