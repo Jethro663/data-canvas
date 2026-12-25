@@ -212,6 +212,13 @@ test("fast saves succeed while another program keeps reading the file", async ()
   assert.deepEqual((await fs.readdir(path.dirname(file))).filter((n) => n.includes("jdc-tmp")), []);
 });
 
+test("content that starts with frontmatter dashes is read as content, not as an option", () => {
+  const doc = jdc("item", "create", "--type", "doc", "--title", "Dashes").json;
+  const text = `---\nid: ${doc.id}\ntitle: Dashes\n---\n# Dashes\n\nnew text\n`;
+  jdc("item", "update", doc.id, "--if-revision", doc.rev, "--content", text);
+  assert.equal(jdc("item", "get", doc.id).json.content, text);
+});
+
 test("renaming only the case of a file name works", async () => {
   const made = jdc("item", "create", "--type", "doc", "--title", "Case", "--path", "docs/case.md").json;
   jdc("item", "meta", made.id, "--status", "approved"); // leaves one version in the history
