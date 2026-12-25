@@ -548,6 +548,8 @@ kbd { background: var(--soft); border-radius: 8px; padding: 2px 7px; font-size: 
   .md-split > .outline { display: none; }
   .canvas-wrap { flex-direction: column; }
   .canvas-wrap .inspector, .canvas-wrap .objlist { width: auto; max-height: 36%; }
+  .toasts { left: 8px; right: 8px; } .toast { width: auto; max-width: none; }
   .history { flex-direction: column; }
+  .history .toolbar { flex-wrap: wrap; }
   .history .versions { width: auto; max-height: 30%; }
 }
