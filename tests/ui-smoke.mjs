@@ -92,6 +92,8 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await page.keyboard.type(`Typed in ${name}`);
     await page.keyboard.press(`${MOD}+s`);
     await until(async () => (await fs.readFile(path.join(ws, "docs", "sign-in-api.md"), "utf8")).includes(`Typed in ${name}`), "the file on disk");
+    // An outside edit before the save has come back is a conflict, which is another case.
+    await page.getByText(/\d+ unsaved/).waitFor({ state: "hidden" });
     await shot("document");
   });
   await step(`[${name}] shows a change another program makes`, async () => {

@@ -7,7 +7,8 @@
  * keys it changes. Everything else in the file stays byte-for-byte the same.
  */
 
-const OPEN = /^---\r?\n/;
+// A byte-order mark may come first (Notepad and PowerShell on Windows add one).
+const OPEN = /^\uFEFF?---\r?\n/;
 
 /** Split text into { fm, body, start, end } where fm is the raw YAML text or null. */
 export function splitFrontmatter(text) {
@@ -75,7 +76,8 @@ export function setFrontmatterKeys(text, updates) {
   if (fm === null) {
     const lines = keys.filter((k) => updates[k] != null && updates[k] !== "").map((k) => yamlLine(k, updates[k]));
     if (!lines.length) return text;
-    return `---${eol}${lines.join(eol)}${eol}---${eol}${text}`;
+    const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
+    return `${bom}---${eol}${lines.join(eol)}${eol}---${eol}${text.slice(bom.length)}`;
   }
   let lines = fm.split(/\r?\n/);
   if (lines.length && lines[lines.length - 1] === "") lines.pop();
@@ -91,6 +93,7 @@ export function setFrontmatterKeys(text, updates) {
       lines.push(yamlLine(key, value));
     }
   }
-  if (!lines.length) return body;
-  return `---${eol}${lines.join(eol)}${eol}---${eol}${body}`;
+  const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
+  if (!lines.length) return bom + body;
+  return `${bom}---${eol}${lines.join(eol)}${eol}---${eol}${body}`;
 }

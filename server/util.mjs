@@ -20,6 +20,23 @@ export function newId(prefix) {
   return `${prefix}-${(raw + "00000000").slice(0, 8)}`;
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Rename, with patience on Windows. There a rename fails with EPERM, EACCES or
+ * EBUSY while a virus scanner, indexer or editor has the file open, usually for
+ * a few milliseconds. Try again for about 2 seconds, then give up with the
+ * original error. Other systems allow the rename, so they never wait.
+ */
+export async function renameFile(from, to) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await fs.rename(from, to); } catch (err) {
+      if (process.platform !== "win32" || !["EPERM", "EACCES", "EBUSY"].includes(err.code) || attempt >= 20) throw err;
+      await sleep(10 * (attempt + 1));
+    }
+  }
+}
+
 export async function atomicWrite(file, data) {
   await fs.mkdir(path.dirname(file), { recursive: true });
   const tmp = path.join(path.dirname(file), `.${path.basename(file)}.jdc-tmp-${randomBytes(4).toString("hex")}`);
@@ -30,17 +47,29 @@ export async function atomicWrite(file, data) {
   } finally {
     await handle.close();
   }
-  await fs.rename(tmp, file);
+  try { await renameFile(tmp, file); } catch (err) { await fs.rm(tmp, { force: true }).catch(() => {}); throw err; }
 }
 
 export async function exists(p) {
   try { await fs.access(p); return true; } catch { return false; }
 }
 
-/** Turn a title into a safe file name stem. */
+/** Remove a leading byte-order mark. Some Windows editors and PowerShell add one; JSON.parse refuses it. */
+export function stripBom(text) {
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+}
+
+/** Device names Windows reserves in every folder, with any extension (con.md, aux.board.json). */
+const RESERVED_NAME = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i;
+
+/**
+ * Turn a title into a safe file name stem. A name reserved on Windows gets a
+ * "-1" on every system, because workspaces are copied between computers.
+ */
 export function slugify(text) {
-  return String(text || "untitled").toLowerCase().normalize("NFKD")
+  const stem = String(text || "untitled").toLowerCase().normalize("NFKD")
     .replace(/[^\w\s-]/g, "").trim().replace(/[\s_]+/g, "-").replace(/-+/g, "-").slice(0, 60) || "untitled";
+  return RESERVED_NAME.test(stem) ? `${stem}-1` : stem;
 }
 
 /**
@@ -63,6 +92,23 @@ export const STATUS_HTTP = {
   WORKSPACE_NOT_OPEN: 412, UNSUPPORTED_VERSION: 422, IO_ERROR: 500,
 };
 
+/** Is `abs` the folder `root` or something in it? A drive root ("C:\\", "/") already ends in a separator. */
+function isInside(root, abs) {
+  return abs === root || abs.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
+}
+
+/**
+ * The command an agent types to reach the CLI of the install in `appDir`.
+ * Windows has three common shells. Forward slashes work in cmd, PowerShell and
+ * Git Bash, and a path without quotes needs no "&" in PowerShell, so quotes are
+ * used only when the path has a space or another special character.
+ */
+export function cliCommandFor(appDir) {
+  if (process.platform !== "win32") return `"${path.join(appDir, "jdc")}"`;
+  const file = path.join(appDir, "jdc.cmd").replace(/\\/g, "/");
+  return /^[\w:./-]+$/.test(file) ? file : `"${file}"`;
+}
+
 /**
  * Resolve a workspace-relative path and refuse anything that escapes the root
  * (../, absolute paths, symlinks pointing outside). Returns the absolute path.
@@ -70,9 +116,18 @@ export const STATUS_HTTP = {
 export async function safeResolve(root, rel) {
   if (typeof rel !== "string" || !rel || rel.includes("\0")) throw new JdcError("INVALID_INPUT", "A relative path is required.");
   const clean = rel.replace(/\\/g, "/").replace(/^\/+/, "");
+  // Windows drops trailing dots and spaces, and Windows and macOS ignore case,
+  // so ".JDC" and ".jdc." can both mean J-D-C's private folder.
+  const parts = clean.split("/");
+  if (parts.some((p) => p.replace(/[. ]+$/, "").toLowerCase() === ".jdc")) throw new JdcError("PERMISSION_DENIED", "J-D-C's own .jdc folder cannot be used through the API.");
+  if (process.platform === "win32") {
+    const bad = parts.find((p) => p !== "." && p !== ".." && (/[<>:"|?*\x00-\x1f]|[. ]$/.test(p) || RESERVED_NAME.test(p)));
+    // A drive letter is an attempt to leave the workspace; the check below reports it.
+    if (bad && !path.win32.parse(clean).root) throw new JdcError("INVALID_INPUT", `Windows cannot store the name "${bad}". Avoid < > : " | ? *, a dot or space at the end, and device names such as con or nul.`);
+  }
   const abs = path.resolve(root, clean);
   const rootAbs = path.resolve(root);
-  if (abs !== rootAbs && !abs.startsWith(rootAbs + path.sep)) {
+  if (!isInside(rootAbs, abs)) {
     throw new JdcError("PERMISSION_DENIED", `Path "${rel}" is outside the workspace.`);
   }
   // Follow symlinks of the nearest existing ancestor and check it stays inside.
@@ -80,7 +135,7 @@ export async function safeResolve(root, rel) {
   while (!(await exists(probe)) && probe !== rootAbs) probe = path.dirname(probe);
   const real = await fs.realpath(probe);
   const realRoot = await fs.realpath(rootAbs);
-  if (real !== realRoot && !real.startsWith(realRoot + path.sep)) {
+  if (!isInside(realRoot, real)) {
     throw new JdcError("PERMISSION_DENIED", `Path "${rel}" resolves outside the workspace.`);
   }
   return abs;

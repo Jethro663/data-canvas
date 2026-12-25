@@ -326,7 +326,7 @@ export function AgentsPanel() {
   useEffect(() => onEvent((e) => { if (['changed', 'removed', 'moved'].includes(e.type)) setLog((l) => [{ ...e, at: e.at ?? new Date().toISOString() }, ...l].slice(0, 100)) }), [])
   const root = app.status.workspace?.root ?? ''
   const cli = app.status.cli
-  const prompt = `This folder is a J-D-C design workspace: ${root}\nRead ${root}${app.status.platform === 'win32' ? '\\' : '/'}AGENTS.md first. While the J-D-C app is running, use the CLI ${cli} (run: ${cli} help); it validates changes and the app shows them live. Always pass --if-revision with the rev you read.`
+  const prompt = `This folder is a J-D-C design workspace: ${root}\nRead ${root}${app.status.platform === 'win32' ? '\\' : '/'}AGENTS.md first. While the J-D-C app is running, use the CLI ${cli} (run: ${cli} help${app.status.platform === 'win32' && cli.startsWith('"') ? '; in PowerShell put & before it, in Git Bash leave out .cmd' : ''}); it validates changes and the app shows them live. Always pass --if-revision with the rev you read.`
   const copy = (t: string) => { navigator.clipboard?.writeText(t).then(() => app.toast('Copied.', 'info')).catch(() => {}) }
   const hasGuide = app.entries.has('AGENTS.md')
   return (

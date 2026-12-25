@@ -1,0 +1,6 @@
+# Git for Windows can change line endings on checkout. Shell scripts stop working
+# with Windows endings, and .bat/.cmd files need them, so keep each as committed.
+jdc    text eol=lf
+*.sh   text eol=lf
+*.bat  -text
+*.cmd  -text

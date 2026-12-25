@@ -16,7 +16,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Workspace } from "../server/workspace.mjs";
 import { parseFrontmatter, setFrontmatterKeys, splitFrontmatter } from "../server/frontmatter.mjs";
-import { slugify } from "../server/util.mjs";
+import { cliCommandFor, slugify } from "../server/util.mjs";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WIN = process.platform === "win32";
@@ -79,12 +79,27 @@ const shells = WIN
   : [{ name: "sh", run: (c) => spawnSync("sh", ["-c", c], { env, encoding: "utf8" }) }];
 for (const shell of shells) {
   test(`the jdc command runs in ${shell.name}`, (t) => {
-    // A quoted path is only text to PowerShell unless "&" comes first; AGENTS.md says so.
-    const cli = shell.powershell && status.cli.startsWith('"') ? `& ${status.cli}` : status.cli;
+    // A quoted path is only text to PowerShell unless "&" comes first, and Git
+    // Bash cannot start a .cmd file with a space in its path, so it uses the sh
+    // script next to it. The AGENTS.md written on Windows says both.
+    let cli = status.cli;
+    if (shell.powershell) cli = `& ${cli}`;
+    if (shell.name === "Git Bash") cli = cli.replace('.cmd"', '"');
     const r = shell.run(`${cli} item create --type doc --title "Made in ${shell.name}"`);
     if (r.error?.code === "ENOENT") return t.skip(`${shell.name} is not installed`);
     assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
     assert.equal(JSON.parse(r.stdout).title, `Made in ${shell.name}`);
+  });
+}
+
+if (WIN) {
+  test("an install path without spaces needs no quotes, so it runs the same in every shell", () => {
+    const cli = cliCommandFor(REPO);
+    if (cli.startsWith('"')) return;
+    for (const shell of shells) {
+      const r = shell.run(`${cli} search "two words"`);
+      if (r.error?.code !== "ENOENT") assert.ok(Array.isArray(JSON.parse(r.stdout)), `${shell.name}: ${r.stdout}${r.stderr}`);
+    }
   });
 }
 
@@ -145,6 +160,26 @@ test("changes made by other programs are noticed, in new folders too", async () 
   await until(() => !has("docs/new/deeper/outside.md"), "the delete");
 });
 
+test("a file the app has saved is still watched when another program edits it in place", async () => {
+  const doc = jdc("item", "create", "--type", "doc", "--title", "Shared").json;
+  const { rev } = jdc("item", "meta", doc.id, "--status", "review").json;
+  await new Promise((r) => setTimeout(r, 1000)); // the save's own events are over
+  await fs.appendFile(path.join(wsDir, doc.path), "\nquagga\n");
+  await until(() => jdc("search", "quagga").json.length === 1, "the edit");
+  assert.notEqual(jdc("item", "list").json.find((x) => x.id === doc.id).rev, rev);
+});
+
+test("a folder that is deleted and made again is still watched", async () => {
+  const dir = path.join(wsDir, "docs", "again");
+  for (const word of ["okapi", "tapir"]) {
+    await fs.rm(dir, RM);
+    await fs.mkdir(dir);
+    await new Promise((r) => setTimeout(r, 600));
+    await fs.writeFile(path.join(dir, `${word}.md`), `# ${word}\n`);
+    await until(() => jdc("search", word).json.length === 1, word);
+  }
+});
+
 test("fast saves succeed while another program keeps reading the file", async () => {
   let doc = jdc("item", "create", "--type", "doc", "--title", "Busy").json;
   const ws = await new Workspace(wsDir).open();
@@ -164,6 +199,8 @@ test("renaming only the case of a file name works", async () => {
   assert.equal(r.code, 0, JSON.stringify(r.json));
   assert.ok((await fs.readdir(path.join(wsDir, "docs"))).includes("Case.md"));
   assert.equal(jdc("item", "get", made.id).json.path, "docs/Case.md");
+  await new Promise((done) => setTimeout(done, 1000)); // let the watcher report the old name
+  assert.deepEqual(jdc("tree").json.files.map((f) => f.path).filter((p) => /^docs\/case\.md$/i.test(p)), ["docs/Case.md"]);
 });
 
 test("the private .jdc folder cannot be written under another spelling", () => {
