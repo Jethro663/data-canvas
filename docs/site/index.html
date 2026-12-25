@@ -8,7 +8,7 @@
 <head>
 <meta charset="utf-8">
 <title>Jethro's Data Canvas</title>
-<meta name="claude:search" content="Front page for J-D-C, Jethro's Data Canvas: a free, local design workspace for documents, system diagrams and ERDs, where a coding agent's changes wait for your approval. A product landing page with a two-minute tour in real screenshots, install steps and known limits. Looks like a 16-color VGA text screen in blue, white and yellow.">
+<meta name="claude:search" content="Front page for J-D-C, Jethro's Data Canvas: a free, local design workspace for documents, system diagrams and ERDs, where a coding agent's changes wait for your approval and a scan compares the design with the code. A product landing page with a two-minute tour in real screenshots, install steps and known limits. Looks like a 16-color VGA text screen in blue, white and yellow.">
 <meta name="description" content="Design documents, system diagrams and ERDs in one folder on your computer. Your coding agent proposes. You keep or reject, on the diagram.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
@@ -51,8 +51,8 @@ nav a:first-child{margin-right:auto}
 .win figcaption{display:flex;justify-content:space-between;gap:12px;background:var(--blue);color:var(--white);font-weight:700;font-size:14px;padding:3px 10px 6px}
 .win figcaption span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .win img{display:block;width:100%;height:auto}
-.hero .win{border-color:var(--cyan)}
-.hero .win figcaption{background:var(--cyan);color:var(--black)}
+.blue .win{border-color:var(--cyan)}
+.blue .win figcaption{background:var(--cyan);color:var(--black)}
 .vga{display:grid;grid-template-columns:repeat(16,1fr);height:16px}
 
 .facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:32px;margin:0}
@@ -65,6 +65,7 @@ nav a:first-child{margin-right:auto}
 .tour li:nth-child(even) div:first-child{order:2}
 .tour li:nth-child(even){grid-template-columns:minmax(0,8fr) minmax(0,4fr)}
 .tour h3{color:var(--blue)}
+.blue .tour h3{color:var(--yellow)}
 .tour p{margin-top:12px}
 .phone .win{max-width:300px;margin-inline:auto}
 
@@ -101,6 +102,8 @@ footer p+p{margin-top:12px}
 <nav aria-label="Page">
   <a href="#top">J-D-C</a>
   <a href="#tour">Tour</a>
+  <a href="#code">Your code</a>
+  <a href="#library">Library</a>
   <a href="#folder">The folder</a>
   <a href="#limits">Limits</a>
   <a href="#run">Run it</a>
@@ -168,6 +171,34 @@ footer p+p{margin-top:12px}
   </div>
 </section>
 
+<section class="band blue" id="code">
+  <div class="in">
+    <h2>Then somebody writes the code</h2>
+    <p class="lead">Design documents go wrong quietly. Put the canvas in the folder that holds the code, and the app can tell you when the two disagree. It reads code as text and runs none of it.</p>
+    <ol class="tour">
+      <li>
+        <div><h3>It compares the code with the canvas</h3><p>Someone added a column to the database and told nobody. The scan found it, along with two API routes missing from the document. Take over what is right, ignore what you planned that way, or copy the list for an agent. On a project with no canvas yet, the same scan drafts a board, an ERD and a list of API routes for you to review.</p></div>
+        <figure class="win"><figcaption><span>Code scan</span><span aria-hidden="true">[X]</span></figcaption><div class="view" tabindex="0" role="region" aria-label="Screenshot, scrolls sideways on small screens"><img loading="lazy" src="img/scan.jpg" width="2040" height="1370" alt="The code scan lists differences: a new board with two parts, the column users.locked_until found in the code, and an API route found in the code."></div></figure>
+      </li>
+      <li>
+        <div><h3>It marks what went stale</h3><p>Pin code files to the document they build. When one changes, the document says so until you or an agent confirm it is still right. The panel lists what to read first, what may break and which tests to run. <b>Make a pack</b> puts the document, its links and its code in one file for any agent, sized to fit.</p></div>
+        <figure class="win"><figcaption><span>docs/sign-in-api.md</span><span aria-hidden="true">[X]</span></figcaption><div class="view" tabindex="0" role="region" aria-label="Screenshot, scrolls sideways on small screens"><img loading="lazy" src="img/stale.jpg" width="2040" height="1370" alt="A banner above the Sign-in API document says auth.js changed since this was last checked, with the button Still right."></div></figure>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<section class="band" id="library">
+  <div class="in">
+    <ol class="tour" style="margin-top:0">
+      <li>
+        <div><h3>A library of eight architectures</h3><p>Layers, modular monolith, cache-aside, background jobs, sign-in, event-driven, microservices, CQRS. Each one builds the same small shop, so only the architecture changes. Step through a request, then watch the version where it breaks. Copy one into your project and change it.</p></div>
+        <figure class="win"><figcaption><span>Library: Background jobs</span><span aria-hidden="true">[X]</span></figcaption><div class="view" tabindex="0" role="region" aria-label="Screenshot, scrolls sideways on small screens"><img loading="lazy" src="img/library.jpg" width="2040" height="1370" alt="A Library example about background jobs. Step 2 of 6 is highlighted in the text and on the diagram."></div></figure>
+      </li>
+    </ol>
+  </div>
+</section>
+
 <section class="band black" id="folder">
   <div class="in two">
     <div>
@@ -182,6 +213,7 @@ footer p+p{margin-top:12px}
   <b>docs/</b>           Markdown
   <b>boards/</b>         system diagrams, JSON
   <b>models/</b>         ERDs, JSON
+  <b>pins/</b>           code files behind each item
   <b>timeline/</b>       what changed and why
   <b>.jdc/</b>           history, trash, open review</pre>
   </div>
@@ -215,7 +247,8 @@ cd data-canvas
       <li><b>Version 0.1.0.</b> It is young. Keep your project in Git.</li>
       <li><b>One person, one computer.</b> There is no live collaboration and no sync.</li>
       <li><b>Review covers the <code>jdc</code> command.</b> An agent that edits the files directly goes around it. The app tells you and keeps the old version.</li>
-      <li><b>ERDs speak MySQL only.</b></li>
+      <li><b>ERDs import and export MySQL only.</b> The code scan reads more kinds of schema than that.</li>
+      <li><b>The scan reads text, it does not compile.</b> It can miss things. It marks what it is unsure about.</li>
       <li><b>Tested on GitHub's Windows, macOS and Linux machines,</b> with Chrome, Edge and Safari's engine. Firefox is untested.</li>
     </ul>
   </div>
