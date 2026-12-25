@@ -122,6 +122,12 @@ Use the full path to `jdc` (Linux/macOS) or `jdc.cmd` (Windows), which the Agent
 
 An agent can also edit the files directly. The app notices and records those changes, but the CLI is safer because it validates first.
 
+### Library
+
+The **Library** button in the dock opens eight architecture examples: layers, modular monolith, cache-aside, background jobs, sign-in, event-driven, microservices and CQRS. All of them build the same small shop, so only the architecture changes. Step through a request on the diagram, then watch the version where it goes wrong.
+
+**Use this** copies an example into your project as a guide, a board, a flowchart and usually an ERD. They are ordinary files. Change them, break them, delete them. The examples are written for this app and link to the sources. Reading works offline; the links need the internet.
+
 ### Review
 
 Review is on by default. What an agent changes with `jdc` goes to a draft, and your files stay as they are. The agent itself sees its draft, so it can keep building on its own changes. The **Review** button in the dock shows how many files are waiting.
@@ -151,6 +157,7 @@ npm run lint
 | `bin/jdc.mjs`, `jdc`, `jdc.cmd` | Agent CLI. Finds the running app through a runtime file in the system temp folder. |
 | `desktop/` | Desktop app in Rust. `core/`: the same service and `jdc` command as `server/` and `bin/`. `app/`: the window (Tauri). `conformance.mjs` runs both services and compares every answer; `smoke.mjs` tests the installed app. |
 | `src/` | React UI: `shell/` (explorer, panels, dialogs), `editors/` (document, board, ERD, file, history). |
+| `src/library/` | The Library. `lessons/` has one file per example, and `lessons/index.mjs` says how to add one. |
 | `tests/` | Service tests, platform tests (shells, file-name rules, file watching) and the first-start browser check that CI runs on all three systems. |
 | `docs/archive/phase-0-tauri/` | Notes from the earlier Tauri prototype, kept for reference. |
 

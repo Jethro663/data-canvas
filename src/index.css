@@ -27,7 +27,7 @@
   --k-client: #cfd9ff; --k-service: #3a53e0; --k-service-text: #ffffff; --k-database: #bdf0dc; --k-queue: #c5e8fb;
   --k-storage: #ffd9c7; --k-actor: #ffe27a; --k-external: #f5cfee; --k-external-line: #a8589b; --k-decision: #ffe9b0;
   --k-note: #fff3c2; --k-doc: #ffffff; --k-frame: #f6f8ff; --k-frame-line: #b7c4f7;
-  --c-board: #2463c9; --c-erd: #a2389a; --c-doc: #3a53e0; --c-json: #855300; --c-image: #7a3a9e; --c-file: #5a648f; --c-graph: #0b6b50; --c-trace: #a34a17;
+  --c-board: #2463c9; --c-erd: #a2389a; --c-doc: #3a53e0; --c-json: #855300; --c-image: #7a3a9e; --c-file: #5a648f; --c-graph: #0b6b50; --c-trace: #a34a17; --c-library: #3047d6;
   color-scheme: light;
 }
 [data-theme='dark'] {
@@ -43,7 +43,7 @@
   --k-client: #42509c; --k-service: #4c63ea; --k-service-text: #ffffff; --k-database: #1c6650; --k-queue: #1d5f80;
   --k-storage: #854632; --k-actor: #ffe27a; --k-external: #6d3f6e; --k-external-line: #e3a3d8; --k-decision: #6b5520;
   --k-note: #fff3c2; --k-doc: #3a4486; --k-frame: #20274f; --k-frame-line: #4a559c;
-  --c-board: #8cc4ff; --c-erd: #f0a8e6; --c-doc: #b3c2ff; --c-json: #ffd06b; --c-image: #e0b3f7; --c-file: #a8b3e6; --c-graph: #86e3c0; --c-trace: #ffb693;
+  --c-board: #8cc4ff; --c-erd: #f0a8e6; --c-doc: #b3c2ff; --c-json: #ffd06b; --c-image: #e0b3f7; --c-file: #a8b3e6; --c-graph: #86e3c0; --c-trace: #ffb693; --c-library: #b3c2ff;
   color-scheme: dark;
 }
 
@@ -91,7 +91,7 @@ kbd { background: var(--soft); border-radius: 8px; padding: 2px 7px; font-size: 
 
 /* The views, as a dock that floats over the middle of the footer. The footer
  * leaves --dock-w free for it, so keep the two in step when adding a button. */
-.app { --dock-w: 508px; }
+.app { --dock-w: 556px; }
 .activitybar { position: fixed; bottom: 11px; left: 50%; transform: translateX(-50%); z-index: 20; display: flex; gap: 4px; padding: 5px 9px; background: var(--dock); border-radius: 99px; }
 .activitybar button { width: 44px; height: 40px; border: 0; border-radius: 99px; background: none; color: var(--dock-text); cursor: pointer; position: relative; display: grid; place-items: center; }
 .activitybar button:not(.on):hover { background: rgba(255,255,255,.16); color: #fff; }
@@ -172,7 +172,7 @@ kbd { background: var(--soft); border-radius: 8px; padding: 2px 7px; font-size: 
 @media (max-width: 1400px) { .statusbar .rev { display: none; } }
 @media (max-width: 1160px) { .statusbar .type { display: none; } }
 @media (max-width: 860px) {
-  .app { --dock-w: 420px; }
+  .app { --dock-w: 460px; }
   .activitybar { gap: 0; padding: 5px 7px; } .activitybar button { width: 40px; }
   .titlebar { gap: 6px; padding: 0 12px; } .titlebar .menu button { padding: 8px 9px; }
   .main { padding: 0 10px; gap: 10px; }

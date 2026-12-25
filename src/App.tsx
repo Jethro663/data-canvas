@@ -26,7 +26,8 @@ import { FileEditor, HistoryView } from './editors/Other'
 import { GraphView } from './editors/GraphView'
 import { TraceView } from './editors/TraceView'
 import { ReviewView } from './review/ReviewView'
-import { GRAPH_PATH, REVIEW_PATH, TRACE_PATH, WORKSPACE_VIEWS } from './graphNav'
+import { LibraryView } from './library/LibraryView'
+import { GRAPH_PATH, LIBRARY_PATH, REVIEW_PATH, TRACE_PATH, WORKSPACE_VIEWS } from './graphNav'
 import { DOC_TEMPLATES } from './templates'
 import { download } from './editors/flowShared'
 import { exportProject } from './export/exportProject'
@@ -294,6 +295,7 @@ export default function App() {
     { id: 'graph', label: 'View: Open workspace graph', run: () => openPath(GRAPH_PATH, { view: 'graph' }) },
     { id: 'trace', label: 'View: Open traceability report', run: () => openPath(TRACE_PATH, { view: 'trace' }) },
     { id: 'review', label: 'View: Review agent changes', run: openReview },
+    { id: 'library', label: 'View: Open Library (architecture examples)', run: () => openPath(LIBRARY_PATH, { view: 'library' }) },
     { id: 'sidebar', label: 'View: Toggle side bar', hint: 'Ctrl+B', run: () => setPanel((p) => (p ? null : 'explorer')) },
     { id: 'theme', label: `Preferences: Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`, run: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')) },
     ...PANELS.map((p) => ({ id: `show-${p.id}`, label: `View: Show ${p.label}`, hint: p.key, run: () => setPanel(p.id) })),
@@ -394,6 +396,7 @@ export default function App() {
     if (t.view === 'graph') return <GraphView tab={t} active={active} />
     if (t.view === 'trace') return <TraceView />
     if (t.view === 'review') return <ReviewView />
+    if (t.view === 'library') return <LibraryView />
     const type = entries.get(t.path)?.type ?? (t.path.endsWith('.board.json') ? 'board' : t.path.endsWith('.erd.json') ? 'erd' : /\.(md|markdown)$/i.test(t.path) ? 'doc' : 'file')
     if (type === 'doc') return <DocEditor tab={t} active={active} />
     if (type === 'board') return <BoardEditor tab={t} active={active} />
@@ -432,6 +435,7 @@ export default function App() {
               <button title="Review agent changes" aria-label={`Review agent changes${proposal ? `, ${proposal.changes.length} waiting` : ''}`} onClick={openReview}><Icon name="review" />{proposal && <span className="badge">{proposal.changes.length}</span>}</button>
               <button title="Workspace graph" aria-label="Workspace graph" onClick={() => openPath(GRAPH_PATH, { view: 'graph' })}><Icon name="graph" /></button>
               <button title="Traceability report" aria-label="Traceability report" onClick={() => openPath(TRACE_PATH, { view: 'trace' })}><Icon name="trace" /></button>
+              <button title="Library: architecture examples" aria-label="Library" onClick={() => openPath(LIBRARY_PATH, { view: 'library' })}><Icon name="library" /></button>
               <span className="spacer" />
               <button title="Commands (Ctrl+Shift+P)" aria-label="Commands" onClick={() => setPalette('commands')}><Icon name="gear" /></button>
             </nav>
