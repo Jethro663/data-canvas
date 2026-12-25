@@ -199,11 +199,12 @@ export class Review {
 
   /**
    * Put a draft that the app made itself (the code scan, src/scan/) into review:
-   * { title, message, files: [{ path, content, ifRevision? }], pins: [{ item, add?, check? }] }.
+   * { title, message, why?, agent?, files: [{ path, content, ifRevision? }], pins: [{ item, add?, check? }] }.
    * A file with `ifRevision` replaces that version; without it, the file must be
    * new. It is all or nothing, and never mixes with changes already waiting.
    */
-  async propose({ title, message, files, pins }) {
+  async propose(body) {
+    const { files, pins } = body;
     if (this.draft) await this.sync();
     if (this.changes().length) throw new JdcError("ALREADY_EXISTS", "Other changes are waiting for review. Keep or reject those first.");
     const list = (v) => (Array.isArray(v) ? v : []);
@@ -216,7 +217,7 @@ export class Review {
       for (const f of list(files)) await draft.writeRaw(f.path, Buffer.from(String(f.content ?? "")), { actor: "scan", ifRevision: f.ifRevision });
       for (const p of list(pins)) await draft.changePins(p, "scan");
       this.state.by = "scan";
-      return await this.submit({ title, message });
+      return await this.submit(body);
     } catch (err) {
       await fs.rm(this.dir, { recursive: true, force: true, maxRetries: 5 });
       if (this.decision) await atomicWrite(path.join(this.dir, "decision.json"), JSON.stringify(this.decision, null, 2) + "\n");

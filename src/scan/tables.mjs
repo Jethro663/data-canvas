@@ -34,7 +34,7 @@ function fromSql(sql, how, fileOf) {
   const nameOf = (e, id) => e?.fields.find((f) => f.id === id)?.name;
   const tables = entities.map((e) => ({
     name: e.name, file: fileOf(e.name), how, description: e.description,
-    fields: e.fields.map(({ id: _, references, default: __, ...f }) => ({ ...f, ...(references ? { ref: { table: byId.get(references.entity)?.name, field: nameOf(byId.get(references.entity), references.field) } } : {}) })),
+    fields: e.fields.map(({ id: _id, references, default: _value, ...f }) => ({ ...f, ...(references ? { ref: { table: byId.get(references.entity)?.name, field: nameOf(byId.get(references.entity), references.field) } } : {}) })),
     indexes: (e.indexes ?? []).map((x) => ({ ...x, fields: x.fields.map((id) => nameOf(e, id)) })),
   }));
   // The table may be defined in another way than SQL, so these are settled in readTables, with all tables at hand.

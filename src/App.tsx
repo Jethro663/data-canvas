@@ -29,8 +29,10 @@ import { GraphView } from './editors/GraphView'
 import { TraceView } from './editors/TraceView'
 import { ReviewView } from './review/ReviewView'
 import { LibraryView } from './library/LibraryView'
+import { ScanView } from './scan/ScanView'
+import { useScan } from './scan/useScan'
 import { TimelineView } from './timeline/TimelineView'
-import { GRAPH_PATH, LIBRARY_PATH, REVIEW_PATH, TIMELINE_PATH, TRACE_PATH, WORKSPACE_VIEWS, noteThis } from './graphNav'
+import { GRAPH_PATH, LIBRARY_PATH, REVIEW_PATH, SCAN_PATH, TIMELINE_PATH, TRACE_PATH, WORKSPACE_VIEWS, noteThis } from './graphNav'
 import { DOC_TEMPLATES } from './templates'
 import { download } from './editors/flowShared'
 import { exportProject } from './export/exportProject'
@@ -198,6 +200,9 @@ export default function App() {
   const openReview = useCallback(() => openPath(REVIEW_PATH, { view: 'review' }), [openPath])
   useEffect(() => { openPathRef.current = openPath; openReviewRef.current = openReview; openHistoryRef.current = (p) => openPath(p, { view: 'history' }) }, [openPath, openReview])
 
+  const openScan = useCallback(() => openPath(SCAN_PATH, { view: 'scan' }), [openPath])
+  const scan = useScan(root, tree, groups.some((g) => g.active === SCAN_PATH))
+
   const setDirty = useCallback((key: string, d: boolean) => setDirtySet((s) => { if (s.has(key) === d) return s; const n = new Set(s); if (d) n.add(key); else n.delete(key); return n }), [])
   const registerSaver = useCallback((key: string, fn: (() => Promise<void>) | null) => { if (fn) savers.current.set(key, fn); else savers.current.delete(key) }, [])
 
@@ -303,6 +308,7 @@ export default function App() {
     { id: 'review', label: 'View: Review agent changes', run: openReview },
     { id: 'timeline', label: 'View: Open timeline', run: () => openPath(TIMELINE_PATH, { view: 'timeline' }) },
     ...(activeEntry?.id && ['doc', 'board', 'erd'].includes(activeEntry.type) ? [{ id: 'note-this', label: 'Timeline: Note this (write an entry about the open item)', run: () => noteThis(openPath, activeEntry.id!) }] : []),
+    { id: 'code-scan', label: 'Code: Scan the code and compare it with the canvas', run: openScan },
     { id: 'library', label: 'View: Open Library (architecture examples)', run: () => openPath(LIBRARY_PATH, { view: 'library' }) },
     { id: 'sidebar', label: 'View: Toggle side bar', hint: 'Ctrl+B', run: () => setPanel((p) => (p ? null : 'explorer')) },
     { id: 'theme', label: `Preferences: Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`, run: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')) },
@@ -312,7 +318,7 @@ export default function App() {
     { id: 'review-mode', label: `Agents: ${status?.agentReview ? 'Let agents change files without review' : 'Review agent changes first'}`, run: () => api.setReview(!status?.agentReview).then(refresh) },
     { id: 'init', label: 'Workspace: Add jdc.json, AGENTS.md and standard folders', run: () => api.init().then(refresh) },
     { id: 'reload', label: 'Workspace: Reload from disk', run: refresh },
-  ], [newItem, saveActive, saveAll, exportHtml, activeTab, activeEntry, closeTab, splitRight, openPath, openReview, theme, entries, status?.agentAccess, status?.agentReview, refresh])
+  ], [newItem, saveActive, saveAll, exportHtml, activeTab, activeEntry, closeTab, splitRight, openPath, openReview, openScan, theme, entries, status?.agentAccess, status?.agentReview, refresh])
 
   // Global shortcuts. Browser-reserved ones (Ctrl+W/N/T) have Alt alternatives.
   useEffect(() => {
@@ -394,10 +400,11 @@ export default function App() {
   if (bootError) return <div className="welcome"><h1>J-D-C</h1><p className="sev-error">Cannot reach the local J-D-C service: {bootError}</p><p>Start it with <code>start.sh</code> (Linux/macOS) or <code>start.bat</code> (Windows) and reload this page.</p></div>
   if (!status) return <div className="welcome"><p className="muted">Starting…</p></div>
 
-  const ctx: AppCtx = { status, tree, entries, byId, groups, focused, dirty, theme, openPath, closeTab, setDirty, registerSaver, toast, ask, refresh, runCommand: (id) => commands.find((c) => c.id === id)?.run(), newItem, makePack: setPacking }
+  const ctx: AppCtx = { status, tree, entries, byId, groups, focused, dirty, theme, openPath, closeTab, setDirty, registerSaver, toast, ask, refresh, runCommand: (id) => commands.find((c) => c.id === id)?.run(), newItem, makePack: setPacking, scan }
   const ws = status.workspace
   const errorCount = problems.filter((p) => p.severity === 'error').length
-  const staleCount = tree.files.filter((f) => f.stale).length
+  // A stale item whose differences the scan lists is one thing to look at, not two.
+  const codeCount = scan.count + tree.files.filter((f) => f.stale && !scan.items.has(f.path)).length
   const warnCount = problems.length - errorCount
 
   const renderEditor = (t: Tab, active: boolean) => {
@@ -407,6 +414,7 @@ export default function App() {
     if (t.view === 'review') return <ReviewView />
     if (t.view === 'timeline') return <TimelineView />
     if (t.view === 'library') return <LibraryView />
+    if (t.view === 'scan') return <ScanView />
     const type = entries.get(t.path)?.type ?? (t.path.endsWith('.board.json') ? 'board' : t.path.endsWith('.erd.json') ? 'erd' : /\.(md|markdown)$/i.test(t.path) ? 'doc' : 'file')
     if (type === 'timeline') return <TimelineView only={t.path} />
     if (type === 'doc') return <DocEditor tab={t} active={active} />
@@ -441,7 +449,7 @@ export default function App() {
                 <button key={p.id} className={panel === p.id ? 'on' : ''} title={`${p.label}${p.key ? ` (${p.key})` : ''}`} aria-label={p.label} aria-pressed={panel === p.id} onClick={() => togglePanel(p.id)}>
                   <Icon name={p.icon} />
                   {p.id === 'problems' && problems.length > 0 && <span className="badge">{problems.length}</span>}
-                  {p.id === 'code' && staleCount > 0 && <span className="badge">{staleCount}</span>}
+                  {p.id === 'code' && codeCount > 0 && <span className="badge">{codeCount}</span>}
                 </button>
               ))}
               <button title="Review agent changes" aria-label={`Review agent changes${proposal ? `, ${proposal.changes.length} waiting` : ''}`} onClick={openReview}><Icon name="review" />{proposal && <span className="badge">{proposal.changes.length}</span>}</button>
@@ -496,8 +504,8 @@ export default function App() {
                     return <div className="breadcrumbs">{parts.map((p, i) => <span key={i} style={{ display: 'contents' }}>{i > 0 && <span className="sep">›</span>}<span>{p}</span></span>)}{entries.get(t.path)?.id && !entries.get(t.path)!.id!.startsWith('path:') && <span className="mono" style={{ marginLeft: 'auto', opacity: .7 }}>{entries.get(t.path)!.id}</span>}{item?.id && t.view === 'item' && ['doc', 'board', 'erd'].includes(item.type) && <button className="btn secondary small note-this" title="Write a timeline entry about this" onClick={() => noteThis(openPath, item.id!)}>Note this</button>}</div>
                   })()}
                   <div className="editor-host">
-                    {!g.tabs.length && <Welcome recent={status.recent} cli={status.cli} hasWorkspace onImport={() => setImporting(true)} onNew={(t) => newItem(t, t === 'doc' ? 'docs' : t === 'board' ? 'boards' : 'models')} onPick={() => setPicker(true)} onOpenRecent={(p) => api.open(p).then(refresh).catch((e) => toast(e.message, 'error'))} />}
-                    {g.tabs.map((t) => <div key={t.key} className={`pane${g.active === t.key ? '' : ' hidden'}`}>{t.view === 'item' && proposal?.changes.some((c) => (c.from ?? c.path) === t.path) && <div className="banner info"><Icon name="robot" size={18} /><span className="grow">An agent wants to change this. What you see here is the current version.</span><button className="btn small" onClick={openReview}>Review</button></div>}{t.view === 'item' && entries.get(t.path)?.stale && <StaleBanner path={t.path} onShow={() => setPanel('code')} />}{renderEditor(t, g.active === t.key && gi === focused)}</div>)}
+                    {!g.tabs.length && <Welcome recent={status.recent} cli={status.cli} hasWorkspace onImport={() => setImporting(true)} onScan={openScan} onNew={(t) => newItem(t, t === 'doc' ? 'docs' : t === 'board' ? 'boards' : 'models')} onPick={() => setPicker(true)} onOpenRecent={(p) => api.open(p).then(refresh).catch((e) => toast(e.message, 'error'))} />}
+                    {g.tabs.map((t) => <div key={t.key} className={`pane${g.active === t.key ? '' : ' hidden'}`}>{t.view === 'item' && proposal?.changes.some((c) => (c.from ?? c.path) === t.path) && <div className="banner info"><Icon name="robot" size={18} /><span className="grow">{proposal.by === 'scan' ? 'The code scan wants to change this.' : 'An agent wants to change this.'} What you see here is the current version.</span><button className="btn small" onClick={openReview}>Review</button></div>}{t.view === 'item' && entries.get(t.path)?.stale && <StaleBanner path={t.path} onShow={() => setPanel('code')} />}{renderEditor(t, g.active === t.key && gi === focused)}</div>)}
                   </div>
                 </section>
               ))}

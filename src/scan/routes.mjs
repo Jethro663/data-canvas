@@ -68,6 +68,8 @@ export function readRoutes(files) {
       }
       for (const p of at ?? [""]) add(f, method, join(join(p, own), path), !!at, at ? undefined : NO_PREFIX);
     }
+    if (JS.has(ext)) for (const [method, path] of ownNames(code)) if (!f.routes.includes(`${method} ${path}`)) for (const p of at ?? [""]) add(f, method, join(p, path), !!at, at ? undefined : NO_PREFIX);
+    if (ext === ".py" && /\b(?:flask|fastapi|starlette|quart|sanic|bottle)\b/i.test(code)) for (const [method, path] of decorators(code)) if (!f.routes.includes(`${method} ${path}`)) for (const p of at ?? [""]) add(f, method, join(join(p, own), path), !!at, at ? undefined : NO_PREFIX);
     byHand(f, add);
   }
 
@@ -87,6 +89,33 @@ export function readRoutes(files) {
 
 const NO_PREFIX = "The file is a router, and the scan did not see where it is attached, so something may come before this address.";
 const UNREAD = [["A GraphQL schema", [".graphql", ".js", ".ts"], /\btype\s+(Query|Mutation)\b/], ["gRPC", [".proto"], /^service\s+\w+/m], ["tRPC", [".ts", ".tsx"], /["']@trpc\/server["']/], ["Socket.IO", [".js", ".ts", ".mjs"], /["']socket\.io["']/]];
+
+/** Routes on a router or app with a name of its own: `const users = Router(); users.get("/")`, and `users.route("/x").get(…).post(…)`. */
+function ownNames(code) {
+  const out = [], names = [...code.matchAll(/\b(?:const|let|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:await\s+)?(?:new\s+)?(?:express\.)?(?:Router|express|fastify|Fastify|Hono|Elysia|Koa|PromiseRouter|polka|restify\.createServer)\s*(?:<[^()]*>)?\(/g)].map((m) => m[1]);
+  if (!names.length) return out;
+  const name = `\\b(?:${[...new Set(names)].join("|")})`;
+  for (const m of code.matchAll(new RegExp(`${name}\\s*\\.(get|post|put|patch|delete|all)\\s*(?:<[^()]*>)?\\(\\s*(["'\`])(/[^"'\`]*)\\2\\s*,`, "g"))) out.push([m[1] === "all" ? "ANY" : m[1].toUpperCase(), m[3]]);
+  for (const m of code.matchAll(new RegExp(`${name}\\s*\\.route\\(\\s*["'\`](/[^"'\`]*)["'\`]\\s*\\)`, "g"))) {
+    // The chain of calls that follows, up to the first thing that is not a method.
+    for (let i = m.index + m[0].length; ;) {
+      const next = /^\s*\.(get|post|put|patch|delete|all)\s*(?=\()/.exec(code.slice(i, i + 200)), args = next && inside(code, i);
+      if (!args) break;
+      out.push([next[1] === "all" ? "ANY" : next[1].toUpperCase(), m[1]]);
+      i = args.end + 1;
+    }
+  }
+  return out;
+}
+
+/** Flask and FastAPI on an app or router with a name of its own: `@users.get("/")`, `@bp.route('/x', methods=['POST'])`. */
+function decorators(code) {
+  return [...code.matchAll(/^[ \t]*@\w+\.(get|post|put|patch|delete|route|api_route)\s*\(\s*["'](\/[^"']*)["']([^\n]*)/gm)].flatMap((m) => {
+    if (!/route/.test(m[1])) return [[m[1].toUpperCase(), m[2]]];
+    const said = /methods\s*=\s*[[({]([^\])}]*)/.exec(m[3])?.[1], list = said ? [...said.matchAll(/["'](\w+)["']/g)].map((x) => x[1].toUpperCase()) : ["GET"];
+    return list.map((method) => [method, m[2]]);
+  });
+}
 
 /** The line that holds a route, or null when it is only in a comment. */
 function lineOf(code, path, method, ext) {

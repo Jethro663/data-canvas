@@ -15,7 +15,7 @@
  *             line, because it is only matching text
  */
 import rules from "../../server/code-rules.json" with { type: "json" };
-import { extOf } from "./text.mjs";
+import { baseOf, dirOf, extOf } from "./text.mjs";
 import { plainPath } from "./routes.mjs";
 
 const LANGUAGES = {
@@ -169,6 +169,17 @@ function describe(path, own, routes) {
   };
 }
 
+/** Longest name that fits on a box. */
+const MAX_NAME = 25;
+/** A short name for a part; `inside` is the folder it leaves out, when the name alone would not say it. */
+function nameOf(path, shared, all) {
+  if (path === "") return { label: "Top folder" };
+  const short = (p) => p.split("/").slice(shared).join("/"), label = short(path), last = baseOf(path);
+  // Neighbours are named alike, so one long name shortens them all.
+  const long = all.some((p) => dirOf(p) === dirOf(path) && short(p).length > MAX_NAME), twice = all.some((p) => p !== path && baseOf(p) === last);
+  return !long || label === last || twice ? { label } : { label: last, inside: label.slice(0, -last.length - 1) };
+}
+
 /**
  * @returns {{ parts: object[], outside: object[], lines: object[], hidden: number, notes: string[] }}
  */
@@ -177,10 +188,12 @@ export function readParts(files, found) {
   if (!program.length) return { parts: [], outside: [], lines: [], hidden: [], notes };
   let paths = choose(program);
   if (paths.length < 3 && program.length <= FEW_FILES) paths = program.map((f) => f.path);
+  // What every path starts with says nothing on a box.
+  const dirs = paths.map((p) => p.split("/").slice(0, -1)), shared = paths.length > 1 ? dirs.reduce((a, d) => a.slice(0, a.findIndex((x, i) => x !== d[i]) < 0 ? a.length : a.findIndex((x, i) => x !== d[i]))).length : 0;
   const parts = paths.map((path) => {
     const own = program.filter((f) => partOf(paths, f.path) === path);
     const rest = paths.some((p) => p !== path && (path === "" || p.startsWith(`${path}/`)));
-    return { path, label: path === "" ? "Top folder" : path, rest, files: own.length, ...describe(path, own, found.routes) };
+    return { path, ...nameOf(path, shared, paths), rest, files: own.length, ...describe(path, own, found.routes) };
   }).filter((p) => p.files);
   let lines = connections(files, parts.map((p) => p.path), found);
   // Too many lines say nothing. What is left out is counted, and the drift check knows about it.

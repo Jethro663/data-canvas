@@ -264,7 +264,10 @@ export function layoutParts(keys, lines) {
   return place;
 }
 
-const partNode = (p, id, place) => ({ id, kind: p.kind, label: p.label, ...(p.text || p.rest ? { text: [p.text, p.rest ? "Without the folders drawn on their own" : ""].filter(Boolean).join(". ") } : {}), code: p.path, ...place, ...NODE });
+const partNode = (p, id, place) => {
+  const text = [p.inside ? `In ${p.inside}` : "", p.text, p.rest ? "Rest of the folder" : ""].filter(Boolean).join(". ");
+  return { id, kind: p.kind, label: p.label, ...(text ? { text } : {}), code: p.path, ...place, ...NODE };
+};
 const lineEdge = (l, id, from, to) => ({ id, from, to, ...(l.kind === "imports" ? {} : { label: l.kind }), ...(l.kind === "HTTP" ? { style: "dashed" } : {}), arrow: "end", code: l.kind });
 
 function newBoard(found, id, erdId) {
@@ -299,7 +302,7 @@ function newNotes(found, id, ids, today) {
  * Turn ticked rows into files and pins for POST /api/review/propose.
  * @param {object[]} rows    rows of `compare`, only the ticked ones
  * @param {object} found     the scan they come from
- * @param {{ ids: Set<string>, paths: Set<string>, pinned: Map<string, string[]> }} taken  what the workspace already uses; `pinned` is item id -> pinned paths
+ * @param {{ ids: Set<string>, paths: Set<string> }} taken  what the workspace already uses
  * @param {{ today: string }} options
  */
 export function buildDraft(rows, found, taken, { today }) {
@@ -386,4 +389,12 @@ function patchBoard(data, rows, ticked) {
     const from = idOf(line.from), to = idOf(line.to);
     if (from && to) data.edges.push(lineEdge(line, newId("e", `${from}-${to}`), from, to));
   }
+}
+
+/** The differences as text to paste to an agent, for the person who wants the code changed and not the canvas. */
+export function asText(rows, found) {
+  const names = { erd: "Tables (ERD)", api: "API routes", board: "Parts (board)" }, unsure = Object.values(found.notes).flat();
+  const said = { add: "In the code, not on the canvas", change: "Different", remove: "On the canvas, not in the code", new: "Not drawn yet" };
+  const parts = Object.keys(names).map((area) => [names[area], rows.filter((r) => r.area === area)]).filter(([, own]) => own.length);
+  return `# Differences between the code and the canvas\n\nFound by reading the code as text, so check each one in the code before you act on it.\n${parts.map(([name, own]) => `\n## ${name}\n\n${own.map((r) => `- ${said[r.change]}: \`${r.label}\`. ${r.detail}${r.item ? ` (${r.item.path})` : ""}`).join("\n")}\n`).join("")}${unsure.length ? `\n## What the scan was not sure about\n\n${unsure.map((n) => `- ${n}`).join("\n")}\n` : ""}`;
 }

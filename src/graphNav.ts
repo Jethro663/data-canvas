@@ -2,8 +2,8 @@
  * Tabs that show the whole workspace instead of one file: the graph
  * (editors/GraphView.tsx), the traceability report (editors/TraceView.tsx),
  * the review of agent changes (review/ReviewView.tsx), the timeline
- * (timeline/TimelineView.tsx) and the Library of architecture examples
- * (library/LibraryView.tsx),
+ * (timeline/TimelineView.tsx), the Library of architecture examples
+ * (library/LibraryView.tsx) and the code scan (scan/ScanView.tsx),
  * and how other parts of the app open them. Kept apart from the components so
  * the shell can import it cheaply.
  */
@@ -15,6 +15,7 @@ export const TRACE_PATH = 'jdc:traceability'
 export const REVIEW_PATH = 'jdc:review'
 export const TIMELINE_PATH = 'jdc:timeline'
 export const LIBRARY_PATH = 'jdc:library'
+export const SCAN_PATH = 'jdc:code-scan'
 /** Tab name and icon of each workspace-wide view, keyed by its path. */
 export const WORKSPACE_VIEWS: Record<string, { name: string; icon: string; color: string }> = {
   [GRAPH_PATH]: { name: 'Workspace graph', icon: 'graph', color: 'var(--c-graph)' },
@@ -22,6 +23,7 @@ export const WORKSPACE_VIEWS: Record<string, { name: string; icon: string; color
   [REVIEW_PATH]: { name: 'Review', icon: 'review', color: 'var(--done)' },
   [TIMELINE_PATH]: { name: 'Timeline', icon: 'timeline', color: 'var(--c-json)' },
   [LIBRARY_PATH]: { name: 'Library', icon: 'library', color: 'var(--c-library)' },
+  [SCAN_PATH]: { name: 'Code scan', icon: 'code', color: 'var(--c-graph)' },
 }
 export const FOCUS_EVENT = 'jdc:graph-focus'
 export const NOTE_EVENT = 'jdc:timeline-note'
