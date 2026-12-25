@@ -66,6 +66,8 @@ jobs:
           case "$JDC_BROWSERS" in *webkit*) node "$JDC_PLAYWRIGHT/node_modules/playwright-core/cli.js" install webkit ;; esac
       - name: Start the app and use it
         run: node tests/ui-smoke.mjs
+      - name: Try to lose unsaved changes
+        run: node tests/ui-unsaved.mjs
       - uses: actions/upload-artifact@v7
         if: always()
         with:

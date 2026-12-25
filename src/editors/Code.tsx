@@ -15,22 +15,21 @@ import { indentWithTab } from '@codemirror/commands'
 
 export interface CodeHandle { view: EditorView | null }
 
-export function Code({ value, onChange, language = 'text', theme, readOnly = false, resetKey, onSave, handle, onScrollLine }: {
+export function Code({ value, onChange, language = 'text', theme, readOnly = false, resetKey, handle, onScrollLine }: {
   value: string
   onChange?: (v: string) => void
   language?: 'markdown' | 'json' | 'text'
   theme: 'dark' | 'light'
   readOnly?: boolean
   resetKey?: unknown
-  onSave?: () => void
   handle?: CodeHandle
   onScrollLine?: (line: number) => void
 }) {
   const host = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const themeComp = useRef(new Compartment())
-  const cb = useRef({ onChange, onSave, onScrollLine })
-  cb.current = { onChange, onSave, onScrollLine }
+  const cb = useRef({ onChange, onScrollLine })
+  cb.current = { onChange, onScrollLine }
 
   // Create the editor once per resetKey.
   useEffect(() => {
@@ -41,7 +40,7 @@ export function Code({ value, onChange, language = 'text', theme, readOnly = fal
         doc: value,
         extensions: [
           basicSetup,
-          keymap.of([indentWithTab, { key: 'Mod-s', preventDefault: true, run: () => { cb.current.onSave?.(); return true } }]),
+          keymap.of([indentWithTab]),
           EditorView.lineWrapping,
           ...lang,
           themeComp.current.of(theme === 'dark' ? oneDark : []),

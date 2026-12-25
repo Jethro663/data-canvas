@@ -85,14 +85,24 @@ export class ApiError extends Error {
 }
 
 let token = ''
-async function ensureToken() {
-  if (!token) token = (await (await fetch('/api/session')).json()).token
-  return token
-}
+async function newToken() { token = (await (await fetch('/api/session')).json()).token; return token }
+const ensureToken = async () => token || newToken()
+
+/**
+ * While true, nothing is written. App.tsx turns it on when someone else opened
+ * another folder and this window still holds unsaved changes of the old one:
+ * an autosave would write them into the wrong folder.
+ */
+let held = false
+export function holdWrites(on: boolean) { held = on }
 
 export async function call<T = any>(method: string, route: string, body?: unknown): Promise<T> {
-  const t = await ensureToken()
-  const res = await fetch(route, { method, headers: { 'X-JDC-Token': t, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined })
+  if (held && method !== 'GET' && route !== '/api/workspace/open') throw new ApiError('WORKSPACE_CHANGED', 'Another folder is open now.', null)
+  const send = (t: string) => fetch(route, { method, headers: { 'X-JDC-Token': t, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined })
+  const used = await ensureToken()
+  let res = await send(used)
+  // The service makes a new token each time it starts, so a restart must not leave this window unable to save.
+  if (res.status === 403 && (await newToken()) !== used) res = await send(token)
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new ApiError(data?.error?.code || 'IO_ERROR', data?.error?.message || `HTTP ${res.status}`, data?.error)
   return data as T
@@ -152,12 +162,24 @@ type Listener = (e: ServerEvent) => void
 const listeners = new Set<Listener>()
 export function onEvent(fn: Listener) { listeners.add(fn); return () => { listeners.delete(fn) } }
 
-/** Open the SSE stream; reconnects automatically (EventSource does) and reports connection state. */
+/**
+ * Open the SSE stream and report connection state. EventSource reconnects by
+ * itself after a lost connection, but gives up when it is refused, which is
+ * what a restarted service does with the old token. Then ask for a new one.
+ */
 export async function connectEvents(onState: (connected: boolean) => void) {
-  const t = await ensureToken()
-  const es = new EventSource(`/api/events?token=${t}`)
-  es.onopen = () => onState(true)
-  es.onerror = () => onState(false)
-  es.onmessage = (m) => { try { const e = JSON.parse(m.data) as ServerEvent; listeners.forEach((fn) => fn(e)) } catch { /* ignore */ } }
-  return () => es.close()
+  await ensureToken()
+  let es: EventSource, timer: ReturnType<typeof setTimeout> | undefined, closed = false
+  const open = () => {
+    es = new EventSource(`/api/events?token=${token}`)
+    es.onopen = () => onState(true)
+    es.onerror = () => {
+      onState(false)
+      if (es.readyState !== EventSource.CLOSED || closed) return
+      timer = setTimeout(() => newToken().catch(() => {}).then(() => { if (!closed) open() }), 1000)
+    }
+    es.onmessage = (m) => { try { const e = JSON.parse(m.data) as ServerEvent; listeners.forEach((fn) => fn(e)) } catch { /* ignore */ } }
+  }
+  open()
+  return () => { closed = true; clearTimeout(timer); es.close() }
 }

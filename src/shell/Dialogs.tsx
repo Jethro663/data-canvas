@@ -86,16 +86,17 @@ export function AskDialog({ opts, onDone }: { opts: AskOptions; onDone: (v: stri
 }
 
 /** Browse folders on this computer (served by the local service) to open or create a workspace. */
-export function FolderPicker({ onClose, onOpened, start }: { onClose: () => void; onOpened: () => void; start?: string }) {
+export function FolderPicker({ onClose, onOpen, start }: { onClose: () => void; onOpen: (path: string, opts: { init: boolean; create: boolean }) => Promise<boolean>; start?: string }) {
   const [dir, setDir] = useState<{ path: string; parent: string | null; dirs: string[]; isWorkspace: boolean; home: string; roots: string[] } | null>(null)
   const [pathInput, setPathInput] = useState('')
   const [newName, setNewName] = useState('')
   const [err, setErr] = useState('')
-  const go = (p?: string) => api.listDir(p).then((d) => { setDir(d); setPathInput(d.path); setErr('') }).catch((e) => setErr(e.message))
-  useEffect(() => { go(start) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const go = (p?: string, first = false) => api.listDir(p).then((d) => { setDir(d); setPathInput((typed) => (first && typed) || d.path); setErr('') }).catch((e) => setErr(e.message))
+  // A path typed before the first folder has loaded stays.
+  useEffect(() => { go(start, true) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const sep = dir?.path.includes('\\') ? '\\' : '/'
   const open = async (p: string, init: boolean, create = false) => {
-    try { await api.open(p, { init, create }); onOpened(); onClose() } catch (e) { setErr((e as Error).message) }
+    try { if (await onOpen(p, { init, create })) onClose() } catch (e) { setErr((e as Error).message) }
   }
   return (
     <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }} onKeyDown={(e) => { if (e.key === 'Escape') onClose() }}>

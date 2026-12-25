@@ -12,8 +12,8 @@
  *     ("jdc:layout:<folder>"); theme in "jdc:theme".
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api, connectEvents, initToken, onEvent, type Entry, type Problem, type ReviewInfo, type Status, type Tree } from './api'
-import { Ctx, pendingAnchor, type AppCtx, type AskOptions, type Group, type Tab, type Toast } from './state'
+import { api, connectEvents, holdWrites, initToken, onEvent, type Entry, type Problem, type ReviewInfo, type Status, type Tree } from './api'
+import { Ctx, pendingAnchor, useApp, type AppCtx, type AskOptions, type Group, type Tab, type Toast } from './state'
 import { Icon, fileIcon } from './icons'
 import { Explorer, SearchPanel, LinksPanel, ProblemsPanel, AgentsPanel, TrashPanel } from './shell/Panels'
 import { ImportSqlDialog, count } from './shell/ImportSql'
@@ -43,6 +43,37 @@ const PANELS: { id: Panel; icon: string; label: string; key?: string }[] = [
   { id: 'trash', icon: 'trash', label: 'Trash' },
 ]
 
+/** Give tabs and groups their own ids (see state.tsx). Also for a layout from localStorage, so another folder's tabs never reuse an editor. */
+let ids = 0
+const newUid = () => `t${++ids}`
+const newGroup = (tabs: Omit<Tab, 'uid'>[] = [], active: string | null = null): Group => ({ id: newUid(), tabs: tabs.map((t) => ({ ...t, uid: newUid() })), active })
+
+/**
+ * A field in an editor's side panel hands over its text when the focus leaves it.
+ * Do that now, before saving or closing, and give the editor a moment to take it in.
+ */
+async function commitField() {
+  const el = document.activeElement
+  if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) || !el.closest('.editor-host')) return
+  el.blur()
+  el.focus()
+  await new Promise((r) => setTimeout(r, 30))
+}
+
+/**
+ * A board or ERD. When its file has errors, show the text instead, so the
+ * person can repair it; an editor would save its own reading of a broken file.
+ * It never changes over while there are unsaved changes.
+ */
+function Drawing({ type, ...props }: { tab: Tab; active: boolean; type: 'board' | 'erd' }) {
+  const app = useApp()
+  const broken = !!app.entries.get(props.tab.path)?.errors.length
+  const [asText, setAsText] = useState(broken)
+  if (asText !== broken && !app.dirty.has(props.tab.uid)) setAsText(broken)
+  if (asText) return <FileEditor {...props} />
+  return type === 'board' ? <BoardEditor {...props} /> : <ErdEditor {...props} />
+}
+
 export default function App() {
   const [status, setStatus] = useState<Status | null>(null)
   const [tree, setTree] = useState<Tree>({ dirs: [], files: [] })
@@ -50,7 +81,7 @@ export default function App() {
   const [proposal, setProposal] = useState<ReviewInfo['proposal']>(null)
   const [connected, setConnected] = useState(true)
   const [bootError, setBootError] = useState<string | null>(null)
-  const [groups, setGroups] = useState<Group[]>([{ tabs: [], active: null }])
+  const [groups, setGroups] = useState<Group[]>(() => [newGroup()])
   const [focused, setFocused] = useState(0)
   const [dirty, setDirtySet] = useState<Set<string>>(new Set())
   const [panel, setPanel] = useState<Panel | null>('explorer')
@@ -61,7 +92,11 @@ export default function App() {
   const [picker, setPicker] = useState(false)
   const [importing, setImporting] = useState(false)
   const [toasts, setToasts] = useState<Toast[]>([])
-  const savers = useRef(new Map<string, () => Promise<void>>())
+  const savers = useRef(new Map<string, () => Promise<boolean>>())
+  /** The same as `dirty`, but right away and not one render later. */
+  const dirtyNow = useRef(dirty)
+  const switching = useRef(false)
+  const deciding = useRef(false)
   const layoutLoaded = useRef<string | null>(null)
   const openPathRef = useRef<(path: string) => void>(() => {})
   const openHistoryRef = useRef<(path: string) => void>(() => {})
@@ -79,17 +114,44 @@ export default function App() {
   }, [])
   const ask = useCallback((opts: AskOptions) => new Promise<string | null>((resolve) => setAsking((open) => { open?.resolve(null); return { opts, resolve } })), [])
 
-  const refresh = useCallback(async () => {
+  const markDirty = useCallback((next: Set<string>) => { dirtyNow.current = next; setDirtySet(next) }, [])
+  const setDirty = useCallback((uid: string, d: boolean) => {
+    if (dirtyNow.current.has(uid) === d) return
+    const next = new Set(dirtyNow.current)
+    if (d) next.add(uid); else next.delete(uid)
+    markDirty(next)
+  }, [markDirty])
+  const registerSaver = useCallback((uid: string, fn: (() => Promise<boolean>) | null) => { if (fn) savers.current.set(uid, fn); else savers.current.delete(uid) }, [])
+  const saveAll = useCallback(async () => { await commitField(); for (const uid of dirtyNow.current) await savers.current.get(uid)?.() }, [])
+
+  const refresh = useCallback(async function refresh(): Promise<void> {
+    if (deciding.current) return
     const s = await api.status()
+    const root = s.workspace?.root ?? null
+    // Someone else (the CLI, another window) opened another folder while there are unsaved changes here.
+    const mine = layoutLoaded.current
+    if (mine && root !== mine && dirtyNow.current.size && !switching.current) {
+      if (deciding.current) return
+      deciding.current = true
+      holdWrites(true)
+      try {
+        const n = dirtyNow.current.size
+        const ans = await ask({ title: 'Another folder was opened', message: `${root ?? 'No folder'} is open now, but ${n} file${n > 1 ? 's' : ''} in ${mine} ${n > 1 ? 'have' : 'has'} unsaved changes.`, ok: 'Go back and save', alt: 'Discard changes' })
+        if (ans === 'alt') markDirty(new Set())
+        else { await api.open(mine); holdWrites(false); await saveAll() }
+      } catch (e) { toast(`Could not go back: ${(e as Error).message}`, 'error'); return } finally { deciding.current = false }
+      return refresh()
+    }
+    holdWrites(false)
     setStatus(s)
     // Restore this workspace's tabs the first time we see it.
-    const root = s.workspace?.root ?? null
     if (root && layoutLoaded.current !== root) {
       layoutLoaded.current = root
+      markDirty(new Set())
       let saved: { groups?: Group[]; focused?: number } | null = null
       try { saved = JSON.parse(localStorage.getItem(`jdc:layout:${root}`) || 'null') } catch { /* ignore */ }
-      if (saved?.groups?.length) { setGroups(saved.groups); setFocused(Math.min(saved.focused ?? 0, saved.groups.length - 1)) }
-      else { setGroups([{ tabs: [], active: null }]); setFocused(0) }
+      if (saved?.groups?.length) { setGroups(saved.groups.map((g) => newGroup(g.tabs, g.active))); setFocused(Math.min(saved.focused ?? 0, saved.groups.length - 1)) }
+      else { setGroups([newGroup()]); setFocused(0) }
     }
     if (s.workspace) {
       const [t, p, r] = await Promise.all([api.tree(), api.problems(), api.review()])
@@ -101,7 +163,7 @@ export default function App() {
       setTree({ dirs: [], files: [] })
       setProblems([])
     }
-  }, [])
+  }, [ask, toast, markDirty, saveAll])
 
   // Boot: token, status, live events.
   useEffect(() => {
@@ -114,14 +176,19 @@ export default function App() {
   // Refresh tree/problems shortly after any change; follow moved files; announce agent edits.
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => onEvent((e) => {
-    if (e.type === 'workspace' || e.type === 'access') { refresh(); return }
+    if (e.type === 'workspace' || e.type === 'access') {
+      // Until refresh knows which folder it is, nothing may be saved into it.
+      if (e.type === 'workspace' && dirtyNow.current.size && !switching.current) holdWrites(true)
+      refresh().catch(() => {})
+      return
+    }
     if (['tree', 'changed', 'removed', 'moved'].includes(e.type)) {
       if (refreshTimer.current) clearTimeout(refreshTimer.current)
       refreshTimer.current = setTimeout(() => { Promise.all([api.tree(), api.problems()]).then(([t, p]) => { setTree(t); setProblems(p) }).catch(() => {}) }, 120)
     }
     if (e.type === 'moved' && e.from && e.to) {
       const move = (p: string) => (p === e.from ? e.to! : p.startsWith(e.from + '/') ? e.to + p.slice(e.from!.length) : p)
-      setGroups((gs) => gs.map((g) => ({ active: g.active ? (g.active.startsWith('history:') ? `history:${move(g.active.slice(8))}` : move(g.active)) : null, tabs: g.tabs.map((t) => ({ ...t, path: move(t.path), key: t.view === 'history' ? `history:${move(t.path)}` : move(t.path) })) })))
+      setGroups((gs) => gs.map((g) => ({ ...g, active: g.active ? (g.active.startsWith('history:') ? `history:${move(g.active.slice(8))}` : move(g.active)) : null, tabs: g.tabs.map((t) => ({ ...t, path: move(t.path), key: t.view === 'history' ? `history:${move(t.path)}` : move(t.path) })) })))
     }
     if (e.type === 'changed' && e.actor === 'agent' && e.path && !['links.json'].includes(e.path)) {
       toast(`Agent updated ${e.path}`, 'agent', { label: 'Open', run: () => openPathRef.current(e.path!) })
@@ -166,7 +233,7 @@ export default function App() {
     setPrunedTree(tree)
     if (tree.files.length || tree.dirs.length) {
       setGroups((gs) => {
-        const next = gs.map((g) => { const tabs = g.tabs.filter((t) => WORKSPACE_VIEWS[t.path] || entries.has(t.path) || dirty.has(t.key)); return { tabs, active: tabs.some((t) => t.key === g.active) ? g.active : tabs[tabs.length - 1]?.key ?? null } })
+        const next = gs.map((g) => { const tabs = g.tabs.filter((t) => WORKSPACE_VIEWS[t.path] || entries.has(t.path) || dirty.has(t.uid)); return { ...g, tabs, active: tabs.some((t) => t.key === g.active) ? g.active : tabs[tabs.length - 1]?.key ?? null } })
         return JSON.stringify(next) === JSON.stringify(gs) ? gs : next
       })
     }
@@ -179,11 +246,11 @@ export default function App() {
     setGroups((gs) => {
       let g = opts.group ?? focused
       const next = gs.map((x) => ({ ...x, tabs: [...x.tabs] }))
-      if (g >= next.length) { next.push({ tabs: [], active: null }); g = next.length - 1 }
+      if (g >= next.length) { next.push(newGroup()); g = next.length - 1 }
       const grp = next[g]
       if (!grp.tabs.some((t) => t.key === key)) {
         const at = grp.tabs.findIndex((t) => t.key === grp.active)
-        grp.tabs.splice(at + 1, 0, { key, path, view })
+        grp.tabs.splice(at + 1, 0, { uid: newUid(), key, path, view })
       }
       grp.active = key
       setFocused(g)
@@ -193,29 +260,41 @@ export default function App() {
   const openReview = useCallback(() => openPath(REVIEW_PATH, { view: 'review' }), [openPath])
   useEffect(() => { openPathRef.current = openPath; openReviewRef.current = openReview; openHistoryRef.current = (p) => openPath(p, { view: 'history' }) }, [openPath, openReview])
 
-  const setDirty = useCallback((key: string, d: boolean) => setDirtySet((s) => { if (s.has(key) === d) return s; const n = new Set(s); if (d) n.add(key); else n.delete(key); return n }), [])
-  const registerSaver = useCallback((key: string, fn: (() => Promise<void>) | null) => { if (fn) savers.current.set(key, fn); else savers.current.delete(key) }, [])
+  /** Ask about each tab with unsaved changes. True means that all of them may go. */
+  const mayClose = useCallback(async (tabs: Tab[]) => {
+    await commitField()
+    for (const t of tabs) {
+      if (!dirtyNow.current.has(t.uid)) continue
+      const name = t.path.split('/').pop()
+      const ans = await ask({ title: `Save changes to ${name}?`, message: 'Your changes will be lost if you don\'t save them.', ok: 'Save', alt: 'Don\'t save' })
+      if (ans === null) return false
+      if (ans === 'ok' && !(await savers.current.get(t.uid)?.())) { toast(`${name} is not saved, so it stays open.`, 'error'); return false }
+      setDirty(t.uid, false)
+    }
+    return true
+  }, [ask, toast, setDirty])
 
   const closeTab = useCallback(async (key: string, group = focused) => {
-    const stillOpenElsewhere = groups.some((g, i) => i !== group && g.tabs.some((t) => t.key === key))
-    if (dirty.has(key) && !stillOpenElsewhere) {
-      const ans = await ask({ title: `Save changes to ${key.split('/').pop()}?`, message: 'Your changes will be lost if you don\'t save them.', ok: 'Save', alt: 'Don\'t save' })
-      if (ans === null) return
-      if (ans === 'ok') await savers.current.get(key)?.()
-      setDirty(key, false)
-    }
+    const from = groups[group], tab = from?.tabs.find((t) => t.key === key)
+    if (!tab || !(await mayClose([tab]))) return
+    const idx = from.tabs.indexOf(tab)
     setGroups((gs) => {
-      const next = gs.map((g, i) => {
-        if (i !== group) return g
-        const idx = g.tabs.findIndex((t) => t.key === key)
-        const tabs = g.tabs.filter((t) => t.key !== key)
-        const active = g.active === key ? (tabs[Math.min(idx, tabs.length - 1)]?.key ?? null) : g.active
-        return { tabs, active }
+      const next = gs.map((g) => {
+        const tabs = g.tabs.filter((t) => t.uid !== tab.uid)
+        if (tabs.length === g.tabs.length) return g
+        return { ...g, tabs, active: g.active === tab.key ? (tabs[Math.min(idx, tabs.length - 1)]?.key ?? null) : g.active }
       })
-      if (next.length > 1 && !next[group].tabs.length) { next.splice(group, 1); setFocused(0) }
-      return next
+      const left = next.filter((g) => g.tabs.length)
+      return next.length > 1 && left.length < next.length ? (left.length ? left : [next[0]]) : next
     })
-  }, [groups, focused, dirty, ask, setDirty])
+    if (from.tabs.length === 1 && groups.length > 1) setFocused(0)
+  }, [groups, focused, mayClose])
+
+  const closeGroup = useCallback(async (group: Group) => {
+    if (!(await mayClose(group.tabs))) return
+    setGroups((gs) => (gs.length > 1 ? gs.filter((g) => g.id !== group.id) : gs))
+    setFocused(0)
+  }, [mayClose])
 
   const newItem = useCallback(async (type: 'doc' | 'board' | 'erd', dir?: string, opts: { kind?: string; title?: string; content?: string } = {}) => {
     const label = type === 'doc' ? (DOC_TEMPLATES[opts.kind ?? 'doc']?.label ?? 'Document') : type === 'board' ? 'System design board' : 'ERD'
@@ -245,23 +324,28 @@ export default function App() {
 
   useEffect(() => { reviewShown.current = groups.some((g) => g.tabs.some((t) => t.key === g.active && t.view === 'review')) }, [groups])
 
-  const saveActive = useCallback(() => { if (activeTab) savers.current.get(activeTab.key)?.() }, [activeTab])
-  const saveAll = useCallback(async () => { for (const k of dirty) await savers.current.get(k)?.() }, [dirty])
+  const saveActive = useCallback(async () => { await commitField(); if (activeTab) await savers.current.get(activeTab.uid)?.() }, [activeTab])
   const splitRight = useCallback(() => { if (activeTab) openPath(activeTab.path, { view: activeTab.view, group: 1 }) }, [activeTab, openPath])
 
   /** Ask about unsaved edits before something that would lose or miss them. True means go on. */
-  const dirtyNow = useRef(dirty)
-  useEffect(() => { dirtyNow.current = dirty }, [dirty])
   const askSave = useCallback(async (title: string, ok: string, alt = 'Discard changes') => {
-    if (!dirty.size) return true
-    const ans = await ask({ title, message: `${dirty.size} file${dirty.size > 1 ? 's have' : ' has'} unsaved changes.`, ok, alt })
+    await commitField()
+    const n = dirtyNow.current.size
+    if (!n) return true
+    const ans = await ask({ title, message: `${n} file${n > 1 ? 's have' : ' has'} unsaved changes.`, ok, alt })
     if (ans !== 'ok') return ans !== null
     await saveAll()
-    // The editors report what is still unsaved a moment later.
-    for (let i = 0; i < 20 && dirtyNow.current.size; i++) await new Promise((r) => setTimeout(r, 50))
     if (dirtyNow.current.size) toast('Some changes could not be saved, so nothing else was done.', 'error')
     return !dirtyNow.current.size
-  }, [dirty, ask, saveAll, toast])
+  }, [ask, saveAll, toast])
+
+  /** Open another folder. Ask about unsaved changes first, unless that has just been done. */
+  const openFolder = useCallback(async (path: string, opts: Parameters<typeof api.open>[1] = {}, asked = false) => {
+    if (!asked && !(await askSave(`Open ${path}?`, 'Save and open'))) return false
+    switching.current = true
+    try { await api.open(path, opts); await refresh() } finally { switching.current = false }
+    return true
+  }, [askSave, refresh])
 
   /** Save the whole workspace as one HTML file. It is made from the files on disk, so ask about unsaved edits first. */
   const exporting = useRef(false)
@@ -339,17 +423,17 @@ export default function App() {
   useEffect(() => onEvent(async (e) => {
     if (e.type === 'download') toast(e.ok ? `Saved ${e.path ?? 'to your Downloads folder'}` : 'The download failed.', e.ok ? 'info' : 'error')
     if (e.type !== 'close-request' && e.type !== 'open-request') return
-    if (e.type === 'close-request' && dirty.size) api.window({ close: false }).catch(() => {})
+    if (e.type === 'close-request') { await commitField(); if (dirtyNow.current.size) api.window({ close: false }).catch(() => {}) }
     if (windowAsking.current) return // the question is already on screen
     windowAsking.current = true
     try {
       if (e.type === 'close-request') {
         if (await askSave('Close Data Canvas?', 'Save and close')) await api.window({ close: true })
-      } else if (e.path && (dirty.size ? await askSave(`Open ${e.path}?`, 'Save and open') : await ask({ title: 'Open this folder?', message: e.path, ok: 'Open' }))) {
-        await api.open(e.path)
+      } else if (e.path && (dirtyNow.current.size ? await askSave(`Open ${e.path}?`, 'Save and open') : await ask({ title: 'Open this folder?', message: e.path, ok: 'Open' }))) {
+        await openFolder(e.path, {}, true)
       }
     } catch (err) { toast((err as Error).message, 'error') } finally { windowAsking.current = false }
-  }), [dirty, ask, askSave, toast])
+  }), [ask, askSave, openFolder, toast])
 
   // Browsers zoom by themselves; the desktop window leaves it to the page.
   const desktop = status?.desktop === true
@@ -401,8 +485,7 @@ export default function App() {
     const type = entries.get(t.path)?.type ?? (t.path.endsWith('.board.json') ? 'board' : t.path.endsWith('.erd.json') ? 'erd' : /\.(md|markdown)$/i.test(t.path) ? 'doc' : 'file')
     if (type === 'timeline') return <TimelineView only={t.path} />
     if (type === 'doc') return <DocEditor tab={t} active={active} />
-    if (type === 'board') return <BoardEditor tab={t} active={active} />
-    if (type === 'erd') return <ErdEditor tab={t} active={active} />
+    if (type === 'board' || type === 'erd') return <Drawing tab={t} active={active} type={type} />
     return <FileEditor tab={t} active={active} />
   }
 
@@ -424,7 +507,7 @@ export default function App() {
         </header>
 
         {!ws ? (
-          <div className="no-folder"><Welcome recent={status.recent} cli={status.cli} hasWorkspace={false} onPick={() => setPicker(true)} onOpenRecent={(p) => api.open(p).then(refresh).catch((e) => toast(e.message, 'error'))} /></div>
+          <div className="no-folder"><Welcome recent={status.recent} cli={status.cli} hasWorkspace={false} onPick={() => setPicker(true)} onOpenRecent={(p) => openFolder(p).catch((e) => toast(e.message, 'error'))} /></div>
         ) : (
           <div className={`main${panel ? '' : ' no-side'}`} style={{ ['--sidebar-w' as string]: `${sideW}px` }}>
             <nav className="activitybar" aria-label="Views">
@@ -452,7 +535,7 @@ export default function App() {
             </aside>
             <main className="editor-area">
               {groups.map((g, gi) => (
-                <section key={gi} className={`group${gi === focused ? ' focused' : ''}`} onMouseDownCapture={() => gi !== focused && setFocused(gi)}>
+                <section key={g.id} className={`group${gi === focused ? ' focused' : ''}`} onMouseDownCapture={() => gi !== focused && setFocused(gi)} onFocusCapture={() => gi !== focused && setFocused(gi)}>
                   <div className="tabs" role="tablist">
                     {g.tabs.map((t) => {
                       const e = entries.get(t.path)
@@ -460,7 +543,7 @@ export default function App() {
                       const ic = whole ? { name: whole.icon, color: whole.color } : fileIcon(t.path, e?.type)
                       const name = whole ? whole.name : t.view === 'history' ? `History: ${t.path.split('/').pop()}` : (e && ['doc', 'board', 'erd', 'timeline'].includes(e.type) ? e.title : t.path.split('/').pop())
                       return (
-                        <div key={t.key} role="tab" aria-selected={g.active === t.key} className={`tab${g.active === t.key ? ' active' : ''}${dirty.has(t.key) ? ' dirty' : ''}`} title={t.path}
+                        <div key={t.key} role="tab" aria-selected={g.active === t.key} className={`tab${g.active === t.key ? ' active' : ''}${dirty.has(t.uid) ? ' dirty' : ''}`} title={t.path}
                           onClick={() => setGroups((gs) => gs.map((x, j) => (j === gi ? { ...x, active: t.key } : x)))}
                           onMouseDown={(ev) => { if (ev.button === 1) { ev.preventDefault(); closeTab(t.key, gi) } }}
                           draggable={!whole} onDragStart={(ev) => ev.dataTransfer.setData('application/jdc-path', t.path)}>
@@ -472,7 +555,7 @@ export default function App() {
                     })}
                     <div className="tab-actions">
                       {g.active && <button className="icon-btn" title="Split editor right (Ctrl+\)" onClick={splitRight}><Icon name="split" /></button>}
-                      {gi > 0 && <button className="icon-btn" title="Close group" onClick={() => { setGroups((gs) => gs.filter((_, j) => j !== gi)); setFocused(0) }}><Icon name="close" /></button>}
+                      {gi > 0 && <button className="icon-btn" title="Close group" onClick={() => closeGroup(g)}><Icon name="close" /></button>}
                     </div>
                   </div>
                   {(() => {
@@ -484,8 +567,8 @@ export default function App() {
                     return <div className="breadcrumbs">{parts.map((p, i) => <span key={i} style={{ display: 'contents' }}>{i > 0 && <span className="sep">›</span>}<span>{p}</span></span>)}{entries.get(t.path)?.id && !entries.get(t.path)!.id!.startsWith('path:') && <span className="mono" style={{ marginLeft: 'auto', opacity: .7 }}>{entries.get(t.path)!.id}</span>}{item?.id && t.view === 'item' && ['doc', 'board', 'erd'].includes(item.type) && <button className="btn secondary small note-this" title="Write a timeline entry about this" onClick={() => noteThis(openPath, item.id!)}>Note this</button>}</div>
                   })()}
                   <div className="editor-host">
-                    {!g.tabs.length && <Welcome recent={status.recent} cli={status.cli} hasWorkspace onImport={() => setImporting(true)} onNew={(t) => newItem(t, t === 'doc' ? 'docs' : t === 'board' ? 'boards' : 'models')} onPick={() => setPicker(true)} onOpenRecent={(p) => api.open(p).then(refresh).catch((e) => toast(e.message, 'error'))} />}
-                    {g.tabs.map((t) => <div key={t.key} className={`pane${g.active === t.key ? '' : ' hidden'}`}>{t.view === 'item' && proposal?.changes.some((c) => (c.from ?? c.path) === t.path) && <div className="banner info"><Icon name="robot" size={18} /><span className="grow">An agent wants to change this. What you see here is the current version.</span><button className="btn small" onClick={openReview}>Review</button></div>}{renderEditor(t, g.active === t.key && gi === focused)}</div>)}
+                    {!g.tabs.length && <Welcome recent={status.recent} cli={status.cli} hasWorkspace onImport={() => setImporting(true)} onNew={(t) => newItem(t, t === 'doc' ? 'docs' : t === 'board' ? 'boards' : 'models')} onPick={() => setPicker(true)} onOpenRecent={(p) => openFolder(p).catch((e) => toast(e.message, 'error'))} />}
+                    {g.tabs.map((t) => <div key={t.uid} className={`pane${g.active === t.key ? '' : ' hidden'}`}>{t.view === 'item' && proposal?.changes.some((c) => (c.from ?? c.path) === t.path) && <div className="banner info"><Icon name="robot" size={18} /><span className="grow">An agent wants to change this. What you see here is the current version.</span><button className="btn small" onClick={openReview}>Review</button></div>}{renderEditor(t, g.active === t.key && gi === focused)}</div>)}
                   </div>
                 </section>
               ))}
@@ -511,9 +594,10 @@ export default function App() {
       </div>
 
       {palette && <Palette mode={palette} files={tree.files.filter((f) => f.type !== 'workspace')} commands={commands} onClose={() => setPalette(null)} onOpen={(p) => openPath(p)} />}
-      {asking && <AskDialog opts={asking.opts} onDone={(v) => { asking.resolve(v); setAsking(null) }} />}
       {importing && ws && <ImportSqlDialog titled onImport={importErd} onClose={() => setImporting(false)} />}
-      {picker && <FolderPicker start={ws?.root} onClose={() => setPicker(false)} onOpened={() => { layoutLoaded.current = null; refresh() }} />}
+      {picker && <FolderPicker start={ws?.root} onClose={() => setPicker(false)} onOpen={openFolder} />}
+      {/* Last, because the other dialogs ask questions too. */}
+      {asking && <AskDialog opts={asking.opts} onDone={(v) => { asking.resolve(v); setAsking(null) }} />}
       <div className="toasts" aria-live="polite">
         {toasts.map((t) => (
           <div key={t.id} className={`toast ${t.kind}`}>

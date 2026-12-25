@@ -17,10 +17,16 @@ import { useApp, pendingAnchor, type Tab } from '../state'
 import { useItem } from '../useItem'
 import { Code, type CodeHandle } from './Code'
 import { Rich, roundTrip, normalizeMd } from './Rich'
-import { ConflictBanner, DeletedBanner } from './Conflict'
+import { CannotEdit, ConflictBanner, DeletedBanner } from './Conflict'
 import { renderMarkdown, type Heading } from '../markdown'
 import { splitFrontmatter, parseFrontmatter, setFrontmatterKeys } from '../../server/frontmatter.mjs'
 import { Icon } from '../icons'
+
+/** What Write mode would turn this Markdown into, or null when it says the same. */
+function reformats(body: string) {
+  const after = roundTrip(body)
+  return normalizeMd(after) === normalizeMd(body) ? null : after
+}
 
 type Mode = 'read' | 'source' | 'split' | 'rich'
 const STATUSES = ['', 'draft', 'proposed', 'approved', 'implemented', 'outdated', 'archived']
@@ -29,10 +35,12 @@ const KINDS = ['doc', 'requirement', 'decision', 'api', 'test-plan', 'ui-plan', 
 export function DocEditor({ tab, active }: { tab: Tab; active: boolean }) {
   const app = useApp()
   const dirtyRef = useRef(false)
-  const { item, incoming, deleted, version, save, acceptIncoming, keepMine, error } = useItem(tab.path, () => dirtyRef.current)
-  const [text, setText] = useState('')
+  const { item, incoming, deleted, version, save, recreate, acceptIncoming, keepMine, error } = useItem(tab.path, () => dirtyRef.current)
+  const [text, setTextState] = useState('')
+  const textNow = useRef('') // what is on screen, also while a save is on its way
+  const setText = useCallback((t: string) => { textNow.current = t; setTextState(t) }, [])
   const [mode, setModeState] = useState<Mode>(() => (localStorage.getItem('jdc:docMode') as Mode) || 'read')
-  const [richOk, setRichOk] = useState<string | null>(null) // body for which rich mode was approved
+  const [richOk, setRichOk] = useState(false) // the person accepted that Write mode reformats this document
   const [outline, setOutline] = useState(true)
   const [resetKey, setResetKey] = useState(0)
   const codeHandle = useRef<CodeHandle>({ view: null })
@@ -43,7 +51,9 @@ export function DocEditor({ tab, active }: { tab: Tab; active: boolean }) {
     if (item?.content == null) return
     setText(item.content)
     dirtyRef.current = false
-    app.setDirty(tab.key, false)
+    app.setDirty(tab.uid, false)
+    // Write mode may be on because it was used last, for another document. Don't reformat this one unasked.
+    if (mode === 'rich' && !richOk && reformats(splitFrontmatter(item.content).body)) setModeState('read')
     setResetKey((k) => k + 1)
   }, [version]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -55,35 +65,37 @@ export function DocEditor({ tab, active }: { tab: Tab; active: boolean }) {
     setText(next)
     const isDirty = next !== item?.content
     dirtyRef.current = isDirty
-    app.setDirty(tab.key, isDirty)
-  }, [item?.content, app, tab.key])
+    app.setDirty(tab.uid, isDirty)
+  }, [item?.content, app, tab.uid, setText])
 
+  const { setDirty, registerSaver, toast } = app
   const doSave = useCallback(async () => {
-    if (!dirtyRef.current) return
+    if (!dirtyRef.current) return true
+    const content = textNow.current
     try {
-      await save((rev) => api.update(tab.path, { ifRevision: rev, content: text }))
-      dirtyRef.current = false
-      app.setDirty(tab.key, false)
+      await save((rev) => api.update(tab.path, { ifRevision: rev, content }))
+      // Words typed while the save was on its way are not in it.
+      if (textNow.current === content) { dirtyRef.current = false; setDirty(tab.uid, false) }
     } catch (e) {
-      app.toast(`Save failed: ${(e as Error).message}`, 'error')
+      toast(`Save failed: ${(e as Error).message}`, 'error')
     }
-  }, [save, tab.path, tab.key, text, app])
+    return !dirtyRef.current
+  }, [save, tab.path, tab.uid, setDirty, toast])
 
-  useEffect(() => { app.registerSaver(tab.key, doSave); return () => app.registerSaver(tab.key, null) }, [doSave, app, tab.key])
+  useEffect(() => { registerSaver(tab.uid, doSave); return () => registerSaver(tab.uid, null) }, [doSave, registerSaver, tab.uid])
 
   const setMode = useCallback((m: Mode) => {
-    if (m === 'rich' && richOk !== body) {
-      const after = roundTrip(body)
-      if (normalizeMd(after) !== normalizeMd(body)) {
+    if (m === 'rich' && !richOk) {
+      const after = reformats(body)
+      if (after) {
         const changed = after.split('\n').filter((l) => !body.includes(l)).length
         app.ask({
           title: 'Write mode will reformat some Markdown',
           message: `Converting this document to rich text and back changes about ${changed} line(s) (for example HTML comments, list markers or table spacing). Nothing changes until you edit. Continue in Write mode, or keep using Source mode for exact control?`,
           ok: 'Use Write mode',
-        }).then((ok) => { if (ok !== null) { setRichOk(body); setModeState('rich'); localStorage.setItem('jdc:docMode', 'rich') } })
+        }).then((ok) => { if (ok !== null) { setRichOk(true); setModeState('rich'); localStorage.setItem('jdc:docMode', 'rich') } })
         return
       }
-      setRichOk(body)
     }
     setModeState(m)
     localStorage.setItem('jdc:docMode', m)
@@ -133,6 +145,7 @@ export function DocEditor({ tab, active }: { tab: Tab; active: boolean }) {
 
   if (error && !item) return <div className="empty">Could not open {tab.path}: {error}</div>
   if (!item) return <div className="empty">Loading…</div>
+  if (item.binary) return <CannotEdit size={item.size} />
 
   const preview = (
     <div className="preview" ref={previewRef} onClick={onPreviewClick}>
@@ -141,8 +154,8 @@ export function DocEditor({ tab, active }: { tab: Tab; active: boolean }) {
   )
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); doSave() } }}>
-      {deleted && <DeletedBanner onRecreate={() => { api.writeFile(tab.path, text).then(() => { dirtyRef.current = false; app.setDirty(tab.key, false) }) }} />}
+    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+      {deleted && <DeletedBanner onRecreate={() => recreate(text).then(() => { dirtyRef.current = textNow.current !== text; app.setDirty(tab.uid, dirtyRef.current) }).catch((e) => app.toast(`Save failed: ${e.message}`, 'error'))} />}
       {incoming && <ConflictBanner mine={text} theirs={incoming.content ?? ''} onTheirs={acceptIncoming} onMine={keepMine} />}
       {item.errors.map((er) => <div key={er} className="banner err">{er}</div>)}
       <div className="props" aria-label="Document properties">
@@ -153,7 +166,7 @@ export function DocEditor({ tab, active }: { tab: Tab; active: boolean }) {
         </div>
         <label>Type <select value={String(meta.type ?? '')} onChange={(e) => setMeta('type', e.target.value || null)}>{['', ...KINDS].map((k) => <option key={k} value={k}>{k || '—'}</option>)}</select></label>
         <label>Status <select value={String(meta.status ?? '')} onChange={(e) => setMeta('status', e.target.value || null)}>{STATUSES.map((s) => <option key={s} value={s}>{s || '—'}</option>)}</select></label>
-        <label>Tags <input style={{ width: 160 }} defaultValue={Array.isArray(meta.tags) ? meta.tags.join(', ') : String(meta.tags ?? '')} key={`tags-${resetKey}`} onBlur={(e) => { const v = e.target.value.split(',').map((s) => s.trim()).filter(Boolean); setMeta('tags', v.length ? v : null) }} placeholder="comma, separated" /></label>
+        <label>Tags <input style={{ width: 160 }} defaultValue={Array.isArray(meta.tags) ? meta.tags.join(', ') : String(meta.tags ?? '')} key={`tags-${resetKey}`} onBlur={(e) => { const v = e.target.value.split(',').map((s) => s.trim()).filter(Boolean); if (v.join() !== [meta.tags ?? []].flat().join()) setMeta('tags', v.length ? v : null) }} placeholder="comma, separated" /></label>
         {!meta.id && <button className="btn secondary small" title="Give this file a stable id so links survive renames" onClick={() => setMeta('id', `doc-${Math.random().toString(36).slice(2, 10)}`)}>Add id</button>}
         {meta.id && <span className="muted mono" title="Stable id used by links and agents">{String(meta.id)}</span>}
         <span style={{ flex: 1 }} />
@@ -162,11 +175,11 @@ export function DocEditor({ tab, active }: { tab: Tab; active: boolean }) {
       </div>
       <div className="md-split">
         {(mode === 'source' || mode === 'split') && (
-          <Code value={text} onChange={edit} language="markdown" theme={app.theme} resetKey={`${resetKey}-${mode}`} onSave={doSave} handle={codeHandle.current} onScrollLine={scrollPreviewToLine} />
+          <Code value={text} onChange={edit} language="markdown" theme={app.theme} resetKey={`${resetKey}-${mode}`} handle={codeHandle.current} onScrollLine={scrollPreviewToLine} />
         )}
         {(mode === 'read' || mode === 'split') && preview}
         {mode === 'rich' && (
-          <Rich body={body} docPath={tab.path} resetKey={resetKey} onChange={(b) => edit(fmPrefix + b)} onSave={doSave} toast={app.toast} />
+          <Rich body={body} docPath={tab.path} resetKey={resetKey} onChange={(b) => edit(fmPrefix + b)} toast={app.toast} />
         )}
         {outline && mode !== 'rich' && rendered.headings.length > 1 && (
           <nav className="panel-body outline" aria-label="Outline">

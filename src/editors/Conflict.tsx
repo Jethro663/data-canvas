@@ -29,6 +29,11 @@ export function ConflictBanner({ mine, theirs, onTheirs, onMine }: { mine: strin
   )
 }
 
+/** Instead of an editor: such a file comes without its text, so an editor would show it empty and save it empty. */
+export function CannotEdit({ size }: { size: number }) {
+  return <div className="empty">This file is not UTF-8 text or is too large to edit here ({Math.ceil(size / 1024)} KB).</div>
+}
+
 export function DeletedBanner({ onRecreate }: { onRecreate?: () => void }) {
   return (
     <div className="banner err" role="alert">

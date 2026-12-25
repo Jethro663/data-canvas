@@ -4,15 +4,19 @@
  * toasts and modal prompts.
  *
  * Tabs are keyed by workspace-relative path (history views use
- * "history:<path>"). Editors report unsaved changes with `setDirty` and
- * register a save function with `registerSaver` so that Ctrl+S, "Save all"
- * and the close-tab guard work the same way for every editor type.
+ * "history:<path>"). Each open tab also has a `uid` that no other tab has and
+ * that stays the same when its file is moved: a file can be open in both
+ * groups, and each copy has its own unsaved text. Editors report unsaved
+ * changes with `setDirty(uid)` and register a save function with
+ * `registerSaver(uid)`, so that Ctrl+S, "Save all" and the close-tab guard work
+ * the same way for every editor type. A save function answers whether
+ * everything is saved now.
  */
 import { createContext, useContext } from 'react'
 import type { Entry, Status, Tree } from './api'
 
-export interface Tab { key: string; path: string; view: 'item' | 'history' | 'graph' | 'trace' | 'review' | 'timeline' | 'welcome' | 'agents-guide'; deleted?: boolean }
-export interface Group { tabs: Tab[]; active: string | null }
+export interface Tab { uid: string; key: string; path: string; view: 'item' | 'history' | 'graph' | 'trace' | 'review' | 'timeline' | 'welcome' | 'agents-guide'; deleted?: boolean }
+export interface Group { id: string; tabs: Tab[]; active: string | null }
 export type Toast = { id: number; text: string; kind: 'info' | 'error' | 'agent'; action?: { label: string; run: () => void } }
 
 export interface AskOptions { title: string; message?: string; placeholder?: string; value?: string; ok?: string; alt?: string; danger?: boolean; input?: boolean; choices?: { label: string; value: string }[] }
@@ -24,12 +28,13 @@ export interface AppCtx {
   byId: Map<string, Entry>
   groups: Group[]
   focused: number
+  /** uids of the tabs with unsaved changes. */
   dirty: Set<string>
   theme: 'dark' | 'light'
   openPath: (path: string, opts?: { view?: Tab['view']; group?: number; anchor?: string }) => void
   closeTab: (key: string, group?: number) => Promise<void>
-  setDirty: (key: string, dirty: boolean) => void
-  registerSaver: (key: string, fn: (() => Promise<void>) | null) => void
+  setDirty: (uid: string, dirty: boolean) => void
+  registerSaver: (uid: string, fn: (() => Promise<boolean>) | null) => void
   toast: (text: string, kind?: Toast['kind'], action?: Toast['action']) => void
   ask: (opts: AskOptions) => Promise<string | null>
   refresh: () => Promise<void>

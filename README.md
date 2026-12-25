@@ -179,6 +179,7 @@ npm run dev                          # Vite dev server with hot reload; proxies 
 npm run build                        # type-check and build the UI into dist/
 npm test                             # workspace rules and platform tests (Node's built-in runner)
 node tests/ui-smoke.mjs              # start script + real browser; needs Playwright, see the file
+node tests/ui-unsaved.mjs            # tries to lose unsaved changes in a real browser; build first
 npm run lint
 ```
 
