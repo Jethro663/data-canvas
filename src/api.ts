@@ -8,7 +8,7 @@
  * whatever panels and editors subscribed with `onEvent`.
  */
 
-export type ItemType = 'doc' | 'board' | 'erd' | 'file' | 'workspace' | 'links'
+export type ItemType = 'doc' | 'board' | 'erd' | 'file' | 'workspace' | 'links' | 'timeline'
 
 export interface Entry {
   id: string | null
@@ -54,9 +54,11 @@ export interface ReviewChange {
 }
 export interface ReviewInfo {
   enabled: boolean
-  proposal: { id: string; status: 'working' | 'ready' | 'sent_back'; title: string | null; message: string | null; startedAt: string; updatedAt: string; changes: ReviewChange[] } | null
+  proposal: { id: string; status: 'working' | 'ready' | 'sent_back'; title: string | null; message: string | null; why?: string; decisions?: string; risks?: string; agent?: string; startedAt: string; updatedAt: string; changes: ReviewChange[] } | null
   decision: { action: 'finished' | 'sent_back'; at: string; title: string | null; note: string | null; kept: string[]; rejected: { label: string; path: string; note?: string }[] } | null
 }
+/** What GET /api/timeline returns (server/timeline.mjs). `items` are ids; some may be deleted by now. */
+export interface TimelineEntry { id: string; path: string; title: string; at: string; source: 'review' | 'note' | 'agent'; by: string | null; items: string[]; body: string }
 type ReviewSummary = { note?: string; kept: string[]; rejected: { label: string; path: string; note?: string }[] }
 
 export interface Problem { path: string; id: string | null; severity: 'error' | 'warning' | 'info'; message: string; target?: string }
@@ -74,7 +76,7 @@ export interface ItemDetail extends Entry {
 export interface WorkspaceInfo { root: string; name: string; initialized: boolean; manifest: any; truncated: boolean; watching: boolean; watchError: string | null }
 export interface Status { app: string; version: string; agentAccess: boolean; agentReview: boolean; workspace: WorkspaceInfo | null; recent: string[]; cli: string; platform: string; url: string; desktop?: boolean }
 export interface Tree { dirs: string[]; files: Entry[] }
-export interface ServerEvent { type: 'hello' | 'changed' | 'removed' | 'moved' | 'tree' | 'workspace' | 'access' | 'close-request' | 'open-request' | 'download' | 'review'; status?: string; ok?: boolean; path?: string; id?: string; rev?: string; actor?: 'ui' | 'agent' | 'outside' | 'app' | 'review'; from?: string; to?: string; enabled?: boolean; at?: string }
+export interface ServerEvent { type: 'hello' | 'changed' | 'removed' | 'moved' | 'tree' | 'workspace' | 'access' | 'close-request' | 'open-request' | 'download' | 'review'; status?: string; ok?: boolean; path?: string; id?: string; rev?: string; actor?: 'ui' | 'agent' | 'outside' | 'app' | 'review' | 'timeline'; from?: string; to?: string; enabled?: boolean; at?: string }
 
 export class ApiError extends Error {
   code: string
@@ -130,8 +132,11 @@ export const api = {
   setAccess: (enabled: boolean) => call<{ agentAccess: boolean }>('POST', '/api/access', { enabled }),
   setReview: (enabled: boolean) => call<{ agentReview: boolean }>('POST', '/api/review/mode', { enabled }),
   review: (full = false) => call<ReviewInfo>('GET', `/api/review${full ? '?full=1' : ''}`),
-  decideReview: (body: ReviewSummary & { files: { path: string; draftRev: string | null; liveRev: string | null; take: string; content?: string; move?: boolean }[] }) => call<ReviewInfo>('POST', '/api/review/decide', body),
+  decideReview: (body: ReviewSummary & { files: { path: string; draftRev: string | null; liveRev: string | null; take: string; content?: string; move?: boolean; kept?: string[] }[] }) => call<ReviewInfo & { entry: { id: string; path: string; title: string } | null }>('POST', '/api/review/decide', body),
   sendBackReview: (body: ReviewSummary) => call<ReviewInfo>('POST', '/api/review/send-back', body),
+  timeline: (limit: number) => call<TimelineEntry[]>('GET', `/api/timeline?limit=${limit}`),
+  addTimelineEntry: (body: { title: string; message?: string; items?: string[] }) => call<{ id: string; path: string; title: string }>('POST', '/api/timeline', body),
+  addTimelineNote: (id: string, text: string) => call('POST', `/api/timeline/${enc(id)}/notes`, { text }),
   activity: () => call<ServerEvent[]>('GET', '/api/activity'),
   /** The desktop app's own window; refused in a browser. close: false means "wait, the person is being asked". */
   window: (body: { close: boolean } | { zoom: number }) => call('POST', '/api/window', body),

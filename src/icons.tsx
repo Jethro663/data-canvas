@@ -76,6 +76,7 @@ const P: Record<string, ReactElement> = {
   graph: <><circle cx="6" cy="6" r="2.5" /><circle cx="18" cy="8" r="2.5" /><circle cx="9" cy="18" r="2.5" /><path d="M8.4 6.5l7.2 1M7 8.3l1.4 7.3M16.4 10l-5.6 6.2" /></>,
   trace: <><path d="m3 6 1.5 1.5L7 5M3 13l1.5 1.5L7 12M11 6.5h10M11 13.5h10M11 20h10" /><circle cx="5" cy="20" r="1.2" /></>,
   review: <><path d="M13 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v3" /><path d="M14 3v5h5M9 12h4M9 16h2" /><path d="m14 18 2.5 2.5L21 15" /></>,
+  timeline: <><path d="M6 3v18" /><circle cx="6" cy="7" r="2.2" /><circle cx="6" cy="16" r="2.2" /><path d="M12 5.5h9M12 9h5M12 14.5h9M12 18h5" /></>,
   logo: <><rect x="3" y="3" width="8" height="8" rx="2" /><rect x="13" y="13" width="8" height="8" rx="2" /><path d="M11 7h4a2 2 0 0 1 2 2v4" /></>,
 }
 
@@ -94,6 +95,7 @@ export function Icon({ name, size, className, title }: { name: IconName | string
 export function fileIcon(path: string, type?: string): { name: IconName; color: string } {
   if (type === 'board' || path.endsWith('.board.json')) return { name: 'board', color: 'var(--c-board)' }
   if (type === 'erd' || path.endsWith('.erd.json')) return { name: 'erd', color: 'var(--c-erd)' }
+  if (type === 'timeline') return { name: 'timeline', color: 'var(--c-json)' }
   if (type === 'doc' || /\.(md|markdown)$/i.test(path)) return { name: 'doc', color: 'var(--c-doc)' }
   if (/\.json$/i.test(path)) return { name: 'json', color: 'var(--c-json)' }
   if (/\.(png|jpe?g|gif|webp|svg)$/i.test(path)) return { name: 'image', color: 'var(--c-image)' }

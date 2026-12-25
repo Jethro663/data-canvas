@@ -14,7 +14,8 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, onEvent, type ReviewInfo } from '../api'
-import { useApp } from '../state'
+import { useApp, type Toast } from '../state'
+import { TIMELINE_PATH } from '../graphNav'
 import { Icon, fileIcon } from '../icons'
 import { renderMarkdown } from '../markdown'
 import { boardDiagram, erdDiagram } from '../export/diagrams.mjs'
@@ -85,15 +86,17 @@ export function ReviewView() {
   })
   const keeping = pieces.filter((p) => !rejected.has(p.id)).length
 
-  const run = async (send: () => Promise<ReviewInfo>, done: string) => {
+  const run = async (send: () => Promise<ReviewInfo>, done: string, action?: Toast['action']) => {
     setBusy(true)
-    try { await send(); app.toast(done); setReply(null) } catch (e) { app.toast((e as Error).message, 'error') }
+    try { await send(); app.toast(done, 'info', action); setReply(null) } catch (e) { app.toast((e as Error).message, 'error') }
     await refresh()
     setBusy(false)
   }
   const apply = async () => {
     if (!keeping && (await app.ask({ title: `Reject all ${plural(pieces.length, 'change')}?`, message: 'Your files stay as they are. The agent\'s work is dropped and cannot be brought back. To ask for something different, use "Send back" instead.', ok: 'Reject all', danger: true })) === null) return
-    await run(() => api.decideReview({ files: files.map((f) => outcome(f, rejected)), ...summary() }), keeping ? `Applied ${plural(keeping, 'change')}. Earlier versions are in History.` : 'Rejected. Nothing was changed.')
+    // Sentences per file for the timeline. A whole new or deleted file needs none: its title says it.
+    const parts = (f: ReviewFile) => (f.mode === 'whole' ? [] : f.pieces.filter((p) => !rejected.has(p.id) && p.slot !== 'move').map(sentence))
+    await run(() => api.decideReview({ files: files.map((f) => ({ ...outcome(f, rejected), kept: parts(f) })), ...summary() }), keeping ? `Applied ${plural(keeping, 'change')} and wrote it on the timeline.` : 'Rejected. Nothing was changed.', keeping ? { label: 'Timeline', run: () => app.openPath(TIMELINE_PATH, { view: 'timeline' }) } : undefined)
     if (proposal) localStorage.removeItem(`jdc:review:${proposal.id}`)
   }
   const sendBack = () => run(() => api.sendBackReview({ note: reply?.trim() ?? '', ...summary() }), 'Sent back. Nothing was written.')
@@ -115,6 +118,7 @@ export function ReviewView() {
         <div className="grow">
           <h2>{proposal.title || 'Changes from an agent'}</h2>
           {proposal.message && <p>{proposal.message}</p>}
+          {(['why', 'decisions', 'risks'] as const).filter((k) => proposal[k]).map((k) => <p key={k} className="rv-reason"><b>{{ why: 'Why', decisions: 'Decisions', risks: 'Risks' }[k]}:</b> {proposal[k]}</p>)}
           <p className="muted">{plural(pieces.length, 'change')} in {plural(files.length, 'file')}. Your files stay as they are until you apply.</p>
         </div>
         <div className="rv-actions">

@@ -157,3 +157,24 @@ test("an agent can restore from the real trash and history into its draft", asyn
   assert.deepEqual((await changes()).map((c) => [c.path, c.change]), [["docs/one.md", "modified"], ["docs/two.md", "added"]]);
   assert.equal((await ws.listTrash()).length, 1);
 });
+
+test("what is kept becomes one timeline entry with the agent's reasons", async () => {
+  await agent((d) => d.updateItem("doc-one", { content: "changed" }, "agent"));
+  await agent((d) => d.createItem({ type: "doc", title: "New", id: "doc-new" }, "agent"));
+  await agent((d) => d.deleteItem("doc-two", {}, "agent"));
+  await review.run(() => review.submit({ title: "Say \"hi\"", why: "## Because", decisions: "a\nb", agent: "Claude Code" }));
+  const all = await changes();
+  const take = { "docs/one.md": "content", "docs/new.md": "draft", "docs/two.md": "none" };
+  const { entry } = await decide(all.map((c) => ({ ...whole(c, take[c.path]), content: "merged", kept: c.path === "docs/one.md" ? ["Changed text: One"] : [] })), { rejected: [{ label: "Removed document: Two", note: "still needed" }] });
+  assert.match(entry.path, /^timeline\/\d{4}-\d\d-\d\d-\d{6}-say-hi\.md$/);
+  const [e, ...rest] = ws.timeline();
+  assert.equal(rest.length, 0);
+  assert.deepEqual([e.id, e.title, e.source, e.by, [...e.items].sort()], [entry.id, "Say \"hi\"", "review", "Claude Code", ["doc-new", ws.resolve("docs/one.md").id].sort()]);
+  assert.equal(e.body, "## Why\n\n#### Because\n\n## Decisions\n\n- a\n- b\n\n## What changed\n\n- New document: [New](../docs/new.md)\n- Changed document: [one](../docs/one.md)\n  - Changed text: One\n\n## Not kept\n\n- Removed document: Two. Reason: still needed\n");
+});
+
+test("rejecting everything writes no entry", async () => {
+  await agent((d) => d.updateItem("doc-one", { content: "changed" }, "agent"));
+  assert.equal((await decide((await changes()).map((c) => whole(c, "none")))).entry, null);
+  assert.deepEqual(ws.timeline(), []);
+});

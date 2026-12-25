@@ -1,7 +1,8 @@
 /**
  * Tabs that show the whole workspace instead of one file: the graph
- * (editors/GraphView.tsx), the traceability report (editors/TraceView.tsx) and
- * the review of agent changes (review/ReviewView.tsx),
+ * (editors/GraphView.tsx), the traceability report (editors/TraceView.tsx),
+ * the review of agent changes (review/ReviewView.tsx) and the timeline
+ * (timeline/TimelineView.tsx),
  * and how other parts of the app open them. Kept apart from the components so
  * the shell can import it cheaply.
  */
@@ -11,13 +12,16 @@ import { pendingAnchor, type Tab } from './state'
 export const GRAPH_PATH = 'jdc:graph'
 export const TRACE_PATH = 'jdc:traceability'
 export const REVIEW_PATH = 'jdc:review'
+export const TIMELINE_PATH = 'jdc:timeline'
 /** Tab name and icon of each workspace-wide view, keyed by its path. */
 export const WORKSPACE_VIEWS: Record<string, { name: string; icon: string; color: string }> = {
   [GRAPH_PATH]: { name: 'Workspace graph', icon: 'graph', color: 'var(--c-graph)' },
   [TRACE_PATH]: { name: 'Traceability', icon: 'trace', color: 'var(--c-trace)' },
   [REVIEW_PATH]: { name: 'Review', icon: 'review', color: 'var(--done)' },
+  [TIMELINE_PATH]: { name: 'Timeline', icon: 'timeline', color: 'var(--c-json)' },
 }
 export const FOCUS_EVENT = 'jdc:graph-focus'
+export const NOTE_EVENT = 'jdc:timeline-note'
 
 /**
  * Open the graph focused on one item (used by "Show in graph" in the Links panel).
@@ -27,6 +31,12 @@ export const FOCUS_EVENT = 'jdc:graph-focus'
 export function showInGraph(openPath: (path: string, opts: { view: Tab['view']; anchor?: string }) => void, ref: string) {
   openPath(GRAPH_PATH, { view: 'graph', anchor: ref })
   window.dispatchEvent(new CustomEvent(FOCUS_EVENT, { detail: ref }))
+}
+/** Open the timeline with a new note about one item ("Note this"). An open timeline hears the event. */
+export function noteThis(openPath: (path: string, opts: { view: Tab['view']; anchor?: string }) => void, id: string) {
+  pendingAnchor.set(TIMELINE_PATH, id)
+  openPath(TIMELINE_PATH, { view: 'timeline' })
+  window.dispatchEvent(new Event(NOTE_EVENT))
 }
 export function takePendingFocus(key: string) {
   const ref = pendingAnchor.get(key)

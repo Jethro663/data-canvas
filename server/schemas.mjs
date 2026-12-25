@@ -39,6 +39,16 @@ export const SCHEMAS = {
       status: { type: "string", enum: STATUSES }, tags: { type: "array", items: { type: "string" } },
     },
   },
+  timeline: {
+    title: "Timeline entry (timeline/YYYY-MM-DD-HHMMSS-<title>.md), written by the app: frontmatter keys, then Markdown. Entries are a record; do not edit them.",
+    type: "object",
+    required: ["id", "title", "at", "source"],
+    properties: {
+      id, title: { type: "string" }, type: { type: "string", enum: ["timeline"] }, at: { type: "string", description: "Time in UTC, ISO 8601." },
+      source: { type: "string", enum: ["review", "note", "agent"], description: "review: an agent's changes the person kept. note: written by the person. agent: written by an agent while review was off." },
+      by: { type: "string", description: "Name of the agent." }, items: { type: "array", items: id, description: "Ids of the documents, boards and ERDs it is about." },
+    },
+  },
   board: {
     title: "System design canvas (*.board.json)",
     type: "object",
