@@ -42,14 +42,22 @@ export async function exportDiagram(container: HTMLElement | null, nodes: Node[]
   const pad = 40
   const width = Math.min(8000, Math.ceil(bounds.width + pad * 2))
   const height = Math.min(8000, Math.ceil(bounds.height + pad * 2))
-  const vp = getViewportForBounds(bounds, width, height, 0.1, 2, 0.05)
+  const vp = getViewportForBounds(bounds, width, height, 0.1, 2, `${pad}px`)
   const opts = {
     backgroundColor: background, width, height, pixelRatio: 2,
     style: { width: `${width}px`, height: `${height}px`, transform: `translate(${vp.x}px, ${vp.y}px) scale(${vp.zoom})` },
     filter: (el: HTMLElement) => !(el.classList?.contains('react-flow__resize-control') || el.classList?.contains('react-flow__handle')),
   }
   // Edges are drawn in a separate SVG layer inside the viewport, so exporting the viewport keeps connectors.
-  const dataUrl = format === 'png' ? await toPng(viewportEl, opts) : await toSvg(viewportEl, opts)
+  // html-to-image does not see styles that index.css gives to parts of an SVG, so write them on the connectors while it copies.
+  const parts = [...viewportEl.querySelectorAll<SVGElement>('.react-flow__edge :is(path, rect, text)')]
+  const before = parts.map((el) => el.getAttribute('style'))
+  const computed = parts.map((el) => { const c = getComputedStyle(el); return { fill: c.fill, stroke: c.stroke, strokeWidth: c.strokeWidth, strokeDasharray: c.strokeDasharray, font: c.font } })
+  parts.forEach((el, i) => Object.assign(el.style, computed[i]))
+  let dataUrl: string
+  try { dataUrl = format === 'png' ? await toPng(viewportEl, opts) : await toSvg(viewportEl, opts) } finally {
+    parts.forEach((el, i) => (before[i] === null ? el.removeAttribute('style') : el.setAttribute('style', before[i]!)))
+  }
   const fileName = `${baseName}.${format}`
   if (saveToAssets) {
     const target = `assets/${fileName}`
