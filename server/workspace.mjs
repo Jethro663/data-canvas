@@ -35,7 +35,7 @@ import { allPins, changePins, describePins, pinProblems, staleIds } from "./pins
 import { buildPack, findItem } from "./pack.mjs";
 import { buildImpact } from "./impact.mjs";
 import { isEntryPath, listEntries, refuseEntry } from "./timeline.mjs";
-import { revisionOf, newId, atomicWrite, exists, shortName, slugify, stripBom, renameFile, JdcError, safeResolve, toRel } from "./util.mjs";
+import { revisionOf, newId, atomicWrite, replaceFile, exists, shortName, slugify, stripBom, renameFile, JdcError, safeResolve, toRel } from "./util.mjs";
 
 /** Folders never scanned (dependencies, VCS, build output, J-D-C's own cache). */
 const IGNORED_DIRS = new Set([".git", ".hg", ".svn", "node_modules", ".jdc", "dist", "build", "vendor", ".venv", "venv", "target", "__pycache__", ".next", ".cache"]);
@@ -874,7 +874,8 @@ export class Workspace {
     const dir = path.join(this.root, ".jdc", "history", historyKey(rel));
     await fs.mkdir(dir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, "-"), ext = path.extname(rel);
-    await fs.writeFile(path.join(dir, `${stamp}__${revisionOf(bytes)}__${actor}${ext && ext.length <= 20 ? ext : ".txt"}`), bytes);
+    // In one step, so that a full disk or a crash leaves no half version that could be restored later.
+    await replaceFile(path.join(dir, `${stamp}__${revisionOf(bytes)}__${actor}${ext && ext.length <= 20 ? ext : ".txt"}`), (tmp) => fs.writeFile(tmp, bytes));
     for (const old of outdated((await fs.readdir(dir)).sort())) await fs.rm(path.join(dir, old), { force: true });
   }
 
@@ -1116,7 +1117,7 @@ export class Workspace {
     for (const root of [this.root, this.fallbackRoot]) {
       if (!root) continue;
       const dir = path.join(root, ".jdc", ...folder);
-      for (const name of await fs.readdir(dir).catch(() => [])) out.push({ dir, name });
+      for (const name of await fs.readdir(dir).catch(() => [])) if (!TMP_FILE.test(name)) out.push({ dir, name });
     }
     return out.sort((a, b) => (a.name < b.name ? 1 : -1));
   }
@@ -1125,7 +1126,7 @@ export class Workspace {
     const out = [];
     for (const { dir, name } of await this.kept("trash")) {
       if (!name.endsWith(".jdc-trash.json") || !(await exists(path.join(dir, name.slice(0, -".jdc-trash.json".length))))) continue;
-      const info = JSON.parse(await fs.readFile(path.join(dir, name), "utf8").catch(() => "{}"));
+      const info = await fs.readFile(path.join(dir, name), "utf8").then(JSON.parse).catch(() => ({}));
       out.push({ name: name.replace(/\.jdc-trash\.json$/, ""), ...info });
     }
     return out;

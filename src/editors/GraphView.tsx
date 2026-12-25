@@ -33,8 +33,8 @@ import { api, onEvent, type Graph, type GraphEdge, type GraphNode } from '../api
 import { pendingAnchor, useApp, type Tab } from '../state'
 import { FOCUS_EVENT, takePendingFocus } from '../graphNav'
 import { Icon, fileIcon } from '../icons'
-import { exportDiagram } from './flowShared'
-import { layoutGraph, NODE_H, NODE_W, type XY } from '../graphLayout'
+import { exportDiagram, FIT, Overview } from './flowShared'
+import { layoutGraph, MANY, NODE_H, NODE_W, type XY } from '../graphLayout'
 
 type NodeData = { node: GraphNode; dim: boolean; hit: boolean }
 /** offset: sideways bend in pixels, so several links between the same two items do not overlap. */
@@ -193,6 +193,8 @@ function GraphInner({ tab, active }: { tab: Tab; active: boolean }) {
     return dim === n.data.dim && hit === n.data.hit ? n : { ...n, data: { ...n.data, dim, hit } }
   }), [nodes, neighbours, q]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** Drawing thousands of cards at once freezes the window, so draw those in sight, and don't zoom out to all. */
+  const many = nodes.length > MANY
   const showLabels = show.labels
   const edges: GEdge[] = useMemo(() => {
     const pairKey = (e: GraphEdge) => (e.from < e.to ? `${e.from}|${e.to}` : `${e.to}|${e.from}`)
@@ -227,6 +229,7 @@ function GraphInner({ tab, active }: { tab: Tab; active: boolean }) {
 
   const doExport = async (format: 'png' | 'svg') => {
     try {
+      if (many) throw new Error('Too many items for one picture. Focus on one item first.')
       const bg = getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim() || '#ffffff'
       const name = await exportDiagram(wrapRef.current, rf.getNodes(), format, focus ? `graph-${focus.ref}` : 'workspace-graph', false, bg)
       app.toast(`Exported ${name}`)
@@ -281,7 +284,7 @@ function GraphInner({ tab, active }: { tab: Tab; active: boolean }) {
             onNodeDoubleClick={(_, n) => open(n.data.node)}
             onPaneClick={() => setSelected(null)}
             nodesConnectable={false} deleteKeyCode={null} forceColorMode={app.theme} zIndexMode="manual"
-            minZoom={0.05} maxZoom={2.5} proOptions={PRO}
+            minZoom={many ? 0.25 : 0.05} onlyRenderVisibleElements={many} maxZoom={2.5} proOptions={PRO}
           >
             <Background gap={24} />
             <Controls showInteractive={false} fitViewOptions={FIT} />

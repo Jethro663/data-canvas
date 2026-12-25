@@ -329,6 +329,8 @@ export default function App() {
   const activeTab = groups[focused]?.tabs.find((t) => t.key === groups[focused].active)
   const activeEntry = activeTab ? entries.get(activeTab.path) : undefined
 
+  // With many tabs, the one just opened may be outside the row.
+  useEffect(() => { document.querySelectorAll('.tab.active').forEach((t) => t.scrollIntoView({ block: 'nearest', inline: 'nearest' })) }, [groups])
   useEffect(() => { reviewShown.current = groups.some((g) => g.tabs.some((t) => t.key === g.active && t.view === 'review')) }, [groups])
 
   const saveActive = useCallback(async () => { await commitField(); if (activeTab) await savers.current.get(activeTab.uid)?.() }, [activeTab])

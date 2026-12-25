@@ -1341,7 +1341,8 @@ impl Workspace {
         let dir = self.root.join(".jdc").join(history_folder(rel));
         fs::create_dir_all(&dir)?;
         let ext = Some(ext_name(rel)).filter(|e| !e.is_empty() && e.len() <= 20).unwrap_or(".txt");
-        fs::write(dir.join(format!("{}__{}__{actor}{ext}", file_stamp(), revision_of(bytes))), bytes)?;
+        // In one step, so that a full disk or a crash leaves no half version that could be restored later.
+        replace_file(&dir.join(format!("{}__{}__{actor}{ext}", file_stamp(), revision_of(bytes))), |tmp| fs::write(tmp, bytes))?;
         for old in outdated(&names_in(&dir)) {
             let _ = fs::remove_file(dir.join(old));
         }
@@ -1598,7 +1599,7 @@ impl Workspace {
     /// Files in a folder of `.jdc`, newest first (their names start with the time).
     fn kept(&self, folder: &Path) -> Vec<(PathBuf, String)> {
         let dirs = std::iter::once(&self.root).chain(&self.fallback_root).map(|r| r.join(".jdc").join(folder));
-        let mut out: Vec<_> = dirs.flat_map(|dir| names_in(&dir).into_iter().map(move |name| (dir.clone(), name))).collect();
+        let mut out: Vec<_> = dirs.flat_map(|dir| names_in(&dir).into_iter().filter(|name| !name.contains(".jdc-tmp-")).map(move |name| (dir.clone(), name))).collect();
         out.sort_by(|a, b| b.1.cmp(&a.1));
         out
     }
