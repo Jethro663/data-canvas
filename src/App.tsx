@@ -25,6 +25,8 @@ import { GraphView } from './editors/GraphView'
 import { TraceView } from './editors/TraceView'
 import { GRAPH_PATH, TRACE_PATH, WORKSPACE_VIEWS } from './graphNav'
 import { DOC_TEMPLATES } from './templates'
+import { download } from './editors/flowShared'
+import { exportProject } from './export/exportProject'
 import { letterOf } from './keys'
 
 type Panel = 'explorer' | 'search' | 'links' | 'problems' | 'agents' | 'trash'
@@ -195,6 +197,35 @@ export default function App() {
   const saveActive = useCallback(() => { if (activeTab) savers.current.get(activeTab.key)?.() }, [activeTab])
   const saveAll = useCallback(async () => { for (const k of dirty) await savers.current.get(k)?.() }, [dirty])
   const splitRight = useCallback(() => { if (activeTab) openPath(activeTab.path, { view: activeTab.view, group: 1 }) }, [activeTab, openPath])
+
+  /** Ask about unsaved edits before something that would lose or miss them. True means go on. */
+  const dirtyNow = useRef(dirty)
+  useEffect(() => { dirtyNow.current = dirty }, [dirty])
+  const askSave = useCallback(async (title: string, ok: string, alt = 'Discard changes') => {
+    if (!dirty.size) return true
+    const ans = await ask({ title, message: `${dirty.size} file${dirty.size > 1 ? 's have' : ' has'} unsaved changes.`, ok, alt })
+    if (ans !== 'ok') return ans !== null
+    await saveAll()
+    // The editors report what is still unsaved a moment later.
+    for (let i = 0; i < 20 && dirtyNow.current.size; i++) await new Promise((r) => setTimeout(r, 50))
+    if (dirtyNow.current.size) toast('Some changes could not be saved, so nothing else was done.', 'error')
+    return !dirtyNow.current.size
+  }, [dirty, ask, saveAll, toast])
+
+  /** Save the whole workspace as one HTML file. It is made from the files on disk, so ask about unsaved edits first. */
+  const exporting = useRef(false)
+  const exportHtml = useCallback(async () => {
+    const ws = status?.workspace
+    if (!ws || exporting.current) return
+    exporting.current = true
+    try {
+      if (!(await askSave('Save before exporting?', 'Save and export', 'Export without them'))) return
+      const out = await exportProject(ws.name)
+      download(out.fileName, out.html, 'text/html')
+      // The desktop app reports the finished download itself, with its folder.
+      if (!status.desktop) toast(`Exported ${out.items} item${out.items === 1 ? '' : 's'} to ${out.fileName}`)
+    } catch (e) { toast(`Export failed: ${(e as Error).message}`, 'error') } finally { exporting.current = false }
+  }, [status, askSave, toast])
   const togglePanel = (p: Panel) => setPanel((cur) => (cur === p ? null : p))
 
   const commands: Command[] = useMemo(() => [
@@ -205,6 +236,7 @@ export default function App() {
     { id: 'open-folder', label: 'File: Open or create folder…', run: () => setPicker(true) },
     { id: 'save', label: 'File: Save', hint: 'Ctrl+S', run: saveActive },
     { id: 'save-all', label: 'File: Save all', run: saveAll },
+    { id: 'export-html', label: 'File: Export project as one HTML file', run: exportHtml },
     { id: 'close', label: 'View: Close editor', hint: 'Alt+W', run: () => activeTab && closeTab(activeTab.key) },
     { id: 'split', label: 'View: Split editor right', hint: 'Ctrl+\\', run: splitRight },
     { id: 'history', label: 'File: Show history of current file', run: () => activeTab && openPath(activeTab.path, { view: 'history' }) },
@@ -217,7 +249,7 @@ export default function App() {
     { id: 'access', label: `Agents: Turn agent access ${status?.agentAccess ? 'off' : 'on'}`, run: () => api.setAccess(!status?.agentAccess).then(refresh) },
     { id: 'init', label: 'Workspace: Add jdc.json, AGENTS.md and standard folders', run: () => api.init().then(refresh) },
     { id: 'reload', label: 'Workspace: Reload from disk', run: refresh },
-  ], [newItem, saveActive, saveAll, activeTab, closeTab, splitRight, openPath, theme, entries, status?.agentAccess, refresh])
+  ], [newItem, saveActive, saveAll, exportHtml, activeTab, closeTab, splitRight, openPath, theme, entries, status?.agentAccess, refresh])
 
   // Global shortcuts. Browser-reserved ones (Ctrl+W/N/T) have Alt alternatives.
   useEffect(() => {
@@ -247,18 +279,6 @@ export default function App() {
   }, [groups, focused, activeTab, closeTab, splitRight, saveActive, saveAll, newItem])
 
   // Requests from the desktop app's window (desktop/app/src/main.rs).
-  const dirtyNow = useRef(dirty)
-  useEffect(() => { dirtyNow.current = dirty }, [dirty])
-  const askSave = useCallback(async (title: string, ok: string) => {
-    if (!dirty.size) return true
-    const ans = await ask({ title, message: `${dirty.size} file${dirty.size > 1 ? 's have' : ' has'} unsaved changes.`, ok, alt: 'Discard changes' })
-    if (ans !== 'ok') return ans !== null
-    await saveAll()
-    // The editors report what is still unsaved a moment later.
-    for (let i = 0; i < 20 && dirtyNow.current.size; i++) await new Promise((r) => setTimeout(r, 50))
-    if (dirtyNow.current.size) toast('Some changes could not be saved. The window stays open.', 'error')
-    return !dirtyNow.current.size
-  }, [dirty, ask, saveAll, toast])
   const windowAsking = useRef(false)
   useEffect(() => onEvent(async (e) => {
     if (e.type === 'download') toast(e.ok ? `Saved ${e.path ?? 'to your Downloads folder'}` : 'The download failed.', e.ok ? 'info' : 'error')
@@ -337,6 +357,7 @@ export default function App() {
             {ws && <button onClick={() => newItem('doc', 'docs')}>New doc</button>}
             {ws && <button onClick={() => newItem('board', 'boards')}>New board</button>}
             {ws && <button onClick={() => newItem('erd', 'models')}>New ERD</button>}
+            {ws && <button title="Save the whole project as one HTML file that anyone can open" onClick={exportHtml}>Export</button>}
           </nav>
           <div className="center"><button className="search" onClick={() => setPalette('files')}><Icon name="search" size={14} />{ws ? ws.name : 'J-D-C'} <span style={{ opacity: .7 }}>— Ctrl+P</span></button></div>
           <button className="icon-btn" title="Command palette (Ctrl+Shift+P)" onClick={() => setPalette('commands')}><Icon name="palette" /></button>

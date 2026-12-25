@@ -159,6 +159,13 @@ try {
     if (platform === "linux") assert(readdirSync(path.join(temp, "Downloads")).length === 1);
     step(`downloads are saved (${path.basename(saved)}) and the window says where`);
 
+    await click(".menu button", "Export");
+    const exported = await until("the project export", () => page.evaluate("/Saved (.+\\.html)/.exec(document.body.innerText)?.[1]"), 20_000);
+    const html = readFileSync(exported, "utf8");
+    assert(html.trimEnd().endsWith("</html>") && html.includes("Sign-in requirement") && html.includes("user_roles"), "the exported file should be complete");
+    assert(!html.includes("token=") && !html.includes(workspace), "the exported file should hold no access token and no path of this computer");
+    step(`the project exports as one HTML file (${path.basename(exported)})`);
+
     const before = await page.evaluate("location.href");
     await page.evaluate("void (() => { const a = document.createElement('a'); a.href = 'about:blank#'; a.href = 'nonsense://outside'; document.body.append(a); a.click(); a.remove() })()");
     await sleep(300);

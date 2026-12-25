@@ -18,7 +18,7 @@ import { createRequire } from "node:module";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WIN = process.platform === "win32";
@@ -131,6 +131,24 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await page.keyboard.type(`From ${name}`);
     await page.keyboard.press("Enter");
     await until(() => fs.access(path.join(ws, "docs", `from-${name}.md`)).then(() => true, () => false), "the new file");
+  });
+  await step(`[${name}] exports the project as one HTML file that works offline`, async () => {
+    const [download] = await Promise.all([page.waitForEvent("download"), page.locator(".menu").getByRole("button", { name: "Export" }).click()]);
+    const file = path.join(base, `export-${name}.html`);
+    await download.saveAs(file);
+    const reader = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const requests = [];
+    reader.on("pageerror", (e) => errors.push(`exported file: ${e}`));
+    reader.on("request", (r) => { if (!/^(file|data):/.test(r.url())) requests.push(r.url()); });
+    await reader.goto(pathToFileURL(file).href);
+    await reader.getByRole("searchbox").fill("rate limited");
+    await reader.locator("nav li a:visible", { hasText: "Sign-in requirement" }).click();
+    await reader.getByRole("heading", { name: "Acceptance criteria" }).waitFor();
+    await reader.getByRole("link", { name: "Sign-in system" }).first().click();
+    await reader.locator("article.on .dia .jn").first().waitFor();
+    await reader.screenshot({ path: path.join(shots, `${process.platform}-${name}-export.png`) });
+    await reader.close();
+    if (requests.length) throw new Error(`It asked for ${requests.join(", ")}`);
   });
   await step(`[${name}] ran without script errors`, () => { if (errors.length) throw new Error(errors.join("\n")); });
   await browser.close();

@@ -69,5 +69,6 @@ export function download(name: string, text: string, type = 'text/plain') {
   a.href = URL.createObjectURL(new Blob([text], { type }))
   a.download = name
   a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+  // A whole project can take a while to write, and a browser may first ask where to save it.
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
 }
