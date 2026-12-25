@@ -124,6 +124,7 @@ export class Workspace {
     this.manifest = null;
     this.pending = new Map(); // rel -> timer (debounced watcher events)
     this.selfWrites = new Map(); // rel -> rev written by the app, to tell app writes from outside edits
+    this.reading = new Map(); // rel -> the last started read of it (see indexFile)
     this.watcher = null;
     this.dirWatchers = null; // Linux: folder -> its watcher
     this.truncated = false;
@@ -164,30 +165,39 @@ export class Workspace {
   }
 
   async scan() {
-    this.index.clear();
-    this.byId.clear();
-    this.dirs.clear();
+    // Requests come in while this runs, so the old index is never emptied. First
+    // list what is there, then drop what is gone, then read the files. Dropping
+    // goes first, or a moved file's id would still seem to be in use.
     this.truncated = false;
-    let count = 0;
+    const seen = new Set();
+    const files = [];
     const walk = async (absDir) => {
       let entries;
       try { entries = await fs.readdir(absDir, { withFileTypes: true }); } catch { return; }
       for (const ent of entries) {
-        if (count >= MAX_FILES) { this.truncated = true; return; }
+        if (files.length >= MAX_FILES) { this.truncated = true; return; }
         const abs = path.join(absDir, ent.name);
         const rel = toRel(this.root, abs);
         if (ent.isDirectory()) {
           if (IGNORED_DIRS.has(ent.name)) continue;
+          seen.add(rel);
           this.dirs.add(rel);
           this.watchDir(rel); // before reading it, so nothing added meanwhile is missed
           await walk(abs);
         } else if (ent.isFile()) {
-          count++;
-          await this.indexFile(rel, { quiet: true });
+          seen.add(rel);
+          files.push(rel);
         }
       }
     };
     await walk(this.root);
+    for (const rel of [...this.dirs, ...this.index.keys()]) {
+      if (seen.has(rel)) continue;
+      if ((await exists(path.join(this.root, rel))) && (await this.spelledSo(rel))) continue; // made a moment ago
+      this.dirs.delete(rel);
+      this.removeFromIndex(rel);
+    }
+    for (const rel of files) await this.indexFile(rel, { quiet: true });
     await this.loadLinks();
   }
 
@@ -326,8 +336,19 @@ export class Workspace {
 
   // ------------------------------------------------------------------ indexing
 
-  /** Read one file and (re)build its index entry. */
-  async indexFile(rel, { quiet = false } = {}) {
+  /**
+   * Read one file and (re)build its index entry. Reads of the same file wait
+   * for each other: if an older read finished last, the index would hold old
+   * content, and the next edit would build on that and undo newer work.
+   */
+  async indexFile(rel, options) {
+    const before = this.reading.get(rel);
+    const read = (async () => { await before?.catch(() => {}); return this.readIntoIndex(rel, options); })();
+    this.reading.set(rel, read);
+    try { return await read; } finally { if (this.reading.get(rel) === read) this.reading.delete(rel); }
+  }
+
+  async readIntoIndex(rel, { quiet = false } = {}) {
     const abs = path.join(this.root, rel);
     let st;
     try { st = await fs.stat(abs); } catch { return null; }
