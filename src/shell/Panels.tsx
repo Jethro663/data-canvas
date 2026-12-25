@@ -329,7 +329,7 @@ export function AgentsPanel() {
   // A workspace made elsewhere (such as the bundled sample) may have no AGENTS.md; do not send the agent to a missing file.
   const hasGuide = app.entries.has('AGENTS.md')
   const readGuide = hasGuide ? `Read ${root}${app.status.platform === 'win32' ? '\\' : '/'}AGENTS.md first. ` : ''
-  const prompt = `This folder is a J-D-C design workspace: ${root}\n${readGuide}While the J-D-C app is running, use the CLI ${cli} (run: ${cli} help); it validates changes and the app shows them live. Always pass --if-revision with the rev you read.`
+  const prompt = `This folder is a J-D-C design workspace: ${root}\n${readGuide}While the J-D-C app is running, use the CLI ${cli} (run: ${cli} help${app.status.platform === 'win32' && cli.startsWith('"') ? '; in PowerShell put & before it, in Git Bash leave out .cmd' : ''}); it validates changes and the app shows them live. Always pass --if-revision with the rev you read.`
   const copy = (t: string) => { navigator.clipboard?.writeText(t).then(() => app.toast('Copied.', 'info')).catch(() => {}) }
   return (
     <>

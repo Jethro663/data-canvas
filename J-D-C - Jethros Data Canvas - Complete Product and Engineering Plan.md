@@ -171,8 +171,8 @@ The design and code are original. Third-party libraries are listed in section 5.
 | Local only: no analytics, no remote calls, no remote assets | Built | |
 | Light and dark themes | Built | |
 | Linux | Built | Tested on Linux with Node 22 |
-| Windows | Partial | `start.bat` and `jdc.cmd` are written but not yet run on Windows |
-| macOS | Partial | `start.sh` should work; untested |
+| Windows | Done | CI runs `start.bat`, the CLI (cmd, PowerShell 5 and 7, Git Bash), Edge and Chrome on every pull request |
+| macOS | Done | CI runs `start.sh`, the CLI, Chrome and WebKit on every pull request |
 | Accessibility audit (keyboard-only, screen reader, contrast) | Not yet | See [docs/accessibility-baseline.md](docs/accessibility-baseline.md) |
 | Whole-workspace export (zip) or HTML/PDF document export | Not yet | The folder itself is the portable export |
 
@@ -319,7 +319,7 @@ Phases 0 to 4 of the original plan are covered by version 0.1.0, in the web-app 
 
 ### Next (0.2)
 
-1. Run on Windows and macOS and fix what breaks.
+1. ~~Run on Windows and macOS and fix what breaks.~~ Done.
 2. Have Codex run the end-to-end agent scenario itself; record the results. ([Claude Code run](docs/agent-runs/2026-12-25-claude-code/README.md) is done.)
 3. Board: lock, distribute and layer order (copy/paste and the object list are done).
 4. ERD: SQL import (the index editor is done).
@@ -343,7 +343,7 @@ Phases 0 to 4 of the original plan are covered by version 0.1.0, in the web-app 
 | Browser test | Run by hand against the sample workspace: documents in all modes, board, ERD, agent edits, conflict banner, access switch, light theme |
 | CLI smoke test | Create, patch, conflict, invalid edge, links, search, delete protection, outside-edit history |
 
-Still to add: UI component tests, an automated browser test, Windows/macOS runs, and recovery tests (crash during save, disk full).
+Still to add: UI component tests, a fuller automated browser test (`tests/ui-smoke.mjs` covers first start and basic editing), and recovery tests (crash during save, disk full).
 
 ## 12. Release checklist for 1.0
 
@@ -351,7 +351,7 @@ Still to add: UI component tests, an automated browser test, Windows/macOS runs,
 - [x] Agent CLI covers every item type, links, files and trash
 - [x] Revision checks, history, trash and conflict handling
 - [x] Sample workspace and README
-- [ ] Windows and macOS verified
+- [x] Windows and macOS verified (CI machines)
 - [x] Real Claude Code end-to-end run [recorded](docs/agent-runs/2026-12-25-claude-code/README.md)
 - [ ] Real Codex end-to-end run recorded
 - [ ] Accessibility pass (keyboard-only and screen reader)
@@ -366,12 +366,12 @@ Still to add: UI component tests, an automated browser test, Windows/macOS runs,
 | Agent and person edit the same file | Lost work | Revision checks, conflict banner, history |
 | Same-user software reads the token | Unwanted changes | Access switch, history, trash; documented limit |
 | Browser tab closed with unsaved edits | Lost edits | Warning on close; boards and ERDs autosave |
-| Untested platforms | Broken start on Windows/macOS | Marked Partial until tested |
+| Platform differences | Broken start or saves on Windows/macOS | CI runs the start script, CLI and a browser on all three systems |
 | Large workspaces | Slow start or search | File and size limits; measure before optimizing |
 
 ## 14. Next backlog
 
-1. Run `start.bat` and the CLI on Windows.
+1. ~~Run `start.bat` and the CLI on Windows.~~ Done.
 2. ~~Ask Claude Code to follow `AGENTS.md` on the sample workspace and record the commands and results.~~ Done: [run record](docs/agent-runs/2026-12-25-claude-code/README.md). Next: the same with Codex.
 3. Add board lock, distribute and layer order.
 4. ~~Add an ERD index editor.~~ Done.

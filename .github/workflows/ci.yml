@@ -12,9 +12,16 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Every job runs on all three systems, and one failing does not stop the others.
 jobs:
   check:
-    runs-on: ubuntu-latest
+    name: check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -28,3 +35,40 @@ jobs:
         run: npm run build
       - name: Test
         run: npm test
+
+  # What a new user does: a fresh copy, start.sh or start.bat, then a real browser.
+  # No npm ci here on purpose; the start script has to install and build by itself.
+  first-start:
+    name: first start (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, browsers: chrome }
+          - { os: windows-latest, browsers: "msedge,chrome" }
+          - { os: macos-latest, browsers: "chrome,webkit" } # webkit is the engine in Safari
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      JDC_PLAYWRIGHT: ci-tmp/playwright
+      JDC_BROWSERS: ${{ matrix.browsers }}
+      JDC_SHOTS: ci-tmp/screenshots
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Get the browser driver
+        shell: bash
+        run: |
+          mkdir -p "$JDC_PLAYWRIGHT"
+          npm install --prefix "$JDC_PLAYWRIGHT" --no-audit --no-fund playwright-core@1.66.1
+          case "$JDC_BROWSERS" in *webkit*) node "$JDC_PLAYWRIGHT/node_modules/playwright-core/cli.js" install webkit ;; esac
+      - name: Start the app and use it
+        run: node tests/ui-smoke.mjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots-${{ matrix.os }}
+          path: ci-tmp/screenshots
+          if-no-files-found: ignore
