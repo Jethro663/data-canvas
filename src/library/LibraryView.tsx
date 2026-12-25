@@ -44,6 +44,8 @@ export function LibraryView() {
       for (const id of Object.values(ids)) await api.addLink(id, 'documents', guide.id!)
       // The guide is for reading first, whatever the last document was opened in.
       localStorage.setItem('jdc:docMode', 'read')
+      // The guide names the new files, so the app has to know them before it opens.
+      await app.refresh()
       app.openPath(guide.path)
       app.toast(`Added ${made.length} files. Start with this guide.`)
     } catch (e) {

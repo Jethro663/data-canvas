@@ -21,7 +21,7 @@
  * alternative to the canvas that lists every shape and connection and lets you
  * select, rename, connect and delete without a mouse.
  */
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   ReactFlow, ReactFlowProvider, Background, Controls, MiniMap, Handle, Position, NodeResizer, MarkerType, ConnectionMode,
   useNodesState, useEdgesState, useReactFlow, type Node, type Edge, type NodeProps, type Connection, type NodeChangeset, type EdgeChangeset,
@@ -99,6 +99,8 @@ export function BoardEditor(props: { tab: Tab; active: boolean }) {
 }
 
 function BoardInner({ tab }: { tab: Tab; active: boolean }) {
+  // Arrowheads and the dotted ground are found by an id with this in it. Shared with a diagram in a hidden tab, they would vanish.
+  const flowId = useId()
   const app = useApp()
   const rf = useReactFlow<RFNode, RFEdge>()
   const dirtyRef = useRef(false)
@@ -502,6 +504,7 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
           )}
           <div className="canvas" ref={wrapRef} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' }} onDrop={onDrop}>
             <ReactFlow<RFNode, RFEdge>
+              id={flowId}
               nodes={nodes} edges={edges} nodeTypes={nodeTypes}
               onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect}
               onNodeDragStop={onNodeDragStop}

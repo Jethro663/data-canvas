@@ -33,8 +33,8 @@ ${lesson.tagline}
 
 ${lesson.idea}
 
-- Parts: [[${ids.board}]]
-- ${lesson.flow.title}: [[${ids.flow}]]${ids.erd ? `\n- ${lesson.erd.title}: [[${ids.erd}]]` : ""}
+- Board: [[${ids.board}]]
+- Flowchart: [[${ids.flow}]]${ids.erd ? `\n- Tables: [[${ids.erd}]]` : ""}
 
 ## Make it yours
 
