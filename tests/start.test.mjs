@@ -72,6 +72,6 @@ test("a changed source needs its own programs, also while the old ones run", asy
 
 test("line endings do not make another version", () => {
   const file = path.join(app, "desktop/Cargo.toml"), was = version(path.join(app, "desktop"));
-  fs.writeFileSync(file, fs.readFileSync(file, "utf8").replaceAll("\n", "\r\n"));
+  fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/\r?\n/g, "\r\n"));
   assert.equal(version(path.join(app, "desktop")), was);
 });

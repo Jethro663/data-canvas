@@ -109,7 +109,7 @@ class Service {
   neutralText(s) {
     const roots = [this.dir, REPO].map((d) => JSON.stringify(d).slice(1, -1));
     for (const [i, r] of roots.entries()) s = s.replaceAll(r, `<dir${i}>`);
-    s = s.replace(/<dir\d>[^"\s]*/g, (p) => p.replaceAll("\\\\", "/")); // Windows
+    s = s.replace(/<dir\d>[^"]*/g, (p) => p.replaceAll("\\\\", "/")); // Windows
     s = s.replaceAll(this.url, "<url>").replace(/Invalid JSON: [^"]*/g, "Invalid JSON");
     return s.replace(/(?<=^|\\[nr]|[^0-9A-Za-z])(?:(?:doc|board|erd|prop|tl|ws|lnk|ent|idx|rel|pin|[nefx])-(?=[a-z0-9]{8}\b)[a-z0-9]{8}|[0-9a-f]{16}(?![0-9A-Za-z])|m[0-9a-z]+-[0-9a-z]+(?=")|\d{4}-\d\d-\d\dT[\d:.-]+Z|\d{4}-\d\d-\d\d \d\d:\d\d(?= UTC)|\d{4}-\d\d-\d\d-\d{6}(?=-))/g, (m) => {
       const kind = /^\d{4}-/.test(m) ? "time" : /^[0-9a-f]{16}$/.test(m) ? "rev" : /^m[0-9a-z]+-/.test(m) ? "stat" : m.split("-")[0];
@@ -168,6 +168,7 @@ async function readAll() {
   for (const f of ["", "?format=md", "?format=csv", "?format=pdf"]) await send({ route: `/api/traceability${f}` }, trace);
   const linksAnyOrder = (r) => { for (const k of ["incoming", "outgoing"]) if (r.value.links) r.value.links[k] = r.value.links[k].map((l) => JSON.stringify(l)).sort(); return r; };
   for (const f of tree.value.files) {
+    if (f.path.includes("<")) continue; // a timeline entry, whose real name holds the time; read by id below
     // Paths hold no random ids here except the ones a test made.
     await send({ route: `/api/items/${enc(f.path)}` }, linksAnyOrder);
     await send({ route: `/api/file?path=${enc(f.path)}` });
