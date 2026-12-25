@@ -56,6 +56,9 @@ const CODE = {
   "py/app/models.py": "class User: pass\n", "py/app/config.py": "KEY = '-----BEGIN PRIVATE KEY-----'\nabc\n'-----END PRIVATE KEY-----'\nafter = 1\n", "py/tests/test_users.py": "from app.users import UserService\n",
   "go/session/session.go": "package session\n\nfunc (s *Store) Create(id string) error { return nil }\ntype Store struct{}\n", "go/main.go": "package main\n\nimport (\n\t\"fmt\"\n\t\"example.org/shop/go/session\"\n)\n",
   "java/com/shop/SessionService.java": "package com.shop;\nimport com.shop.db.UserRepo;\npublic class SessionService {\n  public String create(String id) { return id; }\n}\n", "java/com/shop/db/UserRepo.java": "package com.shop.db;\npublic interface UserRepo {}\n",
+  "net/Core/Session.cs": "\uFEFFusing System;\r\nnamespace Shop.Core;\r\npublic sealed record Session(int Id);\r\n", "net/Data/Session.cs": "namespace Shop.Data { class Session {} }\n", "net/Global.cs": "global using Shop.Core;\n",
+  "net/App/Login.cs": "namespace Shop.App;\n// Session\npublic class Login {\n  /* Session */\n  Shop.Data.Session old; Session now;\n  string tokenBudget = \"unlimited\"; string apiToken = \"abcdef123456\";\n}\n", "net/Tests/LoginTests.cs": "using Shop.App;\nclass LoginTests { Login l; }\n",
+  "java/com/shop/Basket.java": "package com.shop;\nclass Basket { SessionService s; UserRepo r; }\n",
   "db/schema.sql": "CREATE TABLE users (id INT);\n", "db/id_rsa": "x\n", "settings.yaml": "password: letmein123\nurl: postgres://root:hunter22@db/x\nsafe: ${PASSWORD}\n", "Makefile": "all:\n",
   "same/one.ts": "export const same = 1;\n", "same/two.ts": "export const same = 1;\n",
   "docs/code.md": "---\nid: doc-code\ntitle: Session flow\ntags: [auth]\n---\nPOST /api/session makes a `SessionStore` entry. See [code](../web/src/routes.ts) and [[doc-list]].\n\n````\n```\n````\napi_key = \"abcdefgh12345678\"\n" + "A long line about sessions, with an é.\n".repeat(400),
@@ -161,7 +164,7 @@ async function readCode() {
   await send({ route: "/api/code" });
   await send({ as: "ui", route: "/api/code" });
   for (const q of ["", "?item=doc-code", "?item=session%20FLOW", "?item=doc-list", "?item=web/src/session.ts", "?item=nope"]) await send({ route: `/api/pins${q}` });
-  for (const item of ["doc-code", "doc-list", "board-odd", "erd-odd", "doc-win", "sign-in-system", "web/src/session.ts", "web/src/util/clock.ts", "api/src/db.rs", "py/app/models.py", "go/session/session.go", "java/com/shop/db/UserRepo.java", "web/src/base.css", ".env", "links.json", "", "nope"]) await send({ route: `/api/impact?item=${enc(item)}` });
+  for (const item of ["doc-code", "doc-list", "board-odd", "erd-odd", "doc-win", "sign-in-system", "web/src/session.ts", "web/src/util/clock.ts", "api/src/db.rs", "py/app/models.py", "go/session/session.go", "java/com/shop/db/UserRepo.java", "java/com/shop/SessionService.java", "net/Core/Session.cs", "net/Data/Session.cs", "net/App/Login.cs", "web/src/base.css", ".env", "links.json", "", "nope"]) await send({ route: `/api/impact?item=${enc(item)}` });
   for (const q of ["item=doc-code", "item=doc-code&budget=2000", "item=doc-code&budget=6k&mode=fix", "item=doc-code&budget=200K&mode=review", "item=doc-list&mode=review", "item=board-odd", "item=erd-odd&budget=9000", "item=board-bad", "item=doc-win&mode=fix", "item=doc-code&format=md", "item=doc-code&mode=zap", "item=doc-code&budget=12", "item=doc-code&budget=", "item=doc-code&budget=1e4", "item=web/src/session.ts", "item=nope", ""]) await send({ route: `/api/pack?${q}` });
   for (const e of fs.readdirSync(path.join(REPO, "examples/sample-design/docs"))) for (const mode of ["build", "review"]) await send({ route: `/api/pack?item=docs/${e}&mode=${mode}` });
 }

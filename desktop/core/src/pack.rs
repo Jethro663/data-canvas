@@ -368,7 +368,7 @@ pub fn build(ws: &Workspace, given: &str, budget: Option<&str>, mode: &str) -> R
     let pinned = |rel: &str| pins.iter().any(|p| p.place() == Some(rel));
     for (rel, text) in &files {
         for to in finder.imports_of(rel, text) {
-            if pinned(rel) {
+            if pinned(rel) && !is_test(rel) {
                 near.entry(to).or_insert_with(|| format!("Imported by {rel}"));
             }
             if pinned(to) && !is_test(to) {

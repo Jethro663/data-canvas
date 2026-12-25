@@ -243,7 +243,7 @@ export function buildPack(ws, { item: given, budget: givenBudget, mode = "build"
   const code = ws.codeFiles(), finder = new ImportFinder(code), near = new Map();
   const pinned = new Set(pins.map((p) => p.now ?? p.path));
   for (const f of code) for (const to of finder.importsOf(f.path, f.text)) {
-    if (pinned.has(f.path) && !near.has(to)) near.set(to, `Imported by ${f.path}`);
+    if (pinned.has(f.path) && !isTest(f.path) && !near.has(to)) near.set(to, `Imported by ${f.path}`);
     if (pinned.has(to) && !isTest(to) && !near.has(f.path)) near.set(f.path, `Imports ${to}`);
   }
   const search = searchFor(ws, item, [...linked.keys()].map(entryOf));
