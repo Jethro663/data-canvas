@@ -13,6 +13,7 @@ People edit it in the J-D-C app; coding agents may read and change it too.
 | `boards/*.board.json` | System design canvases: `nodes` (id, kind, label, x, y, width?, height?, parent?, ref?) and `edges` (id, from, to, label?). |
 | `models/*.erd.json` | ERDs: `entities` (id, name, fields[], x, y) with fields (id, name, type, pk, nullable, unique, default, references{entity, field}), optional `indexes` (id, name?, fields[] = field ids in column order, unique?, type? "fulltext") and `relationships` (from/to: entity, field?, cardinality one|many, optional). |
 | `links.json` | Typed links between item ids: requires, depends_on, implements, documents, tests, uses, references, decided_by, related_to. |
+| `pins/*.json` | Code files pinned to an item, one file per item. Change them with `jdc pin`. |
 | `assets/` | Images used by documents. |
 | `.jdc/` | App data: history/ (previous versions), trash/ (deleted files). Do not edit. |
 
@@ -36,6 +37,10 @@ shows your change, or holds it for review (see below). Every command prints JSON
 {{jdc}} link add <from-id> implements <to-id>
 {{jdc}} graph --focus <id> --depth 2                                     # what an item touches, before changing or deleting it
 {{jdc}} trace                                                        # requirements with no implements/tests link, and other gaps (--format md|csv)
+{{jdc}} pack "Login flow" --mode build --budget 32k               # one Markdown file: the item, its links and its code
+{{jdc}} impact <id-or-code-file>                                 # before a change: what to read again, what may break, which tests to run
+{{jdc}} pin add <id> src/login.ts src/session.ts                 # say which code belongs to an item
+{{jdc}} pin list --stale                                         # items whose code changed since they were last checked
 {{jdc}} problems
 {{jdc}} schema get board
 {{jdc}} review submit --title "Add password reset" --wait           # tell the person your held changes are ready
@@ -50,6 +55,18 @@ Patch ops for boards and ERDs: `set` {key, value}; `add` {collection, value};
 If the app is closed (`APP_UNAVAILABLE`), you may edit the files directly.
 You may also edit files directly while it runs, unless review is on; the app reloads them live.
 
+## Code in this folder
+
+The code this design describes can live in the same folder. Edit code files as you
+always do; `jdc` review covers the design files, not your code.
+
+1. Starting on an item: run `pack <item>` and read it first.
+2. Before changing an item or a shared code file: run `impact` on it.
+3. When you write code for an item, pin the main files to it with `pin add`. A few
+   files that explain it best are better than all of them.
+4. After changing pinned code, the item is marked stale. Read the item again, correct
+   it where it no longer fits, then run `pin check <item>`. Do not run it unread.
+
 ## Review
 
 The person can ask to review agent changes first; `jdc status` then shows
@@ -63,7 +80,8 @@ them to you, but the real files stay as they are until the person keeps them.
    Do not propose rejected changes again unless the person asks.
 3. `sent_back`: nothing was written and the draft is still yours. Read `note` and the
    notes under `rejected`, correct the draft and submit again.
-4. While review is on, do not edit the files directly: that goes around the review.
+4. While review is on, do not edit the design files directly: that goes around the review.
+   Code files are yours to edit directly.
 
 ## Rules
 

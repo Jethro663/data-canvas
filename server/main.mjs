@@ -330,6 +330,15 @@ async function handleWorkspace(ws, { p, method, url, actor, body, answer, summar
     return answer(200, format === "md" ? traceabilityToMarkdown(report) : format === "csv" ? traceabilityToCsv(report) : report);
   }
 
+  // Pinned code, packs and the impact check.
+  if (p === "/api/pins" && method === "GET") return answer(200, ws.pins(url.searchParams.get("item") || undefined));
+  if (p === "/api/pins" && method === "POST") return answer(200, await ws.changePins(body, actor));
+  if (p === "/api/impact" && method === "GET") return answer(200, ws.impact(url.searchParams.get("item")));
+  if (p === "/api/pack" && method === "GET") {
+    const pack = ws.pack({ item: url.searchParams.get("item"), budget: url.searchParams.get("budget"), mode: url.searchParams.get("mode") || undefined });
+    return answer(200, url.searchParams.get("format") === "md" ? pack.text : pack);
+  }
+
   // Links
   if (p === "/api/links" && method === "GET") return answer(200, ws.links);
   if (p === "/api/links" && method === "POST") return answer(201, await ws.addLink(body, actor));

@@ -185,6 +185,38 @@ fn run(args: Vec<String>) -> Result<Output> {
             None | Some("json") => app.get("/api/traceability")?,
             format => return app.raw("GET", &format!("/api/traceability{}", query(&[("format", format)])), None).map(Output::Text),
         },
+        ("pack", _) => {
+            need(1, "pack <id|path|title>")?;
+            let mut pack = app.get(&format!("/api/pack{}", query(&[("item", Some(&words[1..].join(" "))), ("mode", opts.get("mode")), ("budget", opts.get("budget"))])))?;
+            let Some(file) = opts.get("out") else { return Ok(Output::Text(text(&pack, "text").into())) };
+            let file = absolute(Path::new(file));
+            std::fs::write(&file, text(&pack, "text")).map_err(|e| error("IO_ERROR", format!("{}: {e}", file.display())))?;
+            pack["file"] = json!(file.to_string_lossy());
+            pack.as_object_mut().map(|p| p.shift_remove("text"));
+            pack
+        }
+        ("impact", _) => {
+            need(1, "impact <id|path>")?;
+            app.get(&format!("/api/impact{}", query(&[("item", Some(&words[1..].join(" ")))])))?
+        }
+        ("pin", "" | "list") => {
+            let mut all = app.get(&format!("/api/pins{}", query(&[("item", word(2))])))?;
+            if let Some(all) = all.as_array_mut().filter(|_| opts.has("stale")) {
+                all.retain(|p| p["stale"] == true);
+            }
+            all
+        }
+        ("pin", "add" | "remove" | "check") => {
+            let files = words.get(3..).unwrap_or_default();
+            let item = need(2, &format!("pin {sub} <item> <file>..."))?;
+            if files.is_empty() && sub != "check" {
+                need(3, &format!("pin {sub} <item> <file>..."))?;
+            }
+            let mut body = json!({ "item": item });
+            body[sub] = if files.is_empty() { json!(true) } else { json!(files) };
+            app.post("/api/pins", &body)?
+        }
+        ("pin", _) => return Err(invalid(format!("Unknown pin command \"{sub}\". Run jdc help."))),
         ("review", "" | "submit") => {
             let mut answer = if sub.is_empty() { app.get("/api/review")? } else { app.post("/api/review/submit", &json!({ "title": opts.get("title"), "message": opts.get("message") }))? };
             let seconds = if opts.has("wait") { opts.get("wait").map_or(110.0, |w| w.parse().unwrap_or(0.0)) } else { 0.0 };

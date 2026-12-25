@@ -34,6 +34,8 @@ export interface AppCtx {
   ask: (opts: AskOptions) => Promise<string | null>
   refresh: () => Promise<void>
   runCommand: (id: string) => void
+  /** Open the dialog that makes a pack of this item. */
+  makePack: (path: string) => void
   newItem: (type: 'doc' | 'board' | 'erd', dir?: string, opts?: { kind?: string; title?: string; content?: string }) => Promise<void>
 }
 

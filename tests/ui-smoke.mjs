@@ -135,6 +135,34 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await page.getByRole("button", { name: "Add to this ERD" }).click();
     await until(has, "the new table on disk");
   });
+  await step(`[${name}] pins code, marks the item stale when it changes, and makes a pack`, async () => {
+    const code = path.join(ws, "src", `${name}.ts`);
+    await fs.mkdir(path.dirname(code), { recursive: true });
+    await fs.writeFile(code, "export const signIn = 1;\n");
+    await openFile("Sign-in requirement");
+    await page.locator(".activitybar").getByRole("button", { name: "Code", exact: true }).click();
+    await page.getByLabel("Pin a file").fill(`${name}.ts`);
+    await page.locator(".code-panel button", { hasText: `${name}.ts` }).click();
+    await page.locator(".code-panel .chip", { hasText: "checked" }).waitFor();
+    await fs.appendFile(code, "export const signOut = 2;\n");
+    const banner = page.locator(".banner:visible", { hasText: `${name}.ts changed` });
+    await banner.waitFor();
+    await shot("stale");
+    await page.getByRole("button", { name: "Make a pack" }).click();
+    const dialog = page.getByRole("dialog", { name: "Make a pack" });
+    await dialog.getByText(`src/${name}.ts`).waitFor();
+    await shot("pack");
+    const [download] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", { name: "Download" }).click()]);
+    const file = path.join(base, `pack-${name}.md`);
+    await download.saveAs(file);
+    if (!(await fs.readFile(file, "utf8")).includes("export const signOut = 2;")) throw new Error("The pack does not hold the pinned code");
+    await banner.getByRole("button", { name: "Still right" }).click();
+    await banner.waitFor({ state: "detached" });
+    await page.getByLabel("Pin a file").waitFor();
+    // Leave no pin behind for the next browser.
+    await page.getByRole("button", { name: `Remove the pin of src/${name}.ts` }).click();
+    await page.getByText("Pinned code (0)").waitFor();
+  });
   await step(`[${name}] holds an agent's changes until they are reviewed`, async () => {
     const board = () => fs.readFile(path.join(ws, "boards", "sign-in-system.board.json"), "utf8");
     const jdc = (...args) => {

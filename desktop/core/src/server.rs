@@ -509,6 +509,13 @@ fn workspace_api(ws: &mut Workspace, call: &Call, actor: &str, mut summary: Valu
                 other => Err(err("INVALID_INPUT", format!("format must be json, md or csv (got \"{other}\")."))),
             };
         }
+        ("GET", "/api/pins") => return ok(&ws.pins(q("item"))?),
+        ("POST", "/api/pins") => return done(200, ws.change_pins(&call.json()?, actor)?),
+        ("GET", "/api/impact") => return ok(&ws.impact(q("item").unwrap_or(""))?),
+        ("GET", "/api/pack") => {
+            let pack = ws.pack(q("item").unwrap_or(""), q("budget"), q("mode").unwrap_or("build"))?;
+            return if q("format") == Some("md") { Ok(respond(200, TEXT, text(&pack, "text").to_string())) } else { ok(&pack) };
+        }
         ("GET", "/api/links") => return ok(&ws.all_links()),
         ("POST", "/api/links") => return done(201, ws.add_link(&call.json()?, actor)?),
         ("GET", "/api/trash") => return ok(&ws.list_trash()),

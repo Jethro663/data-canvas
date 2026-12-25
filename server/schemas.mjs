@@ -125,6 +125,21 @@ export const SCHEMAS = {
       },
     },
   },
+  pins: {
+    title: "Code files pinned to one item (pins/<item id>.json). Change it with `jdc pin`, which works out the fingerprints.",
+    type: "object",
+    required: ["formatVersion", "item", "files"],
+    properties: {
+      formatVersion: { type: "integer" }, item: id,
+      files: {
+        type: "array",
+        items: {
+          type: "object", required: ["id", "path", "fingerprint"],
+          properties: { id, path: id, fingerprint: { type: "string", description: "Content of the file when it was last checked against the item." }, checked: { type: "string" }, by: { type: "string" } },
+        },
+      },
+    },
+  },
   links: {
     title: "Typed links between items (links.json)",
     type: "object",

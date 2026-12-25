@@ -8,6 +8,7 @@
 //! Item types are decided by file name: `*.md` is a document, `*.board.json` a
 //! system design board, `*.erd.json` a data model, and `links.json` and
 //! `jdc.json` in the top folder hold typed links and the workspace's name.
+//! `pins/*.json` hold the code files pinned to an item, one file per item.
 //! Other files are listed and can be read or written as raw text.
 //!
 //! Safety rules:
@@ -19,7 +20,9 @@
 //! All methods block and expect the caller to hold a lock, so two changes
 //! never interleave.
 
+use crate::code::{Ignores, is_code};
 use crate::frontmatter;
+use crate::{impact, pack, pins};
 use crate::schemas::{self, FORMAT_VERSION, SCHEMAS, check_semantics, validate};
 use crate::trace;
 use crate::util::*;
@@ -27,7 +30,8 @@ use indexmap::{IndexMap, IndexSet};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use regex::Regex;
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeSet, HashMap};
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{self, AtomicUsize};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -42,20 +46,23 @@ const IGNORED_DIRS: &[&str] = &[".git", ".hg", ".svn", "node_modules", ".jdc", "
 const MAX_FILES: usize = 20_000;
 /// Larger text files are listed, but not indexed.
 const MAX_INDEX_BYTES: u64 = 2 * 1024 * 1024;
+/// Longer code files are left out of packs and the impact check.
+const MAX_CODE_BYTES: u64 = 400 * 1024;
 /// Old versions kept per file.
 const HISTORY_LIMIT: usize = 40;
 /// How long a file must be quiet before an outside change is read.
 const SETTLE: Duration = Duration::from_millis(150);
 /// How often to look for changes where the system cannot report them.
 const POLL: Duration = Duration::from_secs(2);
-const TEXT_EXT: &[&str] = &[".md", ".markdown", ".txt", ".json", ".yaml", ".yml", ".csv", ".sql", ".mmd", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".css", ".html", ".xml", ".svg", ".php", ".py", ".sh", ".bat", ".toml", ".ini"];
+const TEXT_EXT: &[&str] = &[".md", ".markdown", ".txt", ".json", ".yaml", ".yml", ".csv", ".sql", ".mmd", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".css", ".html", ".xml", ".svg", ".php", ".py", ".sh", ".bat", ".toml", ".ini",
+    ".mts", ".cts", ".cjs", ".vue", ".svelte", ".scss", ".less", ".rs", ".go", ".rb", ".java", ".kt", ".cs", ".swift", ".scala", ".dart", ".c", ".h", ".cc", ".cpp", ".hpp", ".prisma", ".graphql", ".proto", ".ps1"];
 
 macro_rules! re {
     ($name:ident, $pattern:expr) => {
         static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($pattern).unwrap());
     };
 }
-re!(TEXT_NAME, r"(?i)(^|/)(readme|license|agents|claude)(\.[0-9A-Za-z_]+)?$");
+re!(TEXT_NAME, r"(?i)(^|/)(readme|license|agents|claude)(\.[0-9A-Za-z_]+)?$|(^|/)(\.gitignore|dockerfile|makefile)$");
 re!(HEADING, r"(?m)^#\s+([^\r\n\u{2028}\u{2029}]+)");
 re!(MD_EXT, r"(?i)\.(md|markdown)$");
 re!(CODE_BLOCK, r"(?s)```.*?```");
@@ -71,6 +78,7 @@ pub fn item_type_of(rel: &str) -> &'static str {
     match rel {
         "jdc.json" => "workspace",
         "links.json" => "links",
+        _ if rel.strip_prefix("pins/").is_some_and(|name| !name.contains('/') && name.len() > 5 && name.ends_with(".json")) => "pins",
         _ if base.ends_with(".board.json") => "board",
         _ if base.ends_with(".erd.json") => "erd",
         _ if base.ends_with(".md") || base.ends_with(".markdown") => "doc",
@@ -78,7 +86,7 @@ pub fn item_type_of(rel: &str) -> &'static str {
     }
 }
 
-fn is_item(kind: &str) -> bool {
+pub fn is_item(kind: &str) -> bool {
     matches!(kind, "doc" | "board" | "erd")
 }
 
@@ -173,6 +181,8 @@ pub struct Row<'a> {
     mtime: f64,
     errors: &'a [String],
     problem_count: usize,
+    /// The item's pinned code changed since it was last checked.
+    stale: bool,
 }
 
 /// Every folder and file, for the explorer.
@@ -183,32 +193,34 @@ pub struct Tree<'a> {
 }
 
 /// What the index knows about one file.
-struct Entry {
-    path: String,
-    kind_of_file: &'static str,
-    id: Option<String>,
-    title: String,
-    rev: String,
+pub struct Entry {
+    pub path: String,
+    pub kind_of_file: &'static str,
+    pub id: Option<String>,
+    pub title: String,
+    pub rev: String,
     mtime: f64,
     size: u64,
-    kind: Option<String>,
-    status: Option<String>,
-    tags: Vec<Value>,
+    pub kind: Option<String>,
+    pub status: Option<String>,
+    pub tags: Vec<Value>,
     refs: Vec<Ref>,
-    errors: Vec<String>,
+    pub errors: Vec<String>,
     problems: Vec<Value>,
     criteria: (usize, usize),
     /// Path and text in lower case, separated by a line break, for search.
     haystack: String,
     /// Last known content, None for binary and very large files.
-    bytes: Option<Arc<[u8]>>,
+    pub bytes: Option<Arc<[u8]>>,
+    /// See `code::fingerprint`. Worked out when a pin asks for it.
+    pub fingerprint: OnceLock<String>,
 }
 
 impl Entry {
     fn blank(rel: &str) -> Entry {
         Entry {
             path: rel.into(), kind_of_file: item_type_of(rel), id: None, title: base_name(rel).into(), rev: String::new(), mtime: 0.0, size: 0,
-            kind: None, status: None, tags: Vec::new(), refs: Vec::new(), errors: Vec::new(), problems: Vec::new(), criteria: (0, 0), haystack: String::new(), bytes: None,
+            kind: None, status: None, tags: Vec::new(), refs: Vec::new(), errors: Vec::new(), problems: Vec::new(), criteria: (0, 0), haystack: String::new(), bytes: None, fingerprint: OnceLock::new(),
         }
     }
 
@@ -281,6 +293,10 @@ impl Entry {
                 self.title = "Links".into();
                 return String::new();
             }
+            "pins" => {
+                self.title = format!("Pinned code of {}", plain(&data["item"]));
+                return String::new();
+            }
             _ => {}
         }
         self.id = some_text(&data, "id").map(String::from);
@@ -314,7 +330,7 @@ impl Entry {
     }
 
     /// The parsed content of a JSON item, None when it is not valid JSON.
-    fn data(&self) -> Option<Value> {
+    pub fn data(&self) -> Option<Value> {
         if matches!(self.kind_of_file, "doc" | "file") {
             return None;
         }
@@ -322,22 +338,23 @@ impl Entry {
     }
 
     /// What the API tells about an item, without its content.
-    fn public(&self) -> Map<String, Value> {
-        match serde_json::to_value(self.row()) {
+    fn public(&self, stale: &HashSet<String>) -> Map<String, Value> {
+        match serde_json::to_value(self.row(stale)) {
             Ok(Value::Object(map)) => map,
             _ => unreachable!("a struct becomes an object"),
         }
     }
 
-    fn row(&self) -> Row<'_> {
+    /// `stale` holds the ids of all stale items; lists work it out once.
+    fn row(&self, stale: &HashSet<String>) -> Row<'_> {
         Row {
             id: self.id.as_deref(), path: &self.path, kind_of_file: self.kind_of_file, title: &self.title, kind: self.kind.as_deref(), status: self.status.as_deref(), tags: &self.tags,
-            rev: &self.rev, size: self.size, mtime: self.mtime, errors: &self.errors, problem_count: self.problems.len(),
+            rev: &self.rev, size: self.size, mtime: self.mtime, errors: &self.errors, problem_count: self.problems.len(), stale: self.id.as_ref().is_some_and(|id| stale.contains(id)),
         }
     }
 
     /// Key of this item in the graph.
-    fn key(&self) -> String {
+    pub fn key(&self) -> String {
         self.id.clone().unwrap_or_else(|| format!("path:{}", self.path))
     }
 }
@@ -569,7 +586,7 @@ impl Workspace {
         if !start.is_empty() {
             self.dirs.insert(start.into());
         }
-        let on_disk: std::collections::HashSet<&str> = files.iter().map(String::as_str).collect();
+        let on_disk: HashSet<&str> = files.iter().map(String::as_str).collect();
         let removed: Vec<String> = self.index.keys().filter(|p| below(p) && !on_disk.contains(p.as_str())).cloned().collect();
         for p in &removed {
             self.forget(p);
@@ -816,8 +833,13 @@ impl Workspace {
         order.iter().map(|i| &self.index[*i]).collect()
     }
 
+    fn rows(&self, keep: impl Fn(&&Entry) -> bool) -> Vec<Row<'_>> {
+        let stale = pins::stale_ids(self);
+        self.sorted().into_iter().filter(keep).map(|e| e.row(&stale)).collect()
+    }
+
     pub fn tree(&self) -> Tree<'_> {
-        Tree { dirs: &self.dirs, files: self.sorted().into_iter().map(Entry::row).collect() }
+        Tree { dirs: &self.dirs, files: self.rows(|_| true) }
     }
 
     /// Documents, boards and ERDs, filtered by type, status, tag and kind where given.
@@ -830,11 +852,11 @@ impl Workspace {
                 && kind.as_ref().is_none_or(|k| e.kind.as_ref() == Some(k))
                 && tag.as_ref().is_none_or(|t| e.tags.iter().any(|x| x == t))
         };
-        self.sorted().into_iter().filter(keep).map(Entry::row).collect()
+        self.rows(keep)
     }
 
     /// Find an entry by id or by path. `docs\login.md` and `./docs/login.md` work too.
-    fn resolve(&self, id_or_path: &str) -> Result<&Entry> {
+    pub fn resolve(&self, id_or_path: &str) -> Result<&Entry> {
         if id_or_path.is_empty() {
             return Err(invalid("An item id or path is required."));
         }
@@ -1007,7 +1029,7 @@ impl Workspace {
             self.emit_tree();
         }
         let e = self.index.get(&rel).ok_or_else(|| err("NOT_FOUND", format!("\"{rel}\" no longer exists.")))?;
-        let mut out = e.public();
+        let mut out = e.public(&pins::stale_ids(self));
         out.insert("problems".into(), json!(e.problems));
         if let Some(bytes) = &e.bytes {
             let content = String::from_utf8_lossy(bytes);
@@ -1047,8 +1069,9 @@ impl Workspace {
         }
         hits.sort_by_key(|h| std::cmp::Reverse(h.0));
         hits.truncate(limit);
+        let stale = pins::stale_ids(self);
         let shown = hits.into_iter().map(|(score, e)| {
-            let mut out = e.public();
+            let mut out = e.public(&stale);
             out.insert("score".into(), json!(score));
             out.insert("matches".into(), json!(self.matching_lines(e, &terms)));
             Value::Object(out)
@@ -1094,7 +1117,74 @@ impl Workspace {
                 out.push(json!({ "path": "links.json", "id": l["id"], "severity": "warning", "message": message }));
             }
         }
+        out.extend(pins::problems(self));
         json!(out)
+    }
+
+    // ------------------------------------------------- pinned code and packs
+
+    pub fn entries(&self) -> impl Iterator<Item = &Entry> {
+        self.index.values()
+    }
+
+    pub fn entry(&self, rel: &str) -> Option<&Entry> {
+        self.index.get(rel)
+    }
+
+    pub fn by_id(&self, id: &str) -> Option<&Entry> {
+        self.by_id.get(id).and_then(|p| self.index.get(p))
+    }
+
+    /// Find an item by id, path or exact title.
+    pub fn find_item(&self, given: &str) -> Result<&Entry> {
+        let want = given.trim();
+        self.resolve(want).or_else(|e| {
+            let low = want.to_lowercase();
+            let mut same: Vec<&Entry> = self.entries().filter(|e| is_item(e.kind_of_file) && !want.is_empty() && e.title.to_lowercase() == low).collect();
+            same.sort_by(|a, b| a.path.cmp(&b.path));
+            match same[..] {
+                [] => Err(e),
+                [only] => Ok(only),
+                _ => Err(invalid(format!("{} items are called \"{want}\": {}. Use the path or id.", same.len(), same.iter().map(|e| e.path.as_str()).collect::<Vec<_>>().join(", ")))),
+            }
+        })
+    }
+
+    /// Code files that a pack may show, with their text, by path. Leaves out what .gitignore names.
+    pub fn code_files(&self) -> Vec<(&str, Cow<'_, str>)> {
+        let text = |e: &Entry| e.bytes.as_deref().map(|b| String::from_utf8_lossy(b).into_owned());
+        let mut ignored = Ignores::new(self.entries().filter(|e| base_name(&e.path) == ".gitignore").filter_map(|e| Some((e.path.as_str(), text(e)?))));
+        let mut out: Vec<_> = self.entries().filter(|e| e.kind_of_file == "file" && e.size <= MAX_CODE_BYTES && is_code(&e.path) && !ignored.has(&e.path)).filter_map(|e| Some((e.path.as_str(), String::from_utf8_lossy(e.bytes.as_deref()?)))).collect();
+        out.sort_by_key(|(path, _)| *path);
+        out
+    }
+
+    /// Pinned code: of one item, or of every item that has pins (rules in pins.rs).
+    pub fn pins(&self, item: Option<&str>) -> Result<Value> {
+        let Some(item) = item else { return Ok(pins::all_pins(self)) };
+        let e = self.find_item(item)?;
+        if !is_item(e.kind_of_file) {
+            return Err(invalid(format!("\"{}\" is not a document, board or ERD. To see which items a file is pinned to, use the impact check.", e.path)));
+        }
+        Ok(pins::describe_pins(self, &e.key()))
+    }
+
+    pub fn change_pins(&mut self, body: &Value, actor: &str) -> Result<Value> {
+        let (id, change) = pins::change(self, body, actor)?;
+        if let Some((rel, data, rev)) = change {
+            self.write_raw(&rel, &file_json(&data), actor, rev.as_deref())?;
+        }
+        Ok(pins::describe_pins(self, &id))
+    }
+
+    /// One Markdown file for an agent (pack.rs).
+    pub fn pack(&self, item: &str, budget: Option<&str>, mode: &str) -> Result<Value> {
+        pack::build(self, item, budget, mode)
+    }
+
+    /// What a change of an item or file touches (impact.rs).
+    pub fn impact(&self, item: &str) -> Result<Value> {
+        impact::build(self, &self.find_item(item)?.path)
     }
 
     // --------------------------------------------------------------- writes
@@ -1140,7 +1230,7 @@ impl Workspace {
     /// `write_raw` for the API: returns the item's public fields.
     pub fn write_file(&mut self, rel: &str, bytes: &[u8], actor: &str, if_revision: Option<&str>) -> Result<Value> {
         let rel = self.write_raw(rel, bytes, actor, if_revision)?;
-        Ok(self.index.get(&rel).map_or_else(|| json!({ "path": rel }), |e| Value::Object(e.public())))
+        Ok(self.index.get(&rel).map_or_else(|| json!({ "path": rel }), |e| Value::Object(e.public(&pins::stale_ids(self)))))
     }
 
     fn save_history(&self, rel: &str, bytes: &[u8], actor: &str) -> Result<()> {
@@ -1176,7 +1266,7 @@ impl Workspace {
         Ok(())
     }
 
-    fn unique_path(&self, dir: &str, stem: &str, ext: &str) -> String {
+    pub fn unique_path(&self, dir: &str, stem: &str, ext: &str) -> String {
         let name = |n: usize| {
             let number = if n < 2 { String::new() } else { format!("-{n}") };
             if dir.is_empty() { format!("{stem}{number}{ext}") } else { format!("{dir}/{stem}{number}{ext}") }

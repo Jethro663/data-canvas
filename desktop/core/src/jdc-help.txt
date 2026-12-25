@@ -22,6 +22,14 @@ jdc — work with the running J-D-C app (all output is JSON)
                                                items as nodes, links as edges (--focus: only items within N links)
   jdc trace [--format json|md|csv]             traceability report: what implements and tests each requirement, and gaps
                                                (md and csv print text, not JSON)
+  jdc pack <id|path|title> [--mode build|fix|review] [--budget 32k] [--out F]
+                                               one Markdown file with the item, its links and its code, within a token
+                                               budget and without secrets; prints Markdown, or saves it with --out
+  jdc impact <id|path>                         before changing an item or code file: what to read again, what may break,
+                                               which tests to run
+  jdc pin list [--stale]                       code pinned to items, and which items are stale because it changed
+  jdc pin add <item> <file>... | jdc pin remove <item> <file>...
+  jdc pin check <item> [<file>...]             the item still fits its code as it is now (clears the stale mark)
   jdc problems
   jdc file read <path> | jdc file write <path> (--content TEXT | --content-file F) [--if-revision R]
   jdc file move <from> <to> | jdc file mkdir <path>
