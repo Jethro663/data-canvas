@@ -168,6 +168,8 @@ kbd { background: var(--input); border: 1px solid var(--border); border-radius: 
 .dialog { width: min(560px, 94vw); background: var(--widget); border: 1px solid var(--border); box-shadow: 0 8px 32px var(--shadow); border-radius: 6px; padding: 16px; }
 .dialog h2 { margin: 0 0 10px; font-size: 15px; font-weight: 600; color: var(--text-strong); }
 .dialog p { margin: 0 0 8px; }
+.import-sql textarea { height: 34vh; min-height: 120px; resize: vertical; white-space: pre; font-size: 12px; }
+.import-sql .notes { margin: 6px 0 0; padding-left: 18px; max-height: 18vh; overflow: auto; color: var(--muted); font-size: 12px; }
 .dialog .row { display: flex; gap: 8px; margin-top: 14px; justify-content: flex-end; }
 .dialog label { display: block; margin: 8px 0 4px; color: var(--muted); font-size: 12px; }
 .folder-list { border: 1px solid var(--border); height: 260px; overflow: auto; margin-top: 8px; background: var(--bg); }
@@ -325,7 +327,7 @@ kbd { background: var(--input); border: 1px solid var(--border); border-radius: 
 .ent .frow.sel { background: color-mix(in srgb, var(--focus) 20%, transparent); }
 .ent .frow .key { font-size: 9px; font-weight: 700; color: var(--warn); text-align: center; }
 .ent .frow .key.fk { color: var(--info); }
-.ent .frow .ty { color: var(--muted); font-family: monospace; font-size: 11px; }
+.ent .frow .ty { color: var(--muted); font-family: monospace; font-size: 11px; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ent .frow .nm.nn::after { content: '*'; color: var(--err); margin-left: 2px; }
 .ent .frow .nm.uq { text-decoration: underline dotted; }
 .ent .frow .react-flow__handle { width: 7px; height: 7px; }
