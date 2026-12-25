@@ -405,3 +405,19 @@ kbd { background: var(--input); border: 1px solid var(--border); border-radius: 
 .glink:hover, .glink:focus-visible { background: var(--hover); }
 .glink .chip.implicit { border-style: dashed; }
 .gdot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+
+/* ---------- traceability report (editors/TraceView.tsx) ---------- */
+.trace-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.trace-body { flex: 1; overflow: auto; padding: 16px 20px 40px; }
+.trace-body table { border-collapse: collapse; width: 100%; }
+.trace-body th, .trace-body td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; vertical-align: top; min-width: 70px; }
+.trace-body thead th { background: var(--side); font-weight: 600; white-space: nowrap; }
+.trace-body tbody th { min-width: 180px; }
+.trace-req { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; }
+.trace-link { display: block; background: none; border: 0; padding: 0; color: var(--link); text-align: left; cursor: pointer; font-weight: inherit; }
+.trace-link:hover { text-decoration: underline; }
+.trace-body td > * + * { margin-top: 4px; }
+.trace-body h3 { font-weight: 600; font-size: 14px; margin: 24px 0 8px; color: var(--text-strong); }
+.trace-body ul { list-style: none; margin: 0; padding: 0; }
+.trace-body li { display: flex; gap: 8px; flex-wrap: wrap; padding: 3px 0; }
+.trace-body p { max-width: 80ch; }

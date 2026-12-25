@@ -1,11 +1,19 @@
 /**
- * How other parts of the app open the workspace graph view (editors/GraphView.tsx).
- * Kept apart from the component so the shell can import it cheaply.
+ * Tabs that show the whole workspace instead of one file: the graph
+ * (editors/GraphView.tsx) and the traceability report (editors/TraceView.tsx),
+ * and how other parts of the app open them. Kept apart from the components so
+ * the shell can import it cheaply.
  */
 import { pendingAnchor, type Tab } from './state'
 
-/** Virtual tab path for the graph view; it is not a file in the workspace. */
+/** Virtual tab paths; they are not files in the workspace. */
 export const GRAPH_PATH = 'jdc:graph'
+export const TRACE_PATH = 'jdc:traceability'
+/** Tab name and icon of each workspace-wide view, keyed by its path. */
+export const WORKSPACE_VIEWS: Record<string, { name: string; icon: string; color: string }> = {
+  [GRAPH_PATH]: { name: 'Workspace graph', icon: 'graph', color: '#89d185' },
+  [TRACE_PATH]: { name: 'Traceability', icon: 'trace', color: '#e2c08d' },
+}
 export const FOCUS_EVENT = 'jdc:graph-focus'
 
 /**

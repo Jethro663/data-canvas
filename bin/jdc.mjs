@@ -41,6 +41,8 @@ const HELP = `jdc — work with the running J-D-C app (all output is JSON)
   jdc link list | jdc link add <from> <type> <to> [--note N] | jdc link remove <link-id>
   jdc graph [--focus <id|path>] [--depth N] [--no-implicit]
                                                items as nodes, links as edges (--focus: only items within N links)
+  jdc trace [--format json|md|csv]             traceability report: what implements and tests each requirement, and gaps
+                                               (md and csv print text, not JSON)
   jdc problems
   jdc file read <path> | jdc file write <path> (--content TEXT | --content-file F) [--if-revision R]
   jdc file move <from> <to> | jdc file mkdir <path>
@@ -194,6 +196,12 @@ async function main() {
       if (typeof opts.depth === "string") q.set("depth", opts.depth);
       if (opts["no-implicit"]) q.set("implicit", "0");
       return out(await api("GET", `/api/graph${q.size ? `?${q}` : ""}`));
+    }
+    case "trace": {
+      const format = opts.format ?? "json";
+      if (format === "json") return out(await api("GET", "/api/traceability"));
+      process.stdout.write(await api("GET", `/api/traceability?format=${enc(format)}`, undefined, { raw: true }));
+      return;
     }
     case "file":
       if (sub === "read") { if (!rest[0]) fail("INVALID_INPUT", "Usage: jdc file read <path>"); process.stdout.write(await api("GET", `/api/file?path=${enc(rest[0])}`, undefined, { raw: true })); return; }
