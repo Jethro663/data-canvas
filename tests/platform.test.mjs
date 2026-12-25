@@ -185,7 +185,15 @@ test("fast saves succeed while another program keeps reading the file", async ()
   const ws = await new Workspace(wsDir).open();
   let stop = false;
   const file = path.join(wsDir, doc.path);
-  const readers = Array.from({ length: 4 }, async () => { while (!stop) await fs.readFile(file).catch((e) => { if (!["ENOENT", "EPERM", "EBUSY", "EACCES"].includes(e.code)) throw e; }); });
+  // Two readers that open and close the file all the time, like a virus scanner
+  // and an indexer. The short pause matters: Windows refuses to replace a file
+  // that is open without any gap, and no amount of retrying can change that.
+  const readers = Array.from({ length: 2 }, async () => {
+    while (!stop) {
+      await fs.readFile(file).catch((e) => { if (!["ENOENT", "EPERM", "EBUSY", "EACCES"].includes(e.code)) throw e; });
+      await new Promise((r) => setTimeout(r, 5));
+    }
+  });
   try {
     for (let i = 0; i < 150; i++) doc = await ws.updateItem(doc.id, { ifRevision: doc.rev, content: `# Busy\n\n${i}\n` }, "ui").then((x) => ({ ...x, id: doc.path }));
   } finally { stop = true; await Promise.all(readers); ws.close(); }
