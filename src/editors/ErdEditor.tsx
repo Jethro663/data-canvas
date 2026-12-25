@@ -17,7 +17,7 @@
  */
 import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
-  ReactFlow, ReactFlowProvider, Background, Controls, MiniMap, Handle, Position, ConnectionMode, getSmoothStepPath,
+  ReactFlow, ReactFlowProvider, Background, Controls, Handle, Position, ConnectionMode, getSmoothStepPath,
   useNodesState, useReactFlow, type Node, type Edge, type NodeProps, type EdgeProps, type Connection, type NodeChangeset,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
@@ -25,7 +25,7 @@ import { api } from '../api'
 import { useApp, type Tab } from '../state'
 import { useItem } from '../useItem'
 import { CannotEdit, ConflictBanner, DeletedBanner } from './Conflict'
-import { useUndo, useDebounced, exportDiagram, download } from './flowShared'
+import { FIT, Overview, useUndo, useDebounced, exportDiagram, download } from './flowShared'
 import { Icon } from '../icons'
 import { erdToMysql, indexName } from '../../server/erd-sql.mjs'
 import { layoutErd } from './erdLayout.mjs'
@@ -97,7 +97,7 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
     dirtyRef.current = false
     app.setDirty(tab.uid, false)
     // Frame the diagram once, after the first load (later reloads keep the user's viewport).
-    if (!fitted.current) { fitted.current = true; setTimeout(() => rf.fitView({ padding: 0.12, maxZoom: 1.2 }), 80) }
+    if (!fitted.current) { fitted.current = true; setTimeout(() => rf.fitView(FIT), 80) }
   }, [version]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const doSave = useCallback(async () => {
@@ -206,7 +206,7 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
     const positions = layoutErd(entities, rels)
     setNodes((ns) => ns.map((n) => ({ ...n, position: positions.get(n.id) ?? n.position })))
     commit()
-    setTimeout(() => rf.fitView({ duration: 300 }), 50)
+    setTimeout(() => rf.fitView({ ...FIT, duration: 300 }), 50)
   }
 
   /** Add tables read from MySQL code below the ones already here. One step for undo. */
@@ -216,7 +216,7 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
     setImporting(false)
     commit()
     app.toast(`Added ${count(d.entities.length, 'table')}. Undo reverses it.`, 'info')
-    setTimeout(() => rf.fitView({ duration: 300 }), 80)
+    setTimeout(() => rf.fitView({ ...FIT, duration: 300 }), 80)
   }
 
   const sql = () => erdToMysql({ entities }, tab.path)
@@ -312,8 +312,8 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
               proOptions={PRO}
             >
               <Background gap={20} />
-              <Controls />
-              <MiniMap pannable zoomable />
+              <Controls fitViewOptions={FIT} />
+              <Overview />
             </ReactFlow>
           </div>
           <aside className="inspector" aria-label="Inspector">

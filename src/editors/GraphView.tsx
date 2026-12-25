@@ -25,7 +25,7 @@
  */
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
-  ReactFlow, ReactFlowProvider, Background, Controls, MiniMap, Handle, Position, MarkerType, BaseEdge,
+  ReactFlow, ReactFlowProvider, Background, Controls, Handle, Position, MarkerType, BaseEdge,
   useNodesState, useReactFlow, useInternalNode, getStraightPath, type Node, type Edge, type NodeProps, type EdgeProps,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
@@ -161,7 +161,7 @@ function GraphInner({ tab, active }: { tab: Tab; active: boolean }) {
   const fitIfDue = useCallback(() => {
     if (!fitNext.current || !wrapRef.current?.offsetWidth || !rf.getNodes().length) return
     fitNext.current = false
-    rf.fitView({ padding: 0.15, maxZoom: 1.2, duration: 200 })
+    rf.fitView({ ...FIT, duration: 200 })
   }, [rf])
 
   // Lay out (keeping cards that already have a place), then fit the view on the first load or a focus change.
@@ -263,7 +263,7 @@ function GraphInner({ tab, active }: { tab: Tab; active: boolean }) {
         <span className="grow" />
         <input className="input" style={{ width: 160 }} placeholder="Highlight…" aria-label="Highlight items matching" value={query} onChange={(e) => setQuery(e.target.value)} />
         <button className="tb" title="Re-arrange automatically" aria-label="Re-arrange automatically" onClick={relayout}><Icon name="layout" /></button>
-        <button className="tb" title="Fit to view" aria-label="Fit to view" onClick={() => rf.fitView({ padding: 0.15, duration: 200 })}><Icon name="fit" /></button>
+        <button className="tb" title="Fit to view" aria-label="Fit to view" onClick={() => rf.fitView({ ...FIT, duration: 200 })}><Icon name="fit" /></button>
         <select aria-label="Export" value="" onChange={(e) => { if (e.target.value) doExport(e.target.value as 'png' | 'svg') }}>
           <option value="">Export…</option><option value="png">PNG (download)</option><option value="svg">SVG (download)</option>
         </select>
@@ -284,8 +284,8 @@ function GraphInner({ tab, active }: { tab: Tab; active: boolean }) {
             minZoom={0.05} maxZoom={2.5} proOptions={PRO}
           >
             <Background gap={24} />
-            <Controls showInteractive={false} />
-            <MiniMap pannable zoomable nodeColor={(n) => colorOf((n as GNode).data.node)} />
+            <Controls showInteractive={false} fitViewOptions={FIT} />
+            <Overview nodeColor={(n) => colorOf((n as GNode).data.node)} />
           </ReactFlow>
         </div>
         <aside className="inspector" aria-label="Graph details">

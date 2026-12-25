@@ -23,7 +23,7 @@
  */
 import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
-  ReactFlow, ReactFlowProvider, Background, Controls, MiniMap, Handle, Position, NodeResizer, MarkerType, ConnectionMode,
+  ReactFlow, ReactFlowProvider, Background, Controls, Handle, Position, NodeResizer, MarkerType, ConnectionMode,
   useNodesState, useEdgesState, useReactFlow, type Node, type Edge, type NodeProps, type Connection, type NodeChangeset, type EdgeChangeset,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
@@ -31,8 +31,9 @@ import { api } from '../api'
 import { useApp, type Tab } from '../state'
 import { useItem } from '../useItem'
 import { CannotEdit, ConflictBanner, DeletedBanner } from './Conflict'
-import { useUndo, useDebounced, exportDiagram, download } from './flowShared'
+import { FIT, Overview, useUndo, useDebounced, exportDiagram, download } from './flowShared'
 import { Icon } from '../icons'
+import { openSides } from '../export/diagrams.mjs'
 import { BOARD_TEMPLATES } from '../templates'
 import { copySelection, parseClipboard, pasteNodes, payloadBounds, type BoardClipboard } from './boardClipboard.mjs'
 import { letterOf } from '../keys'
@@ -155,7 +156,7 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
     dirtyRef.current = false
     app.setDirty(tab.uid, false)
     // Frame the diagram once, after the first load (later reloads keep the user's viewport).
-    if (!fitted.current) { fitted.current = true; setTimeout(() => rf.fitView({ padding: 0.12, maxZoom: 1.2 }), 80) }
+    if (!fitted.current) { fitted.current = true; setTimeout(() => rf.fitView(FIT), 80) }
   }, [version]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const doSave = useCallback(async () => {
@@ -288,6 +289,12 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
     }
   }, [rf, addNode, app])
 
+  /** A connection without a chosen side is drawn from the side that suits the shapes now. The file stays as it is. */
+  const drawnEdges = useMemo(() => {
+    const at = openSides(nodes.map((n) => ({ id: n.id, kind: n.data.raw.kind, parent: n.parentId, x: n.position.x, y: n.position.y, width: n.width, height: n.height })), edges.map((e) => ({ id: e.id, from: e.source, to: e.target, fromHandle: e.sourceHandle, toHandle: e.targetHandle })))
+    return at.size ? edges.map((e) => { const s = at.get(e.id); return s ? { ...e, sourceHandle: s.from, targetHandle: s.to } : e }) : edges
+  }, [nodes, edges])
+
   const selectedNodes = nodes.filter((n) => sel.nodes.includes(n.id))
   const selectedEdge = edges.find((e) => sel.edges.includes(e.id))
 
@@ -336,7 +343,7 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
     setNodes((cur) => [...cur, ...orderByParent(ns).map((n) => toRFNode(n, ids))])
     setEdges((cur) => [...cur, ...es.map(toRFEdge)])
     commit()
-    setTimeout(() => rf.fitView({ duration: 300 }), 50)
+    setTimeout(() => rf.fitView({ ...FIT, duration: 300 }), 50)
   }
 
   // ---- copy / paste (clipboard events reach this board when focus is inside it)
@@ -511,7 +518,7 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
           <div className="canvas" ref={wrapRef} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' }} onDrop={onDrop}>
             <ReactFlow<RFNode, RFEdge>
               id={flowId}
-              nodes={nodes} edges={edges} nodeTypes={nodeTypes}
+              nodes={nodes} edges={drawnEdges} nodeTypes={nodeTypes}
               onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect}
               onNodeDragStop={onNodeDragStop}
               onSelectionChange={onSelectionChange}
@@ -522,8 +529,8 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
               defaultEdgeOptions={EDGE_DEFAULTS} proOptions={PRO}
             >
               <Background gap={20} />
-              <Controls />
-              <MiniMap pannable zoomable />
+              <Controls fitViewOptions={FIT} />
+              <Overview />
             </ReactFlow>
           </div>
           <aside className="inspector" aria-label="Inspector">

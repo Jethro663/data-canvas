@@ -6,13 +6,31 @@
  * resize end, add, delete, edit in the inspector). Each save sends the
  * revision it started from; a refused save becomes a conflict banner.
  *
+ * Overview: the small map, only while part of the diagram is out of sight.
+ *
  * Export: renders the whole diagram (not just the visible part) to PNG or SVG
  * with html-to-image, then either downloads it or stores it in assets/.
  */
 import { useCallback, useMemo, useRef } from 'react'
 import { toPng, toSvg } from 'html-to-image'
-import { getNodesBounds, getViewportForBounds, type Node } from '@xyflow/react'
+import { getNodesBounds, getViewportForBounds, MiniMap, useStore, type MiniMapProps, type Node, type ReactFlowState } from '@xyflow/react'
 import { api } from '../api'
+
+/** How every canvas frames its diagram. The border is in pixels because lines run up to about 20 pixels outside the shapes. */
+export const FIT = { padding: '44px', maxZoom: 1.2 } as const
+
+const outOfSight = (s: ReactFlowState) => {
+  const [tx, ty, zoom] = s.transform
+  for (const n of s.nodeLookup.values()) {
+    const x = n.internals.positionAbsolute.x * zoom + tx, y = n.internals.positionAbsolute.y * zoom + ty
+    if (x < 0 || y < 0 || x + (n.measured.width ?? 0) * zoom > s.width || y + (n.measured.height ?? 0) * zoom > s.height) return true
+  }
+  return false
+}
+/** The small map covers a corner of the canvas, so show it only when there is more to see than what is in view. */
+export function Overview<T extends Node>(props: MiniMapProps<T>) {
+  return useStore(outOfSight) ? <MiniMap pannable zoomable {...props} /> : null
+}
 
 export function useUndo<T>(limit = 60) {
   const undo = useRef<T[]>([])

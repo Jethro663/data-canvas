@@ -244,9 +244,11 @@ export default function App() {
     }
   }
 
+  // On a phone the side panel covers the editor (index.css), so step aside once something is opened.
   const openPath = useCallback((path: string, opts: { view?: Tab['view']; group?: number; anchor?: string } = {}) => {
     const view = opts.view ?? 'item'
     const key = view === 'history' ? `history:${path}` : path
+    if (matchMedia('(max-width: 700px)').matches) setPanel(null)
     if (opts.anchor) pendingAnchor.set(key, opts.anchor)
     setGroups((gs) => {
       let g = opts.group ?? focused
