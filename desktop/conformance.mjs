@@ -158,6 +158,8 @@ async function readAll() {
 
 /** Pins, packs and the impact check. */
 async function readCode() {
+  await send({ route: "/api/code" });
+  await send({ as: "ui", route: "/api/code" });
   for (const q of ["", "?item=doc-code", "?item=session%20FLOW", "?item=doc-list", "?item=web/src/session.ts", "?item=nope"]) await send({ route: `/api/pins${q}` });
   for (const item of ["doc-code", "doc-list", "board-odd", "erd-odd", "doc-win", "sign-in-system", "web/src/session.ts", "web/src/util/clock.ts", "api/src/db.rs", "py/app/models.py", "go/session/session.go", "java/com/shop/db/UserRepo.java", "web/src/base.css", ".env", "links.json", "", "nope"]) await send({ route: `/api/impact?item=${enc(item)}` });
   for (const q of ["item=doc-code", "item=doc-code&budget=2000", "item=doc-code&budget=6k&mode=fix", "item=doc-code&budget=200K&mode=review", "item=doc-list&mode=review", "item=board-odd", "item=erd-odd&budget=9000", "item=board-bad", "item=doc-win&mode=fix", "item=doc-code&format=md", "item=doc-code&mode=zap", "item=doc-code&budget=12", "item=doc-code&budget=", "item=doc-code&budget=1e4", "item=web/src/session.ts", "item=nope", ""]) await send({ route: `/api/pack?${q}` });
@@ -311,6 +313,18 @@ try {
   await post("/api/review/mode", { enabled: true }, { as: "ui" });
   const wait = (id) => (v) => v.proposal.changes.filter((c) => !id || c.path === id).map((c) => ({ path: c.path, draftRev: c.draftRev, liveRev: c.liveRev, take: c.draftRev ? "draft" : "delete", move: !!c.from }));
   await post("/api/review/submit", { title: "Too early" });
+  // The app's own draft from a code scan: all of it or nothing, and only from the app.
+  const board = (title) => JSON.stringify({ formatVersion: 1, id: "board-scan", type: "board", title, nodes: [], edges: [] });
+  const propose = (body, as = "ui") => post("/api/review/propose", body, { as });
+  await propose({ files: [{ path: "boards/scan.board.json", content: board("Scan") }] }, "agent");
+  for (const files of [[], [{ path: "web/src/x.ts", content: "x" }], [{ path: "docs/list.md", content: "x" }], [{ path: "docs/list.md", content: "x", ifRevision: "0" }], [{ path: "docs/new.md", content: "# New" }, { path: "docs/../../out.md", content: "x" }]]) await propose({ title: "Refused", files });
+  await propose({ title: "Refused", files: [{ path: "boards/scan.board.json", content: board("Scan") }], pins: [{ item: "board-scan", add: ["nope.ts"] }] });
+  await send({ route: "/api/review" });
+  await propose({ title: "Draft from the code", message: "By the scan", files: [{ path: "boards/scan.board.json", content: board("Scan") }], pins: [{ item: "board-scan", add: ["web/src/session.ts"] }] });
+  await propose({ title: "Twice", files: [{ path: "docs/new.md", content: "# New" }] });
+  for (const s of sides) s.saved.scan = (await s.send({ as: "ui", route: "/api/review", save: { scan: wait() } }), s.saved.scan);
+  await send({ as: "ui", route: "/api/review?full=1" });
+  await post("/api/review/decide", { files: "$scan", kept: ["all"], rejected: [] }, { as: "ui" });
   await post("/api/review/decide", { files: [] });
   await post("/api/items", { type: "doc", title: "Held", id: "doc-held", content: "# Held\n" });
   await put("/api/items/doc-heading", { content: "---\nid: doc-heading\n---\nheld [[doc-held]]\n" });

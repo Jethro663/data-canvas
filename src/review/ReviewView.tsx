@@ -93,7 +93,7 @@ export function ReviewView() {
     setBusy(false)
   }
   const apply = async () => {
-    if (!keeping && (await app.ask({ title: `Reject all ${plural(pieces.length, 'change')}?`, message: 'Your files stay as they are. The agent\'s work is dropped and cannot be brought back. To ask for something different, use "Send back" instead.', ok: 'Reject all', danger: true })) === null) return
+    if (!keeping && (await app.ask({ title: `Reject all ${plural(pieces.length, 'change')}?`, message: 'Your files stay as they are. ' + (proposal?.by === 'scan' ? 'The draft is dropped. You can scan again at any time.' : 'The agent\'s work is dropped and cannot be brought back. To ask for something different, use "Send back" instead.'), ok: 'Reject all', danger: true })) === null) return
     // Sentences per file for the timeline. A whole new or deleted file needs none: its title says it.
     const parts = (f: ReviewFile) => (f.mode === 'whole' ? [] : f.pieces.filter((p) => !rejected.has(p.id) && p.slot !== 'move').map(sentence))
     await run(() => api.decideReview({ files: files.map((f) => ({ ...outcome(f, rejected), kept: parts(f) })), ...summary() }), keeping ? `Applied ${plural(keeping, 'change')} and wrote it on the timeline.` : 'Rejected. Nothing was changed.', keeping ? { label: 'Timeline', run: () => app.openPath(TIMELINE_PATH, { view: 'timeline' }) } : undefined)
@@ -112,6 +112,8 @@ export function ReviewView() {
   if (!proposal) return <Nothing info={info} />
 
   const forAgent = `I looked at your proposal${proposal.title ? ` "${proposal.title}"` : ''} in J-D-C and sent it back. Run ${app.status.cli} review to read my notes, correct your draft, then submit it again.`
+  // The code scan cannot read an answer, so there is nobody to send it back to.
+  const scanned = proposal.by === 'scan'
   return (
     <div className="review">
       <div className="rv-head">
@@ -119,10 +121,10 @@ export function ReviewView() {
           <h2>{proposal.title || 'Changes from an agent'}</h2>
           {proposal.message && <p>{proposal.message}</p>}
           {(['why', 'decisions', 'risks'] as const).filter((k) => proposal[k]).map((k) => <p key={k} className="rv-reason"><b>{{ why: 'Why', decisions: 'Decisions', risks: 'Risks' }[k]}:</b> {proposal[k]}</p>)}
-          <p className="muted">{plural(pieces.length, 'change')} in {plural(files.length, 'file')}. Your files stay as they are until you apply.</p>
+          <p className="muted">{plural(pieces.length, 'change')} in {plural(files.length, 'file')}. Your files stay as they are until you apply.{scanned && ' Close this tab to decide later.'}</p>
         </div>
         <div className="rv-actions">
-          <button className="btn secondary" disabled={busy} onClick={() => setReply((r) => (r === null ? '' : null))}>Send back…</button>
+          {!scanned && <button className="btn secondary" disabled={busy} onClick={() => setReply((r) => (r === null ? '' : null))}>Send back…</button>}
           <button className={`btn${keeping ? '' : ' danger'}`} disabled={busy} onClick={apply}>{keeping === pieces.length ? `Apply all ${keeping}` : keeping ? `Apply ${keeping} of ${pieces.length}` : 'Reject all'}</button>
         </div>
       </div>
@@ -138,7 +140,7 @@ export function ReviewView() {
       <div className="rv-body">
         <svg className="rv-defs" aria-hidden="true"><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" /></marker></defs></svg>
         {files.map((f) => (
-          <FileCard key={f.path} file={f} rejected={rejected} focus={focus} notes={notes} pieces={pieces}
+          <FileCard key={f.path} file={f} scanned={scanned} rejected={rejected} focus={focus} notes={notes} pieces={pieces}
             onSelect={select} onChoose={choose} onNote={(id, text) => remember(rejected, { ...notes, [id]: text })} />
         ))}
       </div>
@@ -162,13 +164,13 @@ function Nothing({ info }: { info: ReviewInfo }) {
 }
 
 interface CardProps {
-  file: ReviewFile; pieces: Piece[]; rejected: Set<string>; focus: string | null; notes: Record<string, string>
+  file: ReviewFile; scanned: boolean; pieces: Piece[]; rejected: Set<string>; focus: string | null; notes: Record<string, string>
   onSelect: (id: string, from: 'row' | 'drawing') => void
   onChoose: (list: Piece[], keep: boolean) => void
   onNote: (id: string, text: string) => void
 }
 
-function FileCard({ file, pieces, rejected, focus, notes, onSelect, onChoose, onNote }: CardProps) {
+function FileCard({ file, scanned, pieces, rejected, focus, notes, onSelect, onChoose, onNote }: CardProps) {
   const app = useApp()
   const icon = file.type === 'links' ? { name: 'link', color: 'var(--c-graph)' } : fileIcon(file.path, file.type)
   const kept = file.pieces.filter((p) => !rejected.has(p.id)).length
@@ -203,7 +205,7 @@ function FileCard({ file, pieces, rejected, focus, notes, onSelect, onChoose, on
                 </div>
               </div>
               {p.hunk && <pre className="diff rv-diff">{p.hunk.del.map((s, i) => <span key={`d${i}`} className="del">{`- ${s}\n`}</span>)}{p.hunk.add.map((s, i) => <span key={`a${i}`} className="add">{`+ ${s}\n`}</span>)}</pre>}
-              {no && !p.blocked && <input className="input" aria-label={`Why reject ${p.label}?`} placeholder="Why? The agent reads this. Optional." value={notes[p.id] ?? ''} onClick={(e) => e.stopPropagation()} onChange={(e) => onNote(p.id, e.target.value)} />}
+              {no && !p.blocked && <input className="input" aria-label={`Why reject ${p.label}?`} placeholder={scanned ? 'Why? It goes on the timeline. Optional.' : 'Why? The agent reads this. Optional.'} value={notes[p.id] ?? ''} onClick={(e) => e.stopPropagation()} onChange={(e) => onNote(p.id, e.target.value)} />}
             </div>
           )
         })}

@@ -30,7 +30,7 @@ import path from "node:path";
 import { splitFrontmatter, parseFrontmatter, setFrontmatterKeys } from "./frontmatter.mjs";
 import { SCHEMAS, FORMAT_VERSION, validate, checkSemantics, LINK_TYPES, STATUSES, DOC_KINDS } from "./schemas.mjs";
 import { buildTraceability, countCriteria } from "./traceability.mjs";
-import { isCode, gitignore } from "./code.mjs";
+import { isCode, isTest, gitignore, ImportFinder, linesOf, routesOf } from "./code.mjs";
 import { allPins, changePins, describePins, pinProblems, staleIds } from "./pins.mjs";
 import { buildPack, findItem } from "./pack.mjs";
 import { buildImpact } from "./impact.mjs";
@@ -44,6 +44,10 @@ const MAX_FILES = 20000;
 const MAX_INDEX_BYTES = 2 * 1024 * 1024;
 /** Longer code files are left out of packs and the impact check. */
 const MAX_CODE_BYTES = 400 * 1024;
+/** Text of code sent to the page for one scan. A project with more is read in part, and the page says so. */
+const MAX_SCAN_BYTES = 60 * 1024 * 1024;
+/** Styles and data say nothing about tables, routes or parts, so a scan gets them without their text. */
+const NO_SCAN_TEXT = /\.(css|scss|less|json)$/i, SCAN_ANYWAY = /(^|\/)(package|composer)\.json$/i;
 /** History snapshots kept per file. */
 const HISTORY_LIMIT = 40;
 const TEXT_EXT = new Set([".md", ".markdown", ".txt", ".json", ".yaml", ".yml", ".csv", ".sql", ".mmd", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".css", ".html", ".xml", ".svg", ".php", ".py", ".sh", ".bat", ".toml", ".ini",
@@ -626,6 +630,23 @@ export class Workspace {
     const ignored = gitignore([...this.index.values()].filter((e) => path.posix.basename(e.path) === ".gitignore" && this.cache.has(e.path)).map((e) => [e.path, this.cache.get(e.path).toString("utf8")]));
     return [...this.index.values()].filter((e) => e.type === "file" && e.size <= MAX_CODE_BYTES && isCode(e.path) && this.cache.has(e.path) && !ignored(e.path))
       .map((e) => ({ path: e.path, text: this.cache.get(e.path).toString("utf8") })).sort((a, b) => (a.path < b.path ? -1 : 1));
+  }
+
+  /**
+   * All code, for the scan and the drift check, which run in the page
+   * (src/scan/): { path, lines, test, imports, routes, text }. `text` is null
+   * where it cannot help or the limit is reached; `cut` counts the latter.
+   */
+  codeForScan() {
+    const code = this.codeFiles(), finder = new ImportFinder(code.map((f) => f.path));
+    let left = MAX_SCAN_BYTES, cut = 0;
+    const files = code.map(({ path: rel, text }) => {
+      const useful = !NO_SCAN_TEXT.test(rel) || SCAN_ANYWAY.test(rel), size = this.index.get(rel).size;
+      const fits = useful && size <= left;
+      if (fits) left -= size; else if (useful) cut++;
+      return { path: rel, lines: linesOf(text).length, test: isTest(rel), imports: finder.importsOf(rel, text), routes: routesOf(text), text: fits ? text : null };
+    });
+    return { files, cut, truncated: this.truncated };
   }
 
   /** Pinned code: of one item, or of every item that has pins (rules in pins.mjs). */

@@ -10,6 +10,9 @@ import { useEffect, useState } from 'react'
 import { api, type Impact, type ImpactRow, type Pins } from '../api'
 import { useApp } from '../state'
 import { Icon, fileIcon } from '../icons'
+import { SCAN_PATH } from '../graphNav'
+import { ignoreKey } from '../scan/useScan'
+import '../scan/scan.css'
 
 const PINNABLE = ['doc', 'board', 'erd']
 const STATES = {
@@ -56,6 +59,7 @@ export function CodePanel() {
       <div className="panel-title"><span>Code</span></div>
       <div className="panel-body code-panel" onDragOver={(e) => { if (pinnable) e.preventDefault() }}
         onDrop={(e) => { const from = e.dataTransfer.getData('application/jdc-path'); if (pinnable && from) { e.preventDefault(); change({ add: [from] }) } }}>
+        <ScanLine />
         <div className="pad"><b>{entry!.title}</b>
           {pinnable && <div><button className="btn small" title="One Markdown file with this item, its links and its code, ready to give to an agent" onClick={() => app.makePack(shown)}>Make a pack</button></div>}
         </div>
@@ -115,6 +119,18 @@ function ImpactLists({ impact, listed }: { impact: Impact; listed: Set<string> }
   )
 }
 
+/** The way to the code scan, with what it found last. */
+function ScanLine() {
+  const { scan, openPath } = useApp()
+  const matches = scan.result && Object.values(scan.result.areas).some((a) => a.state === 'compared')
+  return (
+    <button className="scan-open" onClick={() => openPath(SCAN_PATH, { view: 'scan' })}>
+      <Icon name="search" size={18} />
+      <span><b>{scan.count ? `${scan.count} difference${scan.count === 1 ? '' : 's'} with the code` : matches ? 'No differences found' : 'Scan the code'}</b><small className="muted">{scan.count || matches ? 'Open the code scan' : 'Draft a board, ERD and API list from it, or see what no longer matches'}</small></span>
+    </button>
+  )
+}
+
 /** Shown when no item is open: every item that has pins, the stale ones first. */
 function StaleList() {
   const app = useApp()
@@ -125,6 +141,7 @@ function StaleList() {
     <>
       <div className="panel-title"><span>Code</span></div>
       <div className="panel-body code-panel">
+        <ScanLine />
         <div className="empty">Open a document, board, ERD or code file to see which code belongs to it and what a change would touch.</div>
         {rows.length > 0 && <div className="section-head">Items with pinned code ({rows.length})</div>}
         {rows.map((p) => (
@@ -144,13 +161,15 @@ export function StaleBanner({ path, onShow }: { path: string; onShow: () => void
   const names = (state: string) => (pins?.files ?? []).filter((f) => f.state === state).map((f) => f.path.split('/').pop())
   const changed = names('changed'), missing = names('missing')
   if (!changed.length && !missing.length) return null
+  // The scan can answer part of the question, for the items it compares.
+  const rows = app.scan.result?.rows.filter((r) => r.item?.path === path && !app.scan.ignored.has(ignoreKey(r))).length ?? 0
   const say = (list: (string | undefined)[], verb: string) => (list.length ? `${list.slice(0, 3).join(', ')}${list.length > 3 ? ` and ${list.length - 3} more` : ''} ${verb}` : '')
   return (
     <div className="banner warn">
       <Icon name="code" size={18} />
-      <span className="grow">{[say(changed, 'changed'), say(missing, missing.length > 1 ? 'are missing' : 'is missing')].filter(Boolean).join('; ')} since this was last checked. Does it still fit?</span>
-      <button className="btn secondary small" onClick={onShow}>Show</button>
-      {!missing.length && <button className="btn small" title="Mark this item as checked against its code as it is now" onClick={() => api.changePins({ item: path, check: true }).then((p) => { setPins(p); app.toast('Marked as checked.') }).catch((e) => app.toast((e as Error).message, 'error'))}>Still right</button>}
+      <span className="grow">{[say(changed, 'changed'), say(missing, missing.length > 1 ? 'are missing' : 'is missing')].filter(Boolean).join('; ')} since this was last checked. {rows ? `The code scan found ${rows} difference${rows > 1 ? 's' : ''}.` : 'Does it still fit?'}</span>
+      <button className="btn secondary small" onClick={rows ? () => app.openPath(SCAN_PATH, { view: 'scan' }) : onShow}>Show</button>
+      {!missing.length && !rows && <button className="btn small" title="Mark this item as checked against its code as it is now" onClick={() => api.changePins({ item: path, check: true }).then((p) => { setPins(p); app.toast('Marked as checked.') }).catch((e) => app.toast((e as Error).message, 'error'))}>Still right</button>}
     </div>
   )
 }
