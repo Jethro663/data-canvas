@@ -222,7 +222,7 @@ Settings you might change: default port (`--port` or `JDC_PORT`), where the runt
 ```
   ┌──────────────────────────────────────────────────────────────┐
   │ 1. Your files are yours. Plain text, readable in 100 years.  │
-  │ 2. Deleting is not losing. History keeps 40 versions a file. │
+  │ 2. Deleting is not losing. History keeps 100 a file.         │
   │ 3. Agents ask with a revision, or they do not write at all.  │
   │ 4. Localhost only. The network is not invited.               │
   │ 5. Simple beats clever. Every time.                          │
