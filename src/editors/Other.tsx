@@ -8,7 +8,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, fileUrl } from '../api'
 import { useApp, type Tab } from '../state'
-import { useItem, lineDiff } from '../useItem'
+import { useItem } from '../useItem'
+import { lineDiff } from '../lineDiff.mjs'
 import { Code } from './Code'
 import { ConflictBanner, DeletedBanner } from './Conflict'
 
@@ -73,7 +74,7 @@ export function HistoryView({ tab }: { tab: Tab; active: boolean }) {
   useEffect(() => { load() }, [load])
   useEffect(() => { if (chosen) api.historyVersion(tab.path, chosen).then((v) => setContent(v.content)).catch(() => setContent('')) }, [chosen, tab.path])
 
-  const who = (w: string) => (w === 'agent' ? 'an agent (jdc CLI)' : w === 'outside' ? 'an outside edit' : 'the app')
+  const who = (w: string) => (w === 'agent' ? 'an agent (jdc CLI)' : w === 'outside' ? 'an outside edit' : w === 'review' ? 'an agent\'s change you kept' : 'the app')
   return (
     <div className="history">
       <div className="versions">

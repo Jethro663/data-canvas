@@ -147,7 +147,8 @@ fn run(args: Vec<String>) -> Result<Output> {
     let mut args = args.into_iter().peekable();
     while let Some(a) = args.next() {
         match a.strip_prefix("--") {
-            Some(name) => drop(opts.0.insert(name.into(), args.next_if(|n| !n.starts_with("--")))),
+            // A document that starts with "---" (frontmatter) is a value, not an option.
+            Some(name) => drop(opts.0.insert(name.into(), args.next_if(|n| !n.starts_with("--") || n.starts_with("---")))),
             None => words.push(a),
         }
     }

@@ -67,7 +67,8 @@ function parseArgs(argv) {
     if (a.startsWith("--")) {
       const key = a.slice(2);
       const next = argv[i + 1];
-      if (next === undefined || (next.startsWith("--") && next !== "-")) opts[key] = true;
+      // A document that starts with "---" (frontmatter) is a value, not an option.
+      if (next === undefined || /^--(?!-)/.test(next)) opts[key] = true;
       else { opts[key] = next; i++; }
     } else pos.push(a);
   }

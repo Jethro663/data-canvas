@@ -91,7 +91,7 @@ kbd { background: var(--soft); border-radius: 8px; padding: 2px 7px; font-size: 
 
 /* The views, as a dock that floats over the middle of the footer. The footer
  * leaves --dock-w free for it, so keep the two in step when adding a button. */
-.app { --dock-w: 460px; }
+.app { --dock-w: 508px; }
 .activitybar { position: fixed; bottom: 11px; left: 50%; transform: translateX(-50%); z-index: 20; display: flex; gap: 4px; padding: 5px 9px; background: var(--dock); border-radius: 99px; }
 .activitybar button { width: 44px; height: 40px; border: 0; border-radius: 99px; background: none; color: var(--dock-text); cursor: pointer; position: relative; display: grid; place-items: center; }
 .activitybar button:not(.on):hover { background: rgba(255,255,255,.16); color: #fff; }
@@ -172,7 +172,7 @@ kbd { background: var(--soft); border-radius: 8px; padding: 2px 7px; font-size: 
 @media (max-width: 1400px) { .statusbar .rev { display: none; } }
 @media (max-width: 1160px) { .statusbar .type { display: none; } }
 @media (max-width: 860px) {
-  .app { --dock-w: 380px; }
+  .app { --dock-w: 420px; }
   .activitybar { gap: 0; padding: 5px 7px; } .activitybar button { width: 40px; }
   .titlebar { gap: 6px; padding: 0 12px; } .titlebar .menu button { padding: 8px 9px; }
   .main { padding: 0 10px; gap: 10px; }

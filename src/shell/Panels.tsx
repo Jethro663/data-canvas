@@ -329,7 +329,7 @@ export function AgentsPanel() {
   // A workspace made elsewhere (such as the bundled sample) may have no AGENTS.md; do not send the agent to a missing file.
   const hasGuide = app.entries.has('AGENTS.md')
   const readGuide = hasGuide ? `Read ${root}${app.status.platform === 'win32' ? '\\' : '/'}AGENTS.md first. ` : ''
-  const prompt = `This folder is a J-D-C design workspace: ${root}\n${readGuide}While the J-D-C app is running, use the CLI ${cli} (run: ${cli} help${app.status.platform === 'win32' && cli.startsWith('"') ? '; in PowerShell put & before it, in Git Bash leave out .cmd' : ''}); it validates changes and the app shows them live. Always pass --if-revision with the rev you read.`
+  const prompt = `This folder is a J-D-C design workspace: ${root}\n${readGuide}While the J-D-C app is running, use the CLI ${cli} (run: ${cli} help${app.status.platform === 'win32' && cli.startsWith('"') ? '; in PowerShell put & before it, in Git Bash leave out .cmd' : ''}); it validates changes and the app shows them live${app.status.agentReview ? ', and I review them before they count. When you are done, run: review submit --title "..." --wait' : ''}. Always pass --if-revision with the rev you read.`
   const copy = (t: string) => { navigator.clipboard?.writeText(t).then(() => app.toast('Copied.', 'info')).catch(() => {}) }
   return (
     <>
@@ -339,6 +339,8 @@ export function AgentsPanel() {
           <button className={`switch${app.status.agentAccess ? ' on' : ''}`} onClick={() => api.setAccess(!app.status.agentAccess).then(() => app.refresh())} role="switch" aria-checked={app.status.agentAccess}><span className="track" />Agent access {app.status.agentAccess ? 'on' : 'off'}</button>
         </div>
         <div className="pad small muted">Coding agents on this computer (Claude Code, Codex, scripts) can read, search and change this workspace through the <code>jdc</code> CLI while the app runs. Turning access off blocks the CLI; direct file edits are still picked up live.</div>
+        <div className="pad"><button className={`switch${app.status.agentReview ? ' on' : ''}`} onClick={() => api.setReview(!app.status.agentReview).then(() => app.refresh())} role="switch" aria-checked={app.status.agentReview}><span className="track" />Review changes first</button></div>
+        <div className="pad small muted">{app.status.agentReview ? 'Changes made with jdc wait in the Review tab until you keep them. An agent that edits the files directly goes around this.' : 'Agents change your files at once. Every earlier version is in History.'}</div>
         <div className="section-head">Give this to an agent</div>
         <div className="copybox mono" onClick={() => copy(prompt)} title="Click to copy">{prompt}</div>
         <div className="section-head">CLI</div>
@@ -351,7 +353,7 @@ export function AgentsPanel() {
           {!log.length && <div className="muted">No changes yet in this session.</div>}
           {log.map((e, i) => (
             <div key={i} onClick={() => e.path && app.entries.has(e.path) && app.openPath(e.path)} title={e.path}>
-              <span className={`who ${e.actor ?? 'app'}`}>{e.actor === 'outside' ? 'file edit' : e.actor === 'ui' ? 'you' : e.actor ?? 'app'}</span>
+              <span className={`who ${e.actor === 'review' ? 'agent' : e.actor ?? 'app'}`}>{e.actor === 'review' ? 'agent, kept by you' : e.actor === 'outside' ? 'file edit' : e.actor === 'ui' ? 'you' : e.actor ?? 'app'}</span>
               {e.type === 'removed' ? 'deleted ' : e.type === 'moved' ? 'moved ' : ''}{e.path ?? `${e.from} → ${e.to}`}
               <time>{e.at ? new Date(e.at).toLocaleTimeString() : ''}</time>
             </div>
@@ -376,7 +378,7 @@ export function TrashPanel() {
         {!items.length && <div className="empty">Trash is empty.</div>}
         {items.map((t) => (
           <div key={t.name} className="tree-row" style={{ paddingLeft: 12, height: 'auto', padding: '4px 8px 4px 12px' }}>
-            <span className="name" title={t.name}>{t.originalPath}<div className="muted small">{new Date(t.deletedAt).toLocaleString()} · by {t.actor === 'agent' ? 'agent' : t.actor === 'ui' ? 'you' : t.actor}</div></span>
+            <span className="name" title={t.name}>{t.originalPath}<div className="muted small">{new Date(t.deletedAt).toLocaleString()} · by {t.actor === 'agent' ? 'agent' : t.actor === 'ui' ? 'you' : t.actor === 'review' ? 'agent, kept by you' : t.actor}</div></span>
             <button className="btn secondary small" onClick={() => api.restoreTrash(t.name).then((r: any) => { load(); app.toast(`Restored ${r.restored}`, 'info') }).catch((e) => app.toast(e.message, 'error'))}>Restore</button>
           </div>
         ))}
