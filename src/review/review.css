@@ -3,9 +3,10 @@
 .review .grow { flex: 1; min-width: 0; }
 .review h2, .review h3 { margin: 0; color: var(--text-strong); font-weight: 900; overflow-wrap: anywhere; }
 .rv-head { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: flex-start; padding: 12px 22px 10px; flex-shrink: 0; }
-.rv-head > .grow { flex-basis: 300px; }
+.rv-head > .grow { flex-basis: 300px; max-height: 38vh; overflow: auto; }
 .rv-head h2 { font-size: 22px; }
 .rv-head p { margin: 3px 0 0; max-width: 75ch; }
+.rv-head .rv-reason { white-space: pre-line; }
 .rv-actions { display: flex; gap: 8px; align-items: center; }
 .rv-reply { margin: 0 14px 10px; padding: 14px; background: var(--soft); border-radius: 20px; display: grid; gap: 8px; flex-shrink: 0; }
 .rv-reply label { font-weight: 800; color: var(--text-strong); }

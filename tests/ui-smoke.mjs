@@ -145,7 +145,7 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     const add = (label) => ({ op: "add", collection: "nodes", value: { kind: "queue", label, x: 300, y: 460 } });
     const sample = jdc("item", "get", "boards/sign-in-system.board.json");
     jdc("item", "patch", sample.id, "--ops", JSON.stringify([add(`Kept ${name}`), add(`Dropped ${name}`)]));
-    jdc("review", "submit", "--title", `Queues ${name}`);
+    jdc("review", "submit", "--title", `Queues ${name}`, "--why", `Because ${name}`);
     if ((await board()).includes(`Kept ${name}`)) throw new Error("The change was written before the review");
     await page.locator(".activitybar").getByRole("button", { name: /Review agent changes/ }).click();
     await page.getByRole("heading", { name: `Queues ${name}` }).waitFor();
@@ -154,6 +154,21 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await page.getByRole("button", { name: "Apply 1 of 2" }).click();
     await until(async () => (await board()).includes(`Kept ${name}`), "the kept shape on disk");
     if ((await board()).includes(`Dropped ${name}`)) throw new Error("A rejected shape was written");
+  });
+  await step(`[${name}] writes the kept change on the timeline, and a note of the person`, async () => {
+    await page.locator(".activitybar").getByRole("button", { name: "Timeline" }).click();
+    const card = page.getByRole("article", { name: `Queues ${name}` });
+    await card.getByText(`Because ${name}`).waitFor();
+    await card.getByText("What changed: 1 item").click();
+    await card.getByText(`Kept ${name}`).waitFor();
+    await shot("timeline");
+    await openFile("Sign-in requirement");
+    await page.getByRole("button", { name: "Note this" }).click();
+    await page.getByLabel("Title", { exact: true }).fill(`Noted ${name}`);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("article", { name: `Noted ${name}` }).getByRole("button", { name: "Sign-in requirement" }).waitFor();
+    const files = await fs.readdir(path.join(ws, "timeline"));
+    if (!files.some((f) => f.endsWith(`-noted-${name}.md`))) throw new Error(`No file for the note: ${files}`);
   });
   await step(`[${name}] makes a new document with Option+N as a Mac sends it`, async () => {
     await macOption("KeyN", "Dead");

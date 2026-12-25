@@ -27,7 +27,13 @@ People edit it in the J-D-C app; coding agents may read and change it too.
 | \`models/*.erd.json\` | ERDs: \`entities\` (id, name, fields[], x, y) with fields (id, name, type, pk, nullable, unique, default, references{entity, field}), optional \`indexes\` (id, name?, fields[] = field ids in column order, unique?, type? "fulltext") and \`relationships\` (from/to: entity, field?, cardinality one|many, optional). |
 | \`links.json\` | Typed links between item ids: requires, depends_on, implements, documents, tests, uses, references, decided_by, related_to. |
 | \`assets/\` | Images used by documents. |
+| \`timeline/\` | What changed and why, one Markdown file per entry, written by the app. Read it; do not edit it. |
 | \`.jdc/\` | App data: history/ (previous versions), trash/ (deleted files). Do not edit. |
+
+## Before you start
+
+Run \`timeline --limit 5\` to see what changed lately, why, and what the person
+did not want. \`timeline --item <id>\` shows the same for one item.
 
 ## How to make changes
 
@@ -51,7 +57,8 @@ ${cliCommand} graph --focus <id> --depth 2                                     #
 ${cliCommand} trace                                                        # requirements with no implements/tests link, and other gaps (--format md|csv)
 ${cliCommand} problems
 ${cliCommand} schema get board
-${cliCommand} review submit --title "Add password reset" --wait           # tell the person your held changes are ready
+${cliCommand} review submit --title "Add password reset" --why "..." --wait   # tell the person your held changes are ready
+${cliCommand} timeline --limit 5                                          # what changed lately, and why
 \`\`\`
 ${windows}
 Patch ops for boards and ERDs: \`set\` {key, value}; \`add\` {collection, value};
@@ -70,13 +77,19 @@ The person can ask to review agent changes first; \`jdc status\` then shows
 them to you, but the real files stay as they are until the person keeps them.
 
 1. Make all changes that belong together with \`jdc\`, then run
-   \`review submit --title "..." --message "..." --wait\`. It returns when the person
-   has decided, or after 110 seconds; \`review --wait\` waits again.
+   \`review submit --title "..." --message "..." --why "..." --decisions "..." --risks "..." --wait\`.
+   It returns when the person has decided, or after 110 seconds; \`review --wait\` waits again.
+   The app lists what changed by itself. You write what it cannot know, in plain
+   sentences: \`--message\` a short summary, \`--why\` the reason, \`--decisions\` what you
+   chose over what, \`--risks\` what could break or is still open (one per line).
+   What the person keeps becomes an entry on the timeline with these words in it.
 2. \`decision.action\` is \`finished\`: \`kept\` is now in the workspace, \`rejected\` is not.
    Do not propose rejected changes again unless the person asks.
 3. \`sent_back\`: nothing was written and the draft is still yours. Read \`note\` and the
    notes under \`rejected\`, correct the draft and submit again.
-4. While review is on, do not edit the files directly: that goes around the review.
+4. While review is off, write the entry yourself when a piece of work is done:
+   \`timeline add --title "..." --why "..." --items <id>,<id>\`.
+5. While review is on, do not edit the files directly: that goes around the review.
 
 ## Rules
 

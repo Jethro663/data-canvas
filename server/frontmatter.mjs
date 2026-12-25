@@ -28,6 +28,8 @@ export function splitFrontmatter(text) {
 
 function unquote(v) {
   const s = v.trim();
+  // Written by yamlScalar below, so \" and \\ inside must become " and \ again.
+  if (s.length > 1 && s.startsWith('"') && s.endsWith('"')) { try { return JSON.parse(s); } catch { /* not escaped as JSON; take it as it is */ } }
   if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) return s.slice(1, -1);
   return s;
 }
@@ -55,7 +57,7 @@ export function parseFrontmatter(fm) {
   return out;
 }
 
-function yamlScalar(v) {
+export function yamlScalar(v) {
   const s = String(v);
   return /^[\w][\w .\-/]*$/.test(s) && !/^(true|false|null|yes|no|~)$/i.test(s) && !/^\d/.test(s) ? s : JSON.stringify(s);
 }
