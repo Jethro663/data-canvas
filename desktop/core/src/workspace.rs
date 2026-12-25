@@ -31,7 +31,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{self, AtomicUsize};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
@@ -153,6 +153,33 @@ fn markdown_refs(body: &str, from: &str) -> Vec<Ref> {
     let files = FILE_LINK.captures_iter(body).filter(|m| !is_url(&m[1])).map(|m| Ref { is_id: false, target: resolve_link(from, &decode(&m[1])), from_card: false });
     let ids = ID_LINK.captures_iter(body).map(|m| Ref { is_id: true, target: m[1].to_string(), from_card: false });
     files.chain(ids).collect()
+}
+
+/// What the API shows of a file in lists. Written to JSON straight from the
+/// index: the UI asks for the whole list after every change, so it must be quick.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Row<'a> {
+    id: Option<&'a str>,
+    path: &'a str,
+    #[serde(rename = "type")]
+    kind_of_file: &'a str,
+    title: &'a str,
+    kind: Option<&'a str>,
+    status: Option<&'a str>,
+    tags: &'a [Value],
+    rev: &'a str,
+    size: u64,
+    mtime: f64,
+    errors: &'a [String],
+    problem_count: usize,
+}
+
+/// Every folder and file, for the explorer.
+#[derive(serde::Serialize)]
+pub struct Tree<'a> {
+    dirs: &'a BTreeSet<String>,
+    files: Vec<Row<'a>>,
 }
 
 /// What the index knows about one file.
@@ -296,12 +323,17 @@ impl Entry {
 
     /// What the API tells about an item, without its content.
     fn public(&self) -> Map<String, Value> {
-        let v = json!({
-            "id": self.id, "path": self.path, "type": self.kind_of_file, "title": self.title, "kind": self.kind, "status": self.status, "tags": self.tags,
-            "rev": self.rev, "size": self.size, "mtime": self.mtime, "errors": self.errors, "problemCount": self.problems.len(),
-        });
-        let Value::Object(map) = v else { unreachable!() };
-        map
+        match serde_json::to_value(self.row()) {
+            Ok(Value::Object(map)) => map,
+            _ => unreachable!("a struct becomes an object"),
+        }
+    }
+
+    fn row(&self) -> Row<'_> {
+        Row {
+            id: self.id.as_deref(), path: &self.path, kind_of_file: self.kind_of_file, title: &self.title, kind: self.kind.as_deref(), status: self.status.as_deref(), tags: &self.tags,
+            rev: &self.rev, size: self.size, mtime: self.mtime, errors: &self.errors, problem_count: self.problems.len(),
+        }
     }
 
     /// Key of this item in the graph.
@@ -401,6 +433,9 @@ enum Signal {
 pub struct Workspace {
     root: PathBuf,
     index: IndexMap<String, Entry>,
+    /// Positions in `index` sorted by path. Sorting as people expect is slow,
+    /// so it is done once, and again only after files came or went.
+    order: OnceLock<Vec<usize>>,
     by_id: HashMap<String, String>,
     dirs: BTreeSet<String>,
     links: Vec<Value>,
@@ -418,7 +453,7 @@ impl Workspace {
         if !root.is_dir() {
             return Err(err("NOT_FOUND", format!("Folder not found: {}", root.display())));
         }
-        let mut ws = Workspace { root, index: IndexMap::new(), by_id: HashMap::new(), dirs: BTreeSet::new(), links: Vec::new(), truncated: false, emit, watcher: None, watch_error: None };
+        let mut ws = Workspace { root, index: IndexMap::new(), order: OnceLock::new(), by_id: HashMap::new(), dirs: BTreeSet::new(), links: Vec::new(), truncated: false, emit, watcher: None, watch_error: None };
         ws.refresh("");
         Ok(ws)
     }
@@ -677,6 +712,7 @@ impl Workspace {
     // ---------------------------------------------------------------- index
 
     fn forget(&mut self, rel: &str) {
+        self.order = OnceLock::new();
         if let Some(e) = self.index.shift_remove(rel)
             && let Some(id) = &e.id
             && self.by_id.get(id).is_some_and(|p| p == rel)
@@ -705,7 +741,9 @@ impl Workspace {
         if rel == "links.json" {
             self.links = e.data().map(|d| list(&d, "links").to_vec()).unwrap_or_default();
         }
-        self.index.insert(rel, e);
+        if self.index.insert(rel, e).is_none() {
+            self.order = OnceLock::new();
+        }
     }
 
     fn add_parents(&mut self, rel: &str) {
@@ -732,17 +770,20 @@ impl Workspace {
     }
 
     fn sorted(&self) -> Vec<&Entry> {
-        let mut all: Vec<&Entry> = self.index.values().collect();
-        all.sort_by(|a, b| compare(&a.path, &b.path));
-        all
+        let order = self.order.get_or_init(|| {
+            let mut all: Vec<usize> = (0..self.index.len()).collect();
+            all.sort_by(|a, b| compare(&self.index[*a].path, &self.index[*b].path));
+            all
+        });
+        order.iter().map(|i| &self.index[*i]).collect()
     }
 
-    pub fn tree(&self) -> Value {
-        json!({ "dirs": self.dirs, "files": self.sorted().iter().map(|e| Value::Object(e.public())).collect::<Vec<_>>() })
+    pub fn tree(&self) -> Tree<'_> {
+        Tree { dirs: &self.dirs, files: self.sorted().into_iter().map(Entry::row).collect() }
     }
 
     /// Documents, boards and ERDs, filtered by type, status, tag and kind where given.
-    pub fn list_items(&self, want: impl Fn(&str) -> Option<String>) -> Value {
+    pub fn list_items(&self, want: impl Fn(&str) -> Option<String>) -> Vec<Row<'_>> {
         let (kind_of_file, status, tag, kind) = (want("type"), want("status"), want("tag"), want("kind"));
         let keep = |e: &&Entry| {
             is_item(e.kind_of_file)
@@ -751,7 +792,7 @@ impl Workspace {
                 && kind.as_ref().is_none_or(|k| e.kind.as_ref() == Some(k))
                 && tag.as_ref().is_none_or(|t| e.tags.iter().any(|x| x == t))
         };
-        self.sorted().into_iter().filter(keep).map(|e| Value::Object(e.public())).collect()
+        self.sorted().into_iter().filter(keep).map(Entry::row).collect()
     }
 
     /// Find an entry by id or by path. `docs\login.md` and `./docs/login.md` work too.

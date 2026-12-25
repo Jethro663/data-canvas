@@ -374,7 +374,7 @@ impl Service {
         match (call.method.as_str(), call.path.as_str()) {
             ("GET", "/api/workspace") => {
                 let mut v = ws.summary();
-                v["tree"] = ws.tree();
+                v["tree"] = json!(ws.tree());
                 return ok(&v);
             }
             ("POST", "/api/workspace/init") => {
@@ -536,12 +536,12 @@ fn respond(status: u16, content_type: &'static str, body: impl Into<Body>) -> Re
     res
 }
 
-fn json_response(status: u16, v: &Value) -> Response {
-    respond(status, "application/json; charset=utf-8", v.to_string())
+fn json_response(status: u16, v: &impl serde::Serialize) -> Response {
+    respond(status, "application/json; charset=utf-8", serde_json::to_string(v).expect("answers have only text keys"))
 }
 
 #[allow(clippy::unnecessary_wraps)] // so handlers can end with `ok(...)`
-fn ok(v: &Value) -> Result<Response> {
+fn ok(v: &impl serde::Serialize) -> Result<Response> {
     Ok(json_response(200, v))
 }
 

@@ -67,7 +67,8 @@ if (platform === "linux") {
   if (windows) env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9339";
   child = spawn(exe, [workspace], { env, stdio: "inherit" });
 }
-if (windows) {
+/** Windows: attach to WebView2's debugging port. */
+async function attach() {
   const target = await until("the window", async () => (await (await fetch("http://127.0.0.1:9339/json/list")).json()).find((t) => t.type === "page" && t.url.startsWith("http://127.0.0.1")));
   const socket = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
@@ -105,6 +106,10 @@ function connections(pid) {
   const hex = (h) => (h.length === 8 ? h.match(/../g).reverse().map((x) => parseInt(x, 16)).join(".") : h === "0".repeat(32) ? "::" : h === `${"0".repeat(24)}01000000` ? "::1" : h);
   return ["tcp", "tcp6", "udp", "udp6"].flatMap((f) => { try { return readFileSync(`/proc/net/${f}`, "utf8").trim().split("\n").slice(1).map((l) => l.trim().split(/\s+/)).filter((l) => sockets.has(l[9])).map((l) => hex(l[2].split(":")[0])); } catch { return []; } });
 }
+function captureScreen(file) {
+  if (platform === "darwin") execFileSync("screencapture", ["-x", file]);
+  if (windows) execFileSync("powershell.exe", ["-NoProfile", "-Command", `Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $b.Width, $b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save('${path.resolve(file)}')`]);
+}
 const local = (a) => /^\[?(127\.|::1|::ffff:127\.|0\.0\.0\.0|::\]?$)/.test(a);
 
 let pid;
@@ -114,6 +119,7 @@ try {
   assert.equal(path.resolve(status.workspace.root), workspace);
   assert(status.cli.includes("data") && status.cli.includes("jdc"), `the app must advertise the jdc command it installed, not ${status.cli}`);
   step("jdc works without Node.js and names the open workspace");
+  if (windows) await attach();
 
   if (page) {
     await until("the file explorer", () => page.evaluate("document.querySelector('.sidebar')?.innerText.includes('docs')"));
@@ -180,7 +186,7 @@ try {
   assert.deepEqual(outside, [], "the app is connected to another computer");
   step("no connections beyond this computer");
 
-  if (!page && screenshot) execFileSync("screencapture", ["-x", screenshot]);
+  if (!page && screenshot) captureScreen(screenshot);
 
   // Close the window the way its X button does.
   const close = () => {
@@ -210,6 +216,10 @@ try {
   const state = JSON.parse(readFileSync(path.join(data, "state.json"), "utf8"));
   assert(state.recent.map((r) => path.resolve(r)).includes(workspace));
   step("quits cleanly and remembers the workspace");
+} catch (e) {
+  // A picture of the whole screen shows what the app looked like when it failed.
+  try { if (screenshot && !existsSync(screenshot)) captureScreen(screenshot); } catch { /* the failure below matters more */ }
+  throw e;
 } finally {
   try { if (pid) process.kill(pid); } catch { /* it has stopped */ }
   child.kill();
