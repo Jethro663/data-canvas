@@ -24,6 +24,7 @@ use crate::code::{Ignores, ImportFinder, is_code, is_test, lines_of, routes_of};
 use crate::frontmatter;
 use crate::{impact, pack, pins};
 use crate::schemas::{self, FORMAT_VERSION, SCHEMAS, check_semantics, validate};
+use crate::timeline::{is_entry_path, parse_entry, refuse_entry};
 use crate::trace;
 use crate::util::*;
 use indexmap::{IndexMap, IndexSet};
@@ -86,6 +87,7 @@ pub fn item_type_of(rel: &str) -> &'static str {
         _ if rel.strip_prefix("pins/").is_some_and(|name| !name.contains('/') && name.len() > 5 && name.ends_with(".json")) => "pins",
         _ if base.ends_with(".board.json") => "board",
         _ if base.ends_with(".erd.json") => "erd",
+        _ if is_entry_path(rel) => "timeline",
         _ if base.ends_with(".md") || base.ends_with(".markdown") => "doc",
         _ => "file",
     }
@@ -255,6 +257,16 @@ impl Entry {
     fn describe(&mut self, text: &str) -> String {
         match self.kind_of_file {
             "file" => return if text.len() < 200_000 { text.to_string() } else { String::new() },
+            "timeline" => {
+                // No refs: an entry tells what was true then. It must not keep an item from being deleted.
+                let (fm, body) = frontmatter::split(text);
+                let meta = Value::Object(frontmatter::parse(fm));
+                self.id = some_text(&meta, "id").map(String::from);
+                if let Some(title) = meta.get("title").map(plain).filter(|t| !t.is_empty()) {
+                    self.title = title;
+                }
+                return format!("{}\n{}", self.title, markdown_text(body));
+            }
             "doc" => {
                 let (fm, body) = frontmatter::split(text);
                 let meta = frontmatter::parse(fm);
@@ -336,7 +348,7 @@ impl Entry {
 
     /// The parsed content of a JSON item, None when it is not valid JSON.
     pub fn data(&self) -> Option<Value> {
-        if matches!(self.kind_of_file, "doc" | "file") {
+        if matches!(self.kind_of_file, "doc" | "file" | "timeline") {
             return None;
         }
         serde_json::from_str(strip_bom(&String::from_utf8_lossy(self.bytes.as_deref()?))).ok()
@@ -1025,6 +1037,23 @@ impl Workspace {
         Ok(trace::build(&self.graph(None, 1.0, true)?, &name, |key| self.resolve(key).map_or((0, 0), |e| e.criteria)))
     }
 
+    /// Timeline entries, newest first: { id, path, title, at, source, by, items, body }.
+    /// `item` (id or path) keeps only entries about that item, which may be deleted by now.
+    pub fn timeline(&self, item: Option<&str>, limit: usize) -> Vec<Value> {
+        let id = item.map(|i| if self.by_id.contains_key(i) { i } else { self.index.get(i).and_then(|e| e.id.as_deref()).unwrap_or(i) });
+        let entries = self.index.values().filter(|e| e.kind_of_file == "timeline").filter_map(|e| Some(parse_entry(&e.path, &e.title, &String::from_utf8_lossy(e.bytes.as_deref()?))));
+        let mut out: Vec<Value> = entries.filter(|e| id.is_none_or(|id| list(e, "items").iter().any(|i| i == id))).collect();
+        out.sort_by(|a, b| (text_of(b, "at"), text_of(b, "path")).cmp(&(text_of(a, "at"), text_of(a, "path"))));
+        out.truncate(limit);
+        out
+    }
+
+    /// What a timeline entry says about an item: type, id, title and path.
+    pub fn facts(&self, id_or_path: &str) -> Result<Value> {
+        let e = self.resolve(id_or_path)?;
+        Ok(json!({ "type": e.kind_of_file, "id": e.id, "title": e.title, "path": e.path }))
+    }
+
     /// One item with its content, links and problems.
     pub fn read_item(&mut self, id_or_path: &str) -> Result<Value> {
         let rel = self.resolve(id_or_path)?.path.clone();
@@ -1039,7 +1068,7 @@ impl Workspace {
         if let Some(bytes) = &e.bytes {
             let content = String::from_utf8_lossy(bytes);
             out.insert("content".into(), json!(content));
-            if e.kind_of_file == "doc" {
+            if matches!(e.kind_of_file, "doc" | "timeline") {
                 let (fm, body) = frontmatter::split(&content);
                 out.insert("frontmatter".into(), Value::Object(frontmatter::parse(fm)));
                 out.insert("body".into(), json!(body));
@@ -1226,6 +1255,9 @@ impl Workspace {
         let rel = to_rel(&self.root, &abs);
         if rel.is_empty() {
             return Err(invalid("A file name is required."));
+        }
+        if actor != "timeline" {
+            refuse_entry(&rel)?;
         }
         let current = fs::read(&abs).ok();
         if let Some(want) = if_revision {
@@ -1455,6 +1487,7 @@ impl Workspace {
         if matches!(rel.as_str(), "jdc.json" | "links.json") {
             return Err(err("PERMISSION_DENIED", format!("{rel} is required by the workspace.")));
         }
+        refuse_entry(&rel)?;
         if let Some(id) = id.as_deref().filter(|_| !force) {
             let incoming = self.links_for(id)["incoming"].take();
             let count = incoming.as_array().map_or(0, Vec::len);
@@ -1533,10 +1566,14 @@ impl Workspace {
         if to_abs.exists() && !(case_only && same_file::is_same_file(&from_abs, &to_abs)?) {
             return Err(err("ALREADY_EXISTS", format!("\"{to}\" already exists.")));
         }
+        let (from, to) = (to_rel(&self.root, &from_abs), to_rel(&self.root, &to_abs));
+        refuse_entry(&to)?;
+        for rel in self.index.keys().filter(|rel| rel.strip_prefix(from.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('/'))) {
+            refuse_entry(rel)?;
+        }
         if let Some(dir) = to_abs.parent() {
             fs::create_dir_all(dir)?;
         }
-        let (from, to) = (to_rel(&self.root, &from_abs), to_rel(&self.root, &to_abs));
         let is_dir = from_abs.is_dir();
         rename_file(&from_abs, &to_abs)?;
         self.move_history(&from, &to, is_dir)?;

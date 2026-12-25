@@ -99,7 +99,7 @@ class Side {
     const roots = [this.dir, REPO].map((d) => JSON.stringify(d).slice(1, -1));
     for (const [i, r] of roots.entries()) s = s.replaceAll(r, `<dir${i}>`);
     s = s.replaceAll(this.url, "<url>").replace(/Invalid JSON: [^"]*/g, "Invalid JSON");
-    return s.replace(/(?<=^|\\[nr]|[^0-9A-Za-z])(?:(?:doc|board|erd|prop|ws|lnk|ent|idx|rel|pin|[nefx])-(?=[a-z0-9]{8}\b)[a-z0-9]{8}|[0-9a-f]{16}(?![0-9A-Za-z])|m[0-9a-z]+-[0-9a-z]+(?=")|\d{4}-\d\d-\d\dT[\d:.-]+Z|\d{4}-\d\d-\d\d \d\d:\d\d(?= UTC))/g, (m) => {
+    return s.replace(/(?<=^|\\[nr]|[^0-9A-Za-z])(?:(?:doc|board|erd|prop|tl|ws|lnk|ent|idx|rel|pin|[nefx])-(?=[a-z0-9]{8}\b)[a-z0-9]{8}|[0-9a-f]{16}(?![0-9A-Za-z])|m[0-9a-z]+-[0-9a-z]+(?=")|\d{4}-\d\d-\d\dT[\d:.-]+Z|\d{4}-\d\d-\d\d \d\d:\d\d(?= UTC)|\d{4}-\d\d-\d\d-\d{6}(?=-))/g, (m) => {
       const kind = /^\d{4}-/.test(m) ? "time" : /^[0-9a-f]{16}$/.test(m) ? "rev" : /^m[0-9a-z]+-/.test(m) ? "stat" : m.split("-")[0];
       if (kind === "time" || kind === "stat") return `<${kind}>`;
       if (!this.seen.has(m)) this.seen.set(m, `<${kind}${[...this.seen.values()].filter((x) => x.startsWith(`<${kind}`)).length}>`);
@@ -268,7 +268,7 @@ try {
   // Pinned code.
   const pin = (body, more) => post("/api/pins", body, more);
   await pin({ item: "doc-code", add: ["web/src/session.ts", "./web/tests/session.test.ts", "web\\src\\big.ts", "web/src/session.ts"] });
-  await pin({ item: "docs/list.md", add: ["same/one.ts", "py/app/config.py", "db/schema.sql"] }, { as: "ui" });
+  await pin({ item: "models/odd.erd.json", add: ["same/one.ts", "py/app/config.py", "db/schema.sql"] }, { as: "ui" });
   await pin({ item: "docs/plan b.md", add: ["Makefile"] }); // an item without an id
   for (const body of [{ item: "doc-code", add: [".env"] }, { item: "doc-code", add: ["db/id_rsa"] }, { item: "doc-code", add: ["docs/code.md"] }, { item: "doc-code", add: ["notes/raw.bin"] }, { item: "doc-code", add: ["nope.ts"] }, { item: "doc-code", add: ["../x.ts"] }, { item: "nope", add: [] }, { item: "web/src/session.ts", add: ["web/src/store.js"] }, { item: "doc-code" }, { item: "doc-code", remove: ["Makefile"] }, { item: "doc-code", check: ["Makefile"] }, { item: "doc-code", add: "web/src/store.js" }, {}]) await pin(body);
   await pin({ item: "doc-code", remove: ["web/src/big.ts"], add: ["web/src/store.js", "web/src/big.ts"] });
@@ -289,8 +289,8 @@ try {
   await readAll();
   await pin({ item: "doc-code", check: ["web/src/store.js"] });
   await pin({ item: "doc-code", check: true });
-  await pin({ item: "docs/list.md", check: true });
-  await pin({ item: "docs/list.md", remove: ["same/one.ts", "db/schema.sql"] });
+  await pin({ item: "erd-odd", check: true });
+  await pin({ item: "erd-odd", remove: ["same/one.ts", "db/schema.sql"] });
 
   // Other programs change files.
   const waitFor = async (route, test) => { for (const s of sides) for (const end = Date.now() + 10000; ; await sleep(50)) { const v = await (await fetch(s.url + route, { headers: { "X-JDC-Token": s.tokens.agent } })).json(); if (test(v)) break; if (Date.now() > end) { failures++; console.log(`${s.name} did not notice: ${route}`); break; } } };
@@ -349,17 +349,53 @@ try {
   await send({ as: "ui", method: "DELETE", route: "/api/items/docs%2Fplan%20b.md?force=1" });
   await send({ route: "/api/tree" });
   await send({ as: "ui", route: "/api/review?full=1" });
-  await post("/api/review/submit", { title: "First try", message: "why" });
+  await post("/api/review/submit", { title: "First try", message: "why", why: "# Big\r\n\r\nreason", decisions: "one\n\ntwo", risks: "1. first\n2. second", agent: " Test_ agent " });
   await post("/api/review/send-back", { note: "no" });
   await post("/api/review/send-back", { note: "no", kept: ["a"], rejected: [{ label: "b", note: "c" }] }, { as: "ui" });
   await post("/api/items/erd-odd/patch", { ops: [{ op: "set", key: "description", value: "again" }] });
   await send({ route: "/api/review" });
-  for (const s of sides) { const v = await (await fetch(`${s.url}/api/review`, { headers: { "X-JDC-Token": s.tokens.ui } })).json(); s.saved.all = wait()(v); s.saved.erd = wait("models/odd.erd.json")(v); s.saved.late = [{ ...s.saved.erd[0], draftRev: "0" }]; s.saved.bad = [{ ...s.saved.erd[0], take: "zap" }]; s.saved.text = [{ ...s.saved.erd[0], take: "content", content: "{}" }]; }
+  for (const s of sides) { const v = await (await fetch(`${s.url}/api/review`, { headers: { "X-JDC-Token": s.tokens.ui } })).json(); s.saved.all = wait()(v); s.saved.erd = wait("models/odd.erd.json")(v); s.saved.late = [{ ...s.saved.erd[0], draftRev: "0" }]; s.saved.bad = [{ ...s.saved.erd[0], take: "zap" }]; s.saved.text = [{ ...s.saved.erd[0], take: "content", content: "{}", kept: ["New table:\n held", 5, ...Array.from({ length: 30 }, (_, i) => `row ${i}`)] }]; }
   await post("/api/review/decide", { files: "$all" });
   for (const files of ["$late", "$bad", [{ path: "nope", take: "none" }], [], "$text"]) await post("/api/review/decide", { files, kept: ["x"], note: "partly" }, { as: "ui" });
   await send({ route: "/api/review/zap" });
   for (const s of sides) s.saved.all = s.saved.all.filter((f) => !f.path.endsWith("odd.erd.json"));
-  await post("/api/review/decide", { files: "$all", rejected: [] }, { as: "ui" });
+  await sleep(1100); // entries are ordered by the second in their name
+  await post("/api/review/submit", { why: "second reason" });
+  await post("/api/review/decide", { files: "$all", rejected: [{ label: "New  table: x", note: "no\nneed" }, { label: "Moved y" }, null] }, { as: "ui" });
+
+  // The timeline: two entries from the review above, then what each side may add.
+  await send({ route: "/api/timeline" });
+  await post("/api/timeline", { title: "Agent while review is on" });
+  await post("/api/timeline/zap", {}, { as: "ui" });
+  await sleep(1100);
+  await post("/api/timeline", { title: ' Say "why" \\ it: [x] ', message: "By hand.\n\n## Not a section", items: ["doc-list", "docs/moved/heading.md", "links.json", "doc-list"] }, { as: "ui", save: { t: (v) => v.id, tPath: (v) => v.path } });
+  await post("/api/timeline", { title: "  " }, { as: "ui" });
+  await post("/api/timeline", { title: "x", items: ["nope"] }, { as: "ui" });
+  await post("/api/timeline/$t/notes", { text: "agent" });
+  await post("/api/timeline/$t/notes", { text: "It broke.\n\nFixed later." }, { as: "ui" });
+  await post("/api/timeline/$t/notes", { text: "Again." }, { as: "ui" });
+  await post("/api/timeline/$t/notes", { text: " " }, { as: "ui" });
+  await send({ route: "/api/pack?item=doc-list&mode=review" });
+  await post("/api/timeline/doc-list/notes", { text: "x" }, { as: "ui" });
+  // Entries do not change, and other files in that folder are ordinary.
+  await put("/api/file", { path: "$tPath", content: "x" });
+  await put("/api/file", { path: "$tPath", content: "x" }, { as: "ui" });
+  await put("/api/file", { path: "Timeline/2026-01-01-000000-x.md", content: "x" }, { as: "ui" });
+  await put("/api/items/$t", { meta: { title: "x" } }, { as: "ui" });
+  await send({ as: "ui", method: "DELETE", route: "/api/items/$t?force=1" });
+  await post("/api/file/move", { from: "timeline", to: "docs/old" }, { as: "ui" });
+  await post("/api/file/move", { from: "docs/list.md", to: "timeline/2026-01-01-000000-x.md" }, { as: "ui" });
+  await put("/api/file", { path: "timeline/plan.md", content: "# Plan\n" }, { as: "ui" });
+  await sleep(1100);
+  await post("/api/review/mode", { enabled: false }, { as: "ui" });
+  await post("/api/timeline", { title: "Agent alone", agent: "Codex", risks: "some", items: ["doc-win"] });
+  await post("/api/review/mode", { enabled: true }, { as: "ui" });
+  onDisk((ws) => fs.writeFileSync(path.join(ws, "timeline/2020-01-02-030405-by-hand.md"), "# By hand\r\n\r\n_when_\r\n\r\nText\r\n"));
+  await waitFor("/api/search?q=hand&type=timeline", (v) => v.length >= 1 && v.some((x) => x.path.includes("2020")));
+  await send({ route: "/api/items/$t" });
+  for (const q of ["", "?limit=2", "?limit=0", "?limit=x", "?item=doc-list", "?item=docs/list.md", "?item=gone"]) await send({ as: "ui", route: `/api/timeline${q}` });
+  await send({ route: "/api/search?q=reason&type=timeline" }, byText);
+  await send({ route: "/api/graph" }, (r) => { r.value = r.value.nodes.filter((n) => n.path?.startsWith("timeline")); return r; });
   await send({ as: "ui", route: "/api/tree" });
   await send({ route: "/api/items/doc-heading/history" });
   // One more stays open, so the draft's own files are compared at the end.
@@ -383,8 +419,9 @@ try {
   for (const s of sides) cli(s, true, ["open", s.ws]);
   const utf16 = path.join(base, "utf16.json");
   fs.writeFileSync(utf16, Buffer.from('\uFEFF{"op":"set","key":"description","value":"é"}', "utf16le"));
-  for (const [i, s] of sides.entries()) cli(s, i === 1, ["review", "submit", "--title", "From the command line"]);
-  for (const args of [[], ["help"], ["tree"], ["status"], ["schema", "list"], ["schema", "get", "erd"], ["search", "sign", "in", "--limit", "2", "--type", "doc"], ["search"], ["item", "list", "--type", "erd"], ["item", "get", "docs/moved/heading.md"], ["item", "get"], ["item", "get", "zz"], ["item", "sql", "erd-odd"], ["item", "sql", "doc-win"], ["item", "zap"], ["item", "update", "doc-win", "--content", "x"], ["item", "meta", "doc-win"], ["item", "patch", "erd-odd", "--ops", "{bad"], ["item", "create", "--title", "x"], ["link", "add", "x"], ["graph", "--focus", "doc-win", "--no-implicit"], ["trace", "--format", "zip"], ["file", "read", "notes/data.csv"], ["file", "zap"], ["zap"], ["trash"], ["item", "history", "doc-win"], ["pack", "session", "flow", "--budget", "8k"], ["pack", "doc-code", "--mode", "zap"], ["pack"], ["impact", "doc-code"], ["impact"], ["pin"], ["pin", "list", "--stale"], ["pin", "list", "doc-code"], ["pin", "check"], ["pin", "add", "doc-code"], ["pin", "add", "doc-code", ".env"], ["pin", "zap"], ["review"], ["review", "zap"], ["review", "submit", "--title", "From the command line", "--wait", "1"]]) {
+  const submit = ["review", "submit", "--title", "From the command line", "--why", "w", "--risks-file", utf16, "--agent", "Codex"];
+  for (const [i, s] of sides.entries()) cli(s, i === 1, submit);
+  for (const args of [[], ["help"], ["tree"], ["status"], ["schema", "list"], ["schema", "get", "erd"], ["search", "sign", "in", "--limit", "2", "--type", "doc"], ["search"], ["item", "list", "--type", "erd"], ["item", "get", "docs/moved/heading.md"], ["item", "get"], ["item", "get", "zz"], ["item", "sql", "erd-odd"], ["item", "sql", "doc-win"], ["item", "zap"], ["item", "update", "doc-win", "--content", "x"], ["item", "meta", "doc-win"], ["item", "patch", "erd-odd", "--ops", "{bad"], ["item", "create", "--title", "x"], ["link", "add", "x"], ["graph", "--focus", "doc-win", "--no-implicit"], ["trace", "--format", "zip"], ["file", "read", "notes/data.csv"], ["file", "zap"], ["zap"], ["trash"], ["item", "history", "doc-win"], ["pack", "session", "flow", "--budget", "8k"], ["pack", "doc-code", "--mode", "zap"], ["pack"], ["impact", "doc-code"], ["impact"], ["pin"], ["pin", "list", "--stale"], ["pin", "list", "doc-code"], ["pin", "check"], ["pin", "add", "doc-code"], ["pin", "add", "doc-code", ".env"], ["pin", "zap"], ["review"], ["review", "zap"], ["timeline"], ["timeline", "--item", "doc-list", "--limit", "1"], ["timeline", "zap"], ["timeline", "add", "--title", "x"], [...submit, "--wait", "1"]]) {
     const [a, b] = [cli(rust, false, args), cli(rust, true, args)];
     const tidy = (r) => { try { const v = JSON.parse(r.out); if (v.proposal) delete v.proposal.updatedAt; if (v.error?.message) v.error.message = v.error.message.replace(/(is not valid JSON).*/, "$1"); return { code: r.code, v }; } catch { return r; } };
     same(`jdc ${args.join(" ")}`, tidy(a), tidy(b));

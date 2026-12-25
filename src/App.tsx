@@ -28,7 +28,9 @@ import { PackDialog } from './code/PackDialog'
 import { GraphView } from './editors/GraphView'
 import { TraceView } from './editors/TraceView'
 import { ReviewView } from './review/ReviewView'
-import { GRAPH_PATH, REVIEW_PATH, TRACE_PATH, WORKSPACE_VIEWS } from './graphNav'
+import { LibraryView } from './library/LibraryView'
+import { TimelineView } from './timeline/TimelineView'
+import { GRAPH_PATH, LIBRARY_PATH, REVIEW_PATH, TIMELINE_PATH, TRACE_PATH, WORKSPACE_VIEWS, noteThis } from './graphNav'
 import { DOC_TEMPLATES } from './templates'
 import { download } from './editors/flowShared'
 import { exportProject } from './export/exportProject'
@@ -299,6 +301,9 @@ export default function App() {
     { id: 'graph', label: 'View: Open workspace graph', run: () => openPath(GRAPH_PATH, { view: 'graph' }) },
     { id: 'trace', label: 'View: Open traceability report', run: () => openPath(TRACE_PATH, { view: 'trace' }) },
     { id: 'review', label: 'View: Review agent changes', run: openReview },
+    { id: 'timeline', label: 'View: Open timeline', run: () => openPath(TIMELINE_PATH, { view: 'timeline' }) },
+    ...(activeEntry?.id && ['doc', 'board', 'erd'].includes(activeEntry.type) ? [{ id: 'note-this', label: 'Timeline: Note this (write an entry about the open item)', run: () => noteThis(openPath, activeEntry.id!) }] : []),
+    { id: 'library', label: 'View: Open Library (architecture examples)', run: () => openPath(LIBRARY_PATH, { view: 'library' }) },
     { id: 'sidebar', label: 'View: Toggle side bar', hint: 'Ctrl+B', run: () => setPanel((p) => (p ? null : 'explorer')) },
     { id: 'theme', label: `Preferences: Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`, run: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')) },
     ...PANELS.map((p) => ({ id: `show-${p.id}`, label: `View: Show ${p.label}`, hint: p.key, run: () => setPanel(p.id) })),
@@ -400,7 +405,10 @@ export default function App() {
     if (t.view === 'graph') return <GraphView tab={t} active={active} />
     if (t.view === 'trace') return <TraceView />
     if (t.view === 'review') return <ReviewView />
+    if (t.view === 'timeline') return <TimelineView />
+    if (t.view === 'library') return <LibraryView />
     const type = entries.get(t.path)?.type ?? (t.path.endsWith('.board.json') ? 'board' : t.path.endsWith('.erd.json') ? 'erd' : /\.(md|markdown)$/i.test(t.path) ? 'doc' : 'file')
+    if (type === 'timeline') return <TimelineView only={t.path} />
     if (type === 'doc') return <DocEditor tab={t} active={active} />
     if (type === 'board') return <BoardEditor tab={t} active={active} />
     if (type === 'erd') return <ErdEditor tab={t} active={active} />
@@ -437,8 +445,10 @@ export default function App() {
                 </button>
               ))}
               <button title="Review agent changes" aria-label={`Review agent changes${proposal ? `, ${proposal.changes.length} waiting` : ''}`} onClick={openReview}><Icon name="review" />{proposal && <span className="badge">{proposal.changes.length}</span>}</button>
+              <button title="Timeline: what changed and why" aria-label="Timeline" onClick={() => openPath(TIMELINE_PATH, { view: 'timeline' })}><Icon name="timeline" /></button>
               <button title="Workspace graph" aria-label="Workspace graph" onClick={() => openPath(GRAPH_PATH, { view: 'graph' })}><Icon name="graph" /></button>
               <button title="Traceability report" aria-label="Traceability report" onClick={() => openPath(TRACE_PATH, { view: 'trace' })}><Icon name="trace" /></button>
+              <button title="Library: architecture examples" aria-label="Library" onClick={() => openPath(LIBRARY_PATH, { view: 'library' })}><Icon name="library" /></button>
               <span className="spacer" />
               <button title="Commands (Ctrl+Shift+P)" aria-label="Commands" onClick={() => setPalette('commands')}><Icon name="gear" /></button>
             </nav>
@@ -460,7 +470,7 @@ export default function App() {
                       const e = entries.get(t.path)
                       const whole = WORKSPACE_VIEWS[t.path]
                       const ic = whole ? { name: whole.icon, color: whole.color } : fileIcon(t.path, e?.type)
-                      const name = whole ? whole.name : t.view === 'history' ? `History: ${t.path.split('/').pop()}` : (e && ['doc', 'board', 'erd'].includes(e.type) ? e.title : t.path.split('/').pop())
+                      const name = whole ? whole.name : t.view === 'history' ? `History: ${t.path.split('/').pop()}` : (e && ['doc', 'board', 'erd', 'timeline'].includes(e.type) ? e.title : t.path.split('/').pop())
                       return (
                         <div key={t.key} role="tab" aria-selected={g.active === t.key} className={`tab${g.active === t.key ? ' active' : ''}${dirty.has(t.key) ? ' dirty' : ''}`} title={t.path}
                           onClick={() => setGroups((gs) => gs.map((x, j) => (j === gi ? { ...x, active: t.key } : x)))}
@@ -482,7 +492,8 @@ export default function App() {
                     if (!t) return null
                     if (WORKSPACE_VIEWS[t.path]) return <div className="breadcrumbs"><span>{WORKSPACE_VIEWS[t.path].name}</span></div>
                     const parts = t.path.split('/')
-                    return <div className="breadcrumbs">{parts.map((p, i) => <span key={i} style={{ display: 'contents' }}>{i > 0 && <span className="sep">›</span>}<span>{p}</span></span>)}{entries.get(t.path)?.id && !entries.get(t.path)!.id!.startsWith('path:') && <span className="mono" style={{ marginLeft: 'auto', opacity: .7 }}>{entries.get(t.path)!.id}</span>}</div>
+                    const item = entries.get(t.path)
+                    return <div className="breadcrumbs">{parts.map((p, i) => <span key={i} style={{ display: 'contents' }}>{i > 0 && <span className="sep">›</span>}<span>{p}</span></span>)}{entries.get(t.path)?.id && !entries.get(t.path)!.id!.startsWith('path:') && <span className="mono" style={{ marginLeft: 'auto', opacity: .7 }}>{entries.get(t.path)!.id}</span>}{item?.id && t.view === 'item' && ['doc', 'board', 'erd'].includes(item.type) && <button className="btn secondary small note-this" title="Write a timeline entry about this" onClick={() => noteThis(openPath, item.id!)}>Note this</button>}</div>
                   })()}
                   <div className="editor-host">
                     {!g.tabs.length && <Welcome recent={status.recent} cli={status.cli} hasWorkspace onImport={() => setImporting(true)} onNew={(t) => newItem(t, t === 'doc' ? 'docs' : t === 'board' ? 'boards' : 'models')} onPick={() => setPicker(true)} onOpenRecent={(p) => api.open(p).then(refresh).catch((e) => toast(e.message, 'error'))} />}
@@ -503,7 +514,7 @@ export default function App() {
           </div>
           <div className="end">
             {dirty.size > 0 && <span className="item">{dirty.size} unsaved</span>}
-            {activeEntry && <span className="item type">{activeEntry.type === 'doc' ? 'Markdown' : activeEntry.type === 'board' ? 'Board' : activeEntry.type === 'erd' ? 'ERD' : 'File'}{activeEntry.status ? ` · ${activeEntry.status}` : ''}</span>}
+            {activeEntry && <span className="item type">{activeEntry.type === 'doc' ? 'Markdown' : activeEntry.type === 'board' ? 'Board' : activeEntry.type === 'erd' ? 'ERD' : activeEntry.type === 'timeline' ? 'Timeline entry' : 'File'}{activeEntry.status ? ` · ${activeEntry.status}` : ''}</span>}
             {activeEntry && <span className="item mono rev" title="Revision (content hash) used to detect conflicting changes">rev {activeEntry.rev?.slice(0, 7)}</span>}
             {ws && <button className="item" title="Agents can use the jdc CLI while this is on. Click to toggle." onClick={() => api.setAccess(!status.agentAccess).then(refresh)}><Icon name="robot" />Agents {status.agentAccess ? 'on' : 'off'}</button>}
             <span className="item version">J-D-C {status.version}</span>

@@ -19,15 +19,19 @@
  * sends back the finished content (`decide`). So the rules for merging exist
  * once, in the app, and not in each service.
  *
+ * What the person keeps becomes one entry on the timeline (timeline.mjs), with
+ * the reasons the agent gave when it submitted.
+ *
  * What it cannot do: stop a program that edits the real files directly.
  */
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { Workspace, itemTypeOf } from "./workspace.mjs";
+import { addEntry } from "./timeline.mjs";
 import { atomicWrite, newId, JdcError } from "./util.mjs";
 
 /** Added to each answer to a held change, so an agent knows even if its AGENTS.md is older than this feature. */
-export const HELD = "Held for review: the person sees this change and decides. Your own jdc commands already show it. When everything is ready, run: jdc review submit --title \"...\" --wait";
+export const HELD = "Held for review: the person sees this change and decides. Your own jdc commands already show it. When everything is ready, run: jdc review submit --title \"...\" --why \"...\" --decisions \"...\" --risks \"...\" --wait";
 
 const now = () => new Date().toISOString();
 const readJson = async (file) => { try { return JSON.parse(await fs.readFile(file, "utf8")); } catch { return null; } };
@@ -42,7 +46,7 @@ export class Review {
     this.emit = emit;
     this.dir = path.join(live.root, ".jdc", "review");
     this.draft = null; // Workspace, or null while nothing is held
-    this.state = null; // { id, status, title, message, startedAt, updatedAt, base }
+    this.state = null; // { id, status, title, message, startedAt, updatedAt, base, and from submit: why, decisions, risks, agent }
     this.decision = null;
     this.queue = Promise.resolve();
   }
@@ -181,11 +185,13 @@ export class Review {
     return { proposal: changes.length ? { ...state, changes } : null, decision: this.decision };
   }
 
-  /** The agent says it is done and what the proposal is about. */
-  async submit({ title, message }) {
+  /** The agent says it is done, what the proposal is about and why. A second submit keeps what it does not repeat. */
+  async submit(body) {
     if (this.draft) await this.sync();
     if (!this.changes().length) throw new JdcError("INVALID_INPUT", "Nothing is held for review.");
-    Object.assign(this.state, { status: "ready", title: title || this.state.title, message: message || this.state.message, updatedAt: now() });
+    this.state.status = "ready";
+    for (const key of ["title", "message", "why", "decisions", "risks", "agent"]) if (typeof body[key] === "string" && body[key]) this.state[key] = body[key];
+    this.state.updatedAt = now();
     await this.save();
     this.emit({ type: "review", status: "ready" });
     return this.describe();
@@ -240,10 +246,11 @@ export class Review {
 
   /**
    * Finish the listed files: write what the person kept, drop the rest.
-   * Each file: { path, draftRev, liveRev, move?, take, content? }
+   * Each file: { path, draftRev, liveRev, move?, take, content?, kept? }
    *   draftRev, liveRev  the versions the person looked at; if either changed since, nothing at all is written
    *   move               for a moved file: true to move the real one too
    *   take               "content" (write `content`), "draft" (the agent's file as it is), "delete" or "none"
+   *   kept               sentences about what was kept in it, for the timeline
    * Files not listed, such as one the agent added a moment ago, keep waiting.
    */
   async decide(body) {
@@ -257,6 +264,7 @@ export class Review {
       if (f.move && this.live.index.has(c.path)) throw new JdcError("ALREADY_EXISTS", `"${c.path}" already exists.`);
     }
     if (!files.length) throw new JdcError("INVALID_INPUT", "files must list at least one held file.");
+    const { title, message, why, decisions, risks, agent } = this.state, kept = [];
     for (const f of files) {
       const c = waiting.get(f.path);
       if (c.from && f.move) await this.live.move(c.from, c.path, "review");
@@ -267,6 +275,8 @@ export class Review {
       if (f.take === "content") await write(Buffer.from(String(f.content ?? "")));
       if (f.take === "draft" && c.draftRev !== null) await write(await fs.readFile(path.join(this.draft.root, c.path)));
       if (f.take === "delete" && this.live.index.has(target)) await this.live.deleteItem(target, { force: true }, "review");
+      const moved = !!(c.from && f.move);
+      if (f.take !== "none" || moved) kept.push({ type: c.type, id: c.id, title: c.title, change: c.from && !moved ? "modified" : c.change, path: target, from: c.from, kept: f.kept });
       if (c.from) await this.take(c.from);
       await this.take(c.path);
     }
@@ -280,6 +290,12 @@ export class Review {
       this.state = null;
     }
     this.emit({ type: "review" });
-    return this.describe();
+    let entry = null;
+    if (kept.length) {
+      try {
+        entry = await addEntry(this.live, { source: "review", by: agent, title, message, why, decisions, risks, changes: kept, rejected: body.rejected });
+      } catch (err) { throw new JdcError("IO_ERROR", `The changes were applied, but not written to the timeline: ${err.message}`); }
+    }
+    return { ...(await this.describe()), entry };
   }
 }

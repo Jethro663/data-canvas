@@ -8,11 +8,13 @@
 //!
 //! In `.jdc/review`: `draft/` (what the agent sees), `base/` (text files as they
 //! were when the draft got them), `state.json` and `decision.json` (the person's
-//! last answer, for the agent). Files the agent has not touched follow the real
+//! last answer, for the agent). What the person keeps becomes one entry on the
+//! timeline (`timeline.rs`). Files the agent has not touched follow the real
 //! ones. A file both sides changed is merged by the app
 //! (`src/review/pieces.mjs`), so the merge rules exist once. Same format and
 //! answers as `server/review.mjs`; change the two together.
 
+use crate::timeline::add_entry;
 use crate::util::*;
 use crate::workspace::{Emit, Workspace, is_item, item_type_of};
 use indexmap::IndexSet;
@@ -22,14 +24,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Added to each answer to a held change, so an agent knows even if its AGENTS.md is older than this feature.
-pub const HELD: &str = "Held for review: the person sees this change and decides. Your own jdc commands already show it. When everything is ready, run: jdc review submit --title \"...\" --wait";
+pub const HELD: &str = "Held for review: the person sees this change and decides. Your own jdc commands already show it. When everything is ready, run: jdc review submit --title \"...\" --why \"...\" --decisions \"...\" --risks \"...\" --wait";
 
 pub struct Review {
     dir: PathBuf,
     emit: Emit,
     /// None while nothing is held. `state` is set exactly when this is.
     draft: Option<Workspace>,
-    /// id, status, title, message, startedAt, updatedAt, and `base`: per file which version the draft started from.
+    /// id, status, title, message, startedAt, updatedAt, from submit also why, decisions, risks and agent, and `base`: per file which version the draft started from.
     state: Value,
     decision: Value,
 }
@@ -217,14 +219,14 @@ impl Review {
         Ok(Map::from_iter([("proposal".into(), proposal), ("decision".into(), self.decision.clone())]))
     }
 
-    /// The agent says it is done and what the proposal is about.
+    /// The agent says it is done, what the proposal is about and why. A second submit keeps what it does not repeat.
     pub fn submit(&mut self, live: &Workspace, body: &Value) -> Result<Map<String, Value>> {
         self.sync(live)?;
         if self.changes(live).is_empty() {
             return Err(nothing_held("INVALID_INPUT"));
         }
         self.state["status"] = json!("ready");
-        for key in ["title", "message"] {
+        for key in ["title", "message", "why", "decisions", "risks", "agent"] {
             if let Some(v) = some_text(body, key) {
                 self.state[key] = json!(v);
             }
@@ -297,11 +299,12 @@ impl Review {
     }
 
     /// Finish the listed files: write what the person kept, drop the rest.
-    /// Each file: `{ path, draftRev, liveRev, move?, take, content? }`. The two
+    /// Each file: `{ path, draftRev, liveRev, move?, take, content?, kept? }`. The two
     /// revisions are what the person looked at; if either changed since, nothing
     /// at all is written. `take` is "content" (write `content`), "draft" (the
     /// agent's file as it is), "delete" or "none"; `move` moves the real file
-    /// too. Files not listed keep waiting.
+    /// too. `kept` holds sentences about what was kept, for the timeline. Files
+    /// not listed keep waiting.
     pub fn decide(&mut self, live: &mut Workspace, body: &Value) -> Result<Map<String, Value>> {
         self.sync(live)?;
         let changes = self.changes(live);
@@ -317,12 +320,13 @@ impl Review {
             if f["move"] == true && live.has(path) {
                 return Err(err("ALREADY_EXISTS", format!("\"{path}\" already exists.")));
             }
-            plan.push((path, some_text(c, "from"), some_text(c, "liveRev"), take, f));
+            plan.push((path, c, some_text(c, "from"), some_text(c, "liveRev"), take, f));
         }
         if plan.is_empty() {
             return Err(err("INVALID_INPUT", "files must list at least one held file."));
         }
-        for (path, from, live_rev, take, f) in plan {
+        let mut kept = Vec::new();
+        for (path, c, from, live_rev, take, f) in plan {
             let mut target = from.unwrap_or(path);
             if f["move"] == true && from.is_some() {
                 live.move_path(target, path, "review")?;
@@ -340,12 +344,18 @@ impl Review {
                 "delete" if live.has(target) => drop(live.delete_item(target, None, true, "review")?),
                 _ => {}
             }
+            let moved = f["move"] == true && from.is_some();
+            if take != "none" || moved {
+                let change = if from.is_some() && !moved { "modified" } else { text(c, "change") };
+                kept.push(json!({ "type": c["type"], "id": c["id"], "title": c["title"], "change": change, "path": target, "from": from, "kept": f["kept"] }));
+            }
             if let Some(from) = from {
                 self.take(live, from)?;
             }
             self.take(live, path)?;
         }
         let title = self.state["title"].clone();
+        let entry = json!({ "title": title, "message": self.state["message"], "why": self.state["why"], "decisions": self.state["decisions"], "risks": self.state["risks"], "by": self.state["agent"], "changes": kept, "rejected": body["rejected"] });
         if self.changes(live).is_empty() {
             self.draft = None;
             self.state = Value::Null;
@@ -356,6 +366,13 @@ impl Review {
             self.save()?;
         }
         (self.emit)(json!({ "type": "review" }));
-        self.describe(live, false)
+        let written = if list(&entry, "changes").is_empty() {
+            Value::Null
+        } else {
+            add_entry(live, "review", &entry).map_err(|e| err("IO_ERROR", format!("The changes were applied, but not written to the timeline: {}", e.message)))?
+        };
+        let mut answer = self.describe(live, false)?;
+        answer.insert("entry".into(), written);
+        Ok(answer)
     }
 }

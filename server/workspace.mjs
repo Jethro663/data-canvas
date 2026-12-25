@@ -11,6 +11,7 @@
  *   *.md          document (Markdown, optional frontmatter: id, title, type, status, tags)
  *   *.board.json  system design canvas
  *   *.erd.json    entity-relationship model
+ *   timeline/<time>-<title>.md  timeline entry: what changed and why (timeline.mjs)
  *   links.json    typed links between item ids (workspace root)
  *   jdc.json      workspace manifest (workspace root)
  *   pins/*.json   code files pinned to an item, one file per item (pins.mjs)
@@ -33,6 +34,7 @@ import { isCode, isTest, gitignore, ImportFinder, linesOf, routesOf } from "./co
 import { allPins, changePins, describePins, pinProblems, staleIds } from "./pins.mjs";
 import { buildPack, findItem } from "./pack.mjs";
 import { buildImpact } from "./impact.mjs";
+import { isEntryPath, listEntries, refuseEntry } from "./timeline.mjs";
 import { revisionOf, newId, atomicWrite, exists, slugify, stripBom, renameFile, JdcError, safeResolve, toRel } from "./util.mjs";
 
 /** Folders never scanned (dependencies, VCS, build output, J-D-C's own cache). */
@@ -58,6 +60,7 @@ export function itemTypeOf(rel) {
   if (/^pins\/[^/]+\.json$/.test(rel)) return "pins";
   if (base.endsWith(".board.json")) return "board";
   if (base.endsWith(".erd.json")) return "erd";
+  if (isEntryPath(rel)) return "timeline";
   if (base.endsWith(".md") || base.endsWith(".markdown")) return "doc";
   return "file";
 }
@@ -412,6 +415,15 @@ export class Workspace {
       if (entry.kind === "requirement") entry.criteria = countCriteria(body);
       return;
     }
+    if (type === "timeline") {
+      // No refs: an entry tells what was true then. It must not keep an item from being deleted.
+      const { fm, body } = splitFrontmatter(text);
+      const meta = parseFrontmatter(fm);
+      entry.id = typeof meta.id === "string" && meta.id ? meta.id : null;
+      entry.title = asText(meta.title) || entry.title;
+      entry.text = `${entry.title}\n${markdownText(body)}`;
+      return;
+    }
     if (type === "file") { entry.text = text.length < 200000 ? text : ""; return; }
     let data;
     try { data = JSON.parse(stripBom(text)); } catch (err) { entry.errors.push(`Invalid JSON: ${err.message}`); return; }
@@ -650,6 +662,9 @@ export class Workspace {
   /** What a change of an item or file touches (impact.mjs). */
   impact(item) { return buildImpact(this, findItem(this, item).path); }
 
+  /** Timeline entries, newest first: { id, path, title, at, source, by, items, body } (timeline.mjs). */
+  timeline(options) { return listEntries(this, options); }
+
   async readItem(idOrPath) {
     const entry = this.resolve(idOrPath);
     const abs = path.join(this.root, entry.path);
@@ -657,7 +672,7 @@ export class Workspace {
     const result = { ...this.publicEntry(entry), problems: entry.problems };
     if (bytes && (entry.type !== "file" || isTextPath(entry.path))) {
       result.content = bytes.toString("utf8");
-      if (entry.type === "doc") {
+      if (entry.type === "doc" || entry.type === "timeline") {
         const { fm, body } = splitFrontmatter(result.content);
         result.frontmatter = parseFrontmatter(fm);
         result.body = body;
@@ -725,6 +740,7 @@ export class Workspace {
     const abs = await safeResolve(this.root, rel);
     rel = toRel(this.root, abs);
     if (rel === "" || rel.split("/").some((p) => p === ".jdc")) throw new JdcError("PERMISSION_DENIED", "J-D-C's own .jdc folder cannot be written through the API.");
+    if (actor !== "timeline") refuseEntry(rel);
     const current = await fs.readFile(abs).catch(() => null);
     if (ifRevision && current && revisionOf(current) !== ifRevision) {
       throw new JdcError("REVISION_CONFLICT", `"${rel}" changed since revision ${ifRevision}. Read it again and reapply your change.`, { currentRevision: revisionOf(current), path: rel });
@@ -740,6 +756,8 @@ export class Workspace {
     this.markSelfWrite(rel, rev);
     for (let d = path.posix.dirname(rel); d !== "."; d = path.posix.dirname(d)) this.dirs.add(d);
     const entry = await this.indexFile(rel);
+    // Images and other files that are not text have a revision made of time and size, known only now.
+    if (entry && entry.rev !== rev) this.markSelfWrite(rel, entry.rev);
     if (rel === "links.json") await this.loadLinks();
     this.emit({ type: "changed", path: rel, id: entry?.id, rev, actor });
     if (isNew) this.emit({ type: "tree" });
@@ -954,6 +972,7 @@ export class Workspace {
     const entry = this.resolve(idOrPath);
     if (ifRevision && entry.rev !== ifRevision) throw new JdcError("REVISION_CONFLICT", `"${entry.path}" changed since revision ${ifRevision}.`, { currentRevision: entry.rev });
     if (["jdc.json", "links.json"].includes(entry.path)) throw new JdcError("PERMISSION_DENIED", `${entry.path} is required by the workspace.`);
+    refuseEntry(entry.path);
     if (entry.id && !force) {
       const { incoming } = this.linksFor(entry.id);
       if (incoming.length) throw new JdcError("BROKEN_REFERENCE", `${incoming.length} item(s) point to "${entry.title}". Remove those links first, or pass force to delete anyway.`, { incoming });
@@ -1020,8 +1039,10 @@ export class Workspace {
     const sameFile = async () => { const [a, b] = await Promise.all([fs.stat(fromAbs), fs.stat(toAbs)]); return a.ino === b.ino && a.dev === b.dev; };
     const caseOnly = fromAbs !== toAbs && fromAbs.toLowerCase() === toAbs.toLowerCase();
     if ((await exists(toAbs)) && !(caseOnly && (await sameFile()))) throw new JdcError("ALREADY_EXISTS", `"${toRel_}" already exists.`);
-    await fs.mkdir(path.dirname(toAbs), { recursive: true });
     const from = toRel(this.root, fromAbs), to = toRel(this.root, toAbs);
+    refuseEntry(to);
+    for (const rel of this.index.keys()) if (rel === from || rel.startsWith(from + "/")) refuseEntry(rel);
+    await fs.mkdir(path.dirname(toAbs), { recursive: true });
     const isDir = (await fs.stat(fromAbs)).isDirectory();
     await renameFile(fromAbs, toAbs);
     await this.moveHistory(from, to, isDir);

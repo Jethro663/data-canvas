@@ -58,7 +58,12 @@ const HELP = `jdc — work with the running J-D-C app (all output is JSON)
   jdc activity                                 recent changes (app, agents, outside edits)
   jdc review                                   what is held for the person to review, and their last decision
   jdc review submit [--title T] [--message M]  tell the person the held changes are ready
+                    [--why W] [--decisions D] [--risks R] [--agent NAME]
+                                               your reasons, for the review and the timeline (or --why-file F, ...)
                                                (--wait [seconds] on both: return when they have decided; default 110)
+  jdc timeline [--item <id|path>] [--limit N]  what changed and why, newest first (default 10 entries)
+  jdc timeline add --title T [--message M] [--why W] [--decisions D] [--risks R] [--items a,b] [--agent NAME]
+                                               write an entry yourself; only while review is off
 
 Use "-" as a file name to read from stdin. Patch ops:
   {"op":"set","key":"title","value":"..."}
@@ -111,6 +116,12 @@ async function textOpt(opts, inline, fileKey) {
   if (opts[inline] !== undefined && opts[inline] !== true) return String(opts[inline]);
   if (opts[fileKey]) return readInput(opts[fileKey]);
   return undefined;
+}
+/** What an agent says about its work, for the review and the timeline. Claude Code sets CLAUDECODE for every command it runs. */
+async function reasons(opts) {
+  const out = { title: typeof opts.title === "string" ? opts.title : undefined, agent: typeof opts.agent === "string" ? opts.agent : process.env.CLAUDECODE ? "Claude Code" : undefined };
+  for (const key of ["message", "why", "decisions", "risks"]) out[key] = await textOpt(opts, key, `${key}-file`);
+  return out;
 }
 const tags = (v) => (v === undefined || v === true ? undefined : String(v).split(",").map((s) => s.trim()).filter(Boolean));
 
@@ -240,13 +251,18 @@ async function main() {
     case "review": {
       const optional = (k) => (typeof opts[k] === "string" ? opts[k] : undefined);
       if (sub && sub !== "submit") fail("INVALID_INPUT", `Unknown review command "${sub}". Only the person can decide, in the app.`);
-      let answer = sub ? await api("POST", "/api/review/submit", { title: optional("title"), message: optional("message") }) : await api("GET", "/api/review");
+      let answer = sub ? await api("POST", "/api/review/submit", await reasons(opts)) : await api("GET", "/api/review");
       const end = Date.now() + (opts.wait ? Number(optional("wait") ?? 110) * 1000 : 0);
       while (answer.proposal?.status === "ready" && Date.now() < end) {
         await new Promise((r) => setTimeout(r, 1000));
         answer = await api("GET", "/api/review");
       }
       return out(answer);
+    }
+    case "timeline": {
+      if (sub === "add") return out(await api("POST", "/api/timeline", { ...(await reasons(opts)), items: tags(opts.items) }));
+      if (sub) fail("INVALID_INPUT", `Unknown timeline command "${sub}". Use: jdc timeline [--item ID] [--limit N], or jdc timeline add --title T.`);
+      return out(await api("GET", `/api/timeline?limit=${enc(typeof opts.limit === "string" ? opts.limit : 10)}${typeof opts.item === "string" ? `&item=${enc(opts.item)}` : ""}`));
     }
     case "file":
       if (sub === "read") { if (!rest[0]) fail("INVALID_INPUT", "Usage: jdc file read <path>"); process.stdout.write(await api("GET", `/api/file?path=${enc(rest[0])}`, undefined, { raw: true })); return; }

@@ -34,6 +34,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Workspace } from "./workspace.mjs";
 import { Review, HELD } from "./review.mjs";
+import { DEFAULT_LIMIT, addNote, noteEntry } from "./timeline.mjs";
 import { traceabilityToCsv, traceabilityToMarkdown } from "./traceability.mjs";
 import { agentsGuide } from "./agents-guide.mjs";
 import { SCHEMAS, STATUSES, DOC_KINDS, NODE_KINDS, LINK_TYPES } from "./schemas.mjs";
@@ -238,6 +239,7 @@ async function handleApi(req, res, url) {
 
   // While review is on, an agent reads and changes its draft instead of the real files.
   const body = ["POST", "PUT"].includes(method) ? await readBody(req) : {};
+  if (p.startsWith("/api/timeline") && method === "POST") return send(res, 201, await handleTimeline(p, actor, body));
   if (actor !== "agent" || !state.agentReview) return handleWorkspace(ws, { p, method, url, actor, body, answer: (status, value, headers) => send(res, status, value, headers) });
   const live = ws, held = review; // the person may open another folder while this waits its turn
   await held.run(async () => {
@@ -251,6 +253,18 @@ async function handleApi(req, res, url) {
     }
     send(res, ...reply);
   });
+}
+
+/** New entries and notes go straight to the open workspace, never to a draft. */
+async function handleTimeline(p, actor, body) {
+  if (p === "/api/timeline") {
+    if (actor === "agent" && state.agentReview) throw new JdcError("PERMISSION_DENIED", "Review is on, so the app writes the timeline entry when the person keeps your changes. Give your reasons with: jdc review submit --why, --decisions and --risks.");
+    return noteEntry(ws, body, actor === "agent" ? "agent" : "note");
+  }
+  const note = /^\/api\/timeline\/([^/]+)\/notes$/.exec(p);
+  if (!note) throw new JdcError("NOT_FOUND", `No route POST ${p}`);
+  if (actor !== "ui") throw new JdcError("PERMISSION_DENIED", "Only the person can add a note to an entry, in the app.");
+  return addNote(ws, decodeURIComponent(note[1]), body.text);
 }
 
 /** Proposals: anyone may look, the agent submits, and only the person decides. */
@@ -342,6 +356,11 @@ async function handleWorkspace(ws, { p, method, url, actor, body, answer, summar
   if (p === "/api/pack" && method === "GET") {
     const pack = ws.pack({ item: url.searchParams.get("item"), budget: url.searchParams.get("budget"), mode: url.searchParams.get("mode") || undefined });
     return answer(200, url.searchParams.get("format") === "md" ? pack.text : pack);
+  }
+
+  if (p === "/api/timeline" && method === "GET") {
+    const limit = Number(url.searchParams.get("limit") || DEFAULT_LIMIT);
+    return answer(200, ws.timeline({ item: url.searchParams.get("item") || undefined, limit: Number.isInteger(limit) && limit >= 0 ? limit : DEFAULT_LIMIT }));
   }
 
   // Links

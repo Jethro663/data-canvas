@@ -225,7 +225,7 @@ export function buildPack(ws, { item: given, budget: givenBudget, mode = "build"
   for (const [k, why] of linked) placeItem("Linked items", entryOf(k), why, Math.floor(room / 3));
 
   // Recent timeline entries about this item, newest first.
-  for (const t of ws.timeline?.({ item: own, limit: MAX_TIMELINE }) ?? []) {
+  for (const t of ws.timeline({ item: own, limit: MAX_TIMELINE })) {
     const { text, count } = redact(t.path, t.body.trim());
     if (place("Recent changes", { path: t.path, title: t.title, why: null }, [{ how: "full", text: `### ${oneLine(t.title)}\n\n\`${t.path}\` · ${t.at}\n\n${fenced(text, "md")}` }])) removed += count;
   }

@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<!--
+  The front page of J-D-C. Open this file in a browser; it needs no server and no build.
+  Pictures come from shots.mjs, which photographs the real app. Change words here,
+  run that script when the app changes. Colors: only the 16 of the VGA palette.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Jethro's Data Canvas</title>
+<meta name="claude:search" content="Front page for J-D-C, Jethro's Data Canvas: a free, local design workspace for documents, system diagrams and ERDs, where a coding agent's changes wait for your approval. A product landing page with a two-minute tour in real screenshots, install steps and known limits. Looks like a 16-color VGA text screen in blue, white and yellow.">
+<meta name="description" content="Design documents, system diagrams and ERDs in one folder on your computer. Your coding agent proposes. You keep or reject, on the diagram.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+@font-face{font-family:VT323;src:url(fonts/vt323.woff2) format("woff2");font-display:swap}
+@font-face{font-family:Plex;src:url(fonts/plex-mono-400.woff2) format("woff2");font-display:swap}
+@font-face{font-family:Plex;font-weight:700;src:url(fonts/plex-mono-700.woff2) format("woff2");font-display:swap}
+:root{color-scheme:light;--black:#000;--blue:#00a;--green:#0a0;--cyan:#0aa;--red:#a00;--grey:#aaa;--dark:#555;--yellow:#ff5;--white:#fff;--lcyan:#5ff}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:16px}
+body{margin:0;background:var(--white);color:var(--black);font:16px/1.6 Plex,ui-monospace,Menlo,Consolas,monospace;overflow-x:clip}
+h1,h2,h3{font-family:VT323,Plex,monospace;font-weight:400;line-height:1;margin:0;text-wrap:balance}
+h1{font-size:clamp(44px,6.4vw,84px)}
+h2{font-size:clamp(38px,4.6vw,56px)}
+h3{font-size:32px}
+p{margin:0;max-width:62ch}
+a{color:inherit;text-underline-offset:3px}
+a:hover{background:var(--yellow);color:var(--black)}
+:focus-visible{outline:3px solid var(--red);outline-offset:3px}
+.band{padding:clamp(40px,6vw,84px) max(5vw,16px)}
+.in{max-width:1240px;margin:auto}
+.blue{background:var(--blue);color:var(--white)}
+.blue :focus-visible,.black :focus-visible{outline-color:var(--yellow)}
+.black{background:var(--black);color:var(--white)}
+
+nav{display:flex;flex-wrap:wrap;gap:0 24px;align-items:center;padding:0 max(5vw,16px);background:var(--grey);color:var(--black);font-weight:700}
+nav a{display:flex;align-items:center;min-height:44px;text-decoration:none}
+nav a:first-child{margin-right:auto}
+
+.hero{padding-top:clamp(28px,4vw,56px)}
+.hero .in{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(28px,4vw,56px);align-items:center}
+.hero h1{color:var(--yellow)}
+.hero p{margin:20px 0 28px;font-size:18px}
+.btns{display:flex;flex-wrap:wrap;gap:12px}
+.btn{display:inline-flex;align-items:center;min-height:48px;padding:0 20px;font-weight:700;text-decoration:none;background:var(--yellow);color:var(--black);border:2px solid var(--yellow)}
+.btn+.btn{background:none;color:var(--white);border-color:var(--white)}
+.btn:hover{background:var(--white);color:var(--black);border-color:var(--white)}
+
+/* a window: title bar, double border, hard shadow */
+.win{margin:0;background:var(--white);border:3px solid var(--blue);outline:3px solid var(--white);box-shadow:11px 11px 0 3px var(--black)}
+.win figcaption{display:flex;justify-content:space-between;gap:12px;background:var(--blue);color:var(--white);font-weight:700;font-size:14px;padding:3px 10px 6px}
+.win figcaption span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.win img{display:block;width:100%;height:auto}
+.hero .win{border-color:var(--cyan)}
+.hero .win figcaption{background:var(--cyan);color:var(--black)}
+.vga{display:grid;grid-template-columns:repeat(16,1fr);height:16px}
+
+.facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:32px;margin:0}
+.facts dt{font:400 40px/1 VT323,Plex,monospace;color:var(--red)}
+.facts dd{margin:8px 0 0}
+
+.lead{margin-top:16px;font-size:18px}
+.tour{list-style:none;padding:0;margin:clamp(36px,5vw,64px) 0 0;display:grid;gap:clamp(56px,7vw,96px)}
+.tour li{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:clamp(20px,4vw,56px);align-items:center}
+.tour li:nth-child(even) div:first-child{order:2}
+.tour li:nth-child(even){grid-template-columns:minmax(0,8fr) minmax(0,4fr)}
+.tour h3{color:var(--blue)}
+.tour p{margin-top:12px}
+.phone .win{max-width:300px;margin-inline:auto}
+
+pre{margin:0;overflow-x:auto;font:15px/1.6 Plex,ui-monospace,monospace}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(28px,5vw,72px);align-items:start}
+.two p{margin-top:16px}
+.black h2{color:var(--lcyan)}
+.black b{color:var(--yellow)}
+.cmd{margin-top:20px;padding:16px;background:var(--black);color:var(--white)}
+.black .cmd{border:2px solid var(--dark)}
+.tree{padding:20px;border:2px solid var(--dark)}
+.limits{margin:28px 0 0;padding:0;list-style:none;columns:2;column-gap:clamp(28px,5vw,72px)}
+.limits li{break-inside:avoid;padding:0 0 18px}
+footer p+p{margin-top:12px}
+
+@media(max-width:860px){
+  .hero .in,.tour li,.tour li:nth-child(even),.two{grid-template-columns:minmax(0,1fr)}
+  .tour li:nth-child(even) div:first-child{order:0}
+  .facts{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .limits{columns:1}
+}
+@media(max-width:560px){
+  nav a:not(:first-child):not(:last-child){display:none}
+  .facts{grid-template-columns:minmax(0,1fr);gap:24px}
+  .win{box-shadow:7px 7px 0 3px var(--black)}
+  /* keep the text in the pictures readable: swipe sideways inside the window */
+  .view{overflow-x:auto}
+  .view img{width:640px;max-width:none}
+}
+</style>
+</head>
+<body>
+
+<nav aria-label="Page">
+  <a href="#top">J-D-C</a>
+  <a href="#tour">Tour</a>
+  <a href="#folder">The folder</a>
+  <a href="#limits">Limits</a>
+  <a href="#run">Run it</a>
+</nav>
+
+<main id="top">
+<header class="band blue hero">
+  <div class="in">
+    <div>
+      <h1>Your agent proposes. You decide, on the diagram.</h1>
+      <p>Jethro's Data Canvas keeps design documents, system diagrams and ERDs in one folder on your computer. Claude Code or Codex can work in it. What they change through its command line waits until you keep it or reject it.</p>
+      <div class="btns"><a class="btn" href="#run">Run it</a><a class="btn" href="#tour">Two-minute tour</a></div>
+    </div>
+    <figure class="win">
+      <figcaption><span>Review: Limit failed sign-ins</span><span aria-hidden="true">[X]</span></figcaption>
+      <div class="view" tabindex="0" role="region" aria-label="Screenshot, scrolls sideways on small screens"><img src="img/review.jpg" width="2560" height="1720" alt="The review screen. An agent explains why it changed the sign-in design, and the two shapes it added glow green on the system diagram."></div>
+    </figure>
+  </div>
+</header>
+<div class="vga" aria-hidden="true"><i style="background:#000"></i><i style="background:#00a"></i><i style="background:#0a0"></i><i style="background:#0aa"></i><i style="background:#a00"></i><i style="background:#a0a"></i><i style="background:#a50"></i><i style="background:#aaa"></i><i style="background:#555"></i><i style="background:#55f"></i><i style="background:#5f5"></i><i style="background:#5ff"></i><i style="background:#f55"></i><i style="background:#f5f"></i><i style="background:#ff5"></i><i style="background:#fff"></i></div>
+
+<section class="band" aria-label="What it costs and where it runs">
+  <dl class="in facts">
+    <div><dt>Free</dt><dd>MIT licensed. The source is on GitHub. There is no paid plan.</dd></div>
+    <div><dt>Local</dt><dd>It listens on 127.0.0.1 and nowhere else. No cloud, no telemetry.</dd></div>
+    <div><dt>No account</dt><dd>You open a folder. That is the sign-up.</dd></div>
+    <div><dt>No 3-file limit</dt><dd>It stops listing after 20,000 files. That is a safety stop, not a price tier.</dd></div>
+  </dl>
+</section>
+
+<section class="band" id="tour" style="padding-top:0">
+  <div class="in">
+    <h2>The tour takes two minutes</h2>
+    <p class="lead">One project, start to finish: a sign-in feature. It comes with the app. Every picture is the real program. The agent's part was played by a script using the same commands an agent uses.</p>
+    <ol class="tour">
+      <li>
+        <div><h3>Write down what it must do</h3><p>Documents are Markdown files. Read them, edit the source, see both side by side, or write like in a word processor. Templates cover requirements, decisions, API specs and test plans.</p></div>
+        <figure class="win"><figcaption><span>docs/sign-in-requirement.md</span><span aria-hidden="true">[X]</span></figcaption><div class="view" tabindex="0" role="region" aria-label="Screenshot, scrolls sideways on small screens"><img loading="lazy" src="img/document.jpg" width="2040" height="1370" alt="A requirement open in the document reader, with acceptance criteria as a checklist and an outline beside it."></div></figure>
+      </li>
+      <li>
+        <div><h3>Draw how it fits together</h3><p>Drag services, databases, queues and people onto a board and connect them. A card on the board can open the requirement behind it. Export PNG, SVG or Mermaid.</p></div>
+        <figure class="win"><figcaption><span>boards/sign-in-system.board.json</span><span aria-hidden="true">[X]</span></figcaption><div class="view" tabindex="0" role="region" aria-label="Screenshot, scrolls sideways on small screens"><img loading="lazy" src="img/board.jpg" width="2560" height="1720" alt="A system diagram in the board editor: a web app, an auth API inside a trust boundary, a database, a rate-limit store and Google sign-in."></div></figure>
+      </li>
+      <li>
+        <div><h3>Model the data</h3><p>Tables, keys, indexes and crow's-foot relationships. Paste MySQL <code>CREATE TABLE</code> code and get the diagram. Export it back to MySQL. Other databases are not supported yet.</p></div>
+        <figure class="win"><figcaption><span>models/identity.erd.json</span><span aria-hidden="true">[X]</span></figcaption><div class="view" tabindex="0" role="region" aria-label="Screenshot, scrolls sideways on small screens"><img loading="lazy" src="img/erd.jpg" width="2560" height="1720" alt="An entity relationship diagram with users, roles, user_roles and sessions, joined by crow's-foot lines."></div></figure>
+      </li>
+      <li>
+        <div><h3>Let the agent work, then judge it</h3><p>The agent uses a small command, <code>jdc</code>. Its changes go to a draft and your files stay as they were. Here it added an email alert, which is good, and a table nobody needs. Reject the table and say why. Apply the other four pieces.</p></div>
+        <figure class="win"><figcaption><span>Review: Apply 4 of 5</span><span aria-hidden="true">[X]</span></figcaption><div class="view" tabindex="0" role="region" aria-label="Screenshot, scrolls sideways on small screens"><img loading="lazy" src="img/review-reject.jpg" width="2040" height="1370" alt="The proposed table login_attempts is greyed out and set to Reject, with the reason: The rate-limit store already counts these."></div></figure>
+      </li>
+      <li>
+        <div><h3>The timeline remembers why</h3><p>Every review you keep becomes one entry: what changed, the agent's reasons, the risks, and what you refused. The next agent can read it with <code>jdc timeline</code> before it starts, so nobody has to propose that table twice.</p></div>
+        <figure class="win"><figcaption><span>Timeline</span><span aria-hidden="true">[X]</span></figcaption><div class="view" tabindex="0" role="region" aria-label="Screenshot, scrolls sideways on small screens"><img loading="lazy" src="img/timeline.jpg" width="2040" height="1370" alt="A timeline entry with the reason, a decision, a risk, and a Not kept section naming the rejected table."></div></figure>
+      </li>
+      <li>
+        <div><h3>Check that nothing was forgotten</h3><p>The traceability report has one row per requirement: what implements it, what tests it, what was decided. Gaps are listed below. It counts links you recorded. It does not prove that code works, and it says so.</p></div>
+        <figure class="win"><figcaption><span>Traceability</span><span aria-hidden="true">[X]</span></figcaption><div class="view" tabindex="0" role="region" aria-label="Screenshot, scrolls sideways on small screens"><img loading="lazy" src="img/trace.jpg" width="2040" height="1370" alt="The traceability report: one requirement, implemented by Sign-in API, tested by Sign-in test plan, no gaps."></div></figure>
+      </li>
+      <li class="phone">
+        <div><h3>Send it to somebody without the app</h3><p>Export writes the whole project to one HTML file with the documents, diagrams and report inside. It opens in a browser, on a phone, with no internet. One file. Email it.</p></div>
+        <figure class="win"><figcaption><span>export.html</span><span aria-hidden="true">[X]</span></figcaption><div><img loading="lazy" src="img/export.jpg" width="780" height="1560" alt="The exported project on a phone-sized screen, showing the sign-in system diagram."></div></figure>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<section class="band black" id="folder">
+  <div class="in two">
+    <div>
+      <h2>It is a folder</h2>
+      <p>Plain Markdown and JSON. Copy it, zip it, put it in Git, open it in Notepad. If this program disappears, your designs do not.</p>
+      <p>Each overwrite keeps the older version, up to 40 per file. Deleted files go to a trash you can restore from. If a file changes on disk while you have unsaved edits, the app asks you what to do.</p>
+    </div>
+<pre class="tree" tabindex="0" aria-label="Folder layout"><b>my-project/</b>
+  jdc.json        name and format version
+  AGENTS.md       instructions for agents
+  links.json      what implements, tests, decides
+  <b>docs/</b>           Markdown
+  <b>boards/</b>         system diagrams, JSON
+  <b>models/</b>         ERDs, JSON
+  <b>timeline/</b>       what changed and why
+  <b>.jdc/</b>           history, trash, open review</pre>
+  </div>
+</section>
+
+<section class="band" id="run">
+  <div class="in">
+    <h2>Run it</h2>
+    <div class="two" style="margin-top:32px">
+      <div>
+        <h3>In your browser</h3>
+        <p>You need Git and Node.js 20 or newer. The first start installs packages and builds the app, about a minute. Later starts are immediate. This opens the project from the tour:</p>
+<pre class="cmd" tabindex="0" aria-label="Commands">git clone https://github.com/Jethro663/data-canvas
+cd data-canvas
+./start.sh examples/sample-design</pre>
+        <p>On Windows, the last line is <code>start.bat examples\sample-design</code>.</p>
+      </div>
+      <div>
+        <h3>As a desktop app</h3>
+        <p>One window, written in Rust, no Node.js needed. Installers for Linux, Windows and macOS are attached to each green run of the <a href="https://github.com/Jethro663/data-canvas/actions/workflows/desktop.yml">Desktop app workflow</a>, under Artifacts. GitHub asks you to sign in to download them.</p>
+        <p>They are not code-signed, so Windows and macOS warn you the first time. The <a href="https://github.com/Jethro663/data-canvas#desktop-app">README</a> says what to click.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="limits" style="padding-top:0">
+  <div class="in">
+    <h2>Known limits</h2>
+    <ul class="limits">
+      <li><b>Version 0.1.0.</b> It is young. Keep your project in Git.</li>
+      <li><b>One person, one computer.</b> There is no live collaboration and no sync.</li>
+      <li><b>Review covers the <code>jdc</code> command.</b> An agent that edits the files directly goes around it. The app tells you and keeps the old version.</li>
+      <li><b>ERDs speak MySQL only.</b></li>
+      <li><b>Tested on GitHub's Windows, macOS and Linux machines,</b> with Chrome, Edge and Safari's engine. Firefox is untested.</li>
+    </ul>
+  </div>
+</section>
+</main>
+
+<footer class="band blue">
+  <div class="in">
+    <p><a href="https://github.com/Jethro663/data-canvas">Source on GitHub</a>. MIT licensed.</p>
+    <p>This page has no JavaScript, no cookies and 16 colors. The screenshots use more. They were not consulted.</p>
+  </div>
+</footer>
+</body>
+</html>
