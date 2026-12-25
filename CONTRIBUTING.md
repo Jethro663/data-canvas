@@ -6,3 +6,5 @@
 4. By submitting a contribution, you agree to provide it under this repository's MIT license and confirm you have the right to do so. Preserve third-party notices and identify new dependencies and their licenses.
 
 Project maintainers review contributions; submission does not guarantee acceptance. This policy can evolve as the project grows.
+
+The front page is `docs/site/index.html`, plain HTML with no build step. When a change alters how the app looks, run `npm run build && node docs/site/shots.mjs` to take its pictures and the README's again.
