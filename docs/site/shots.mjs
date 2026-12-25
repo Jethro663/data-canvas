@@ -57,7 +57,7 @@ try {
     await page.keyboard.type(title);
     await page.keyboard.press("Enter");
   };
-  const dock = (name) => page.locator(".activitybar").getByRole("button", { name });
+  const dock = (name) => page.locator(".activitybar").getByRole("button", { name, exact: true });
 
   await page.goto(`http://127.0.0.1:${PORT}/`);
   await page.getByText("Sign-in requirement").first().waitFor();
@@ -130,6 +130,58 @@ try {
   await dock("Traceability report").click();
   await page.getByText("Gaps (").waitFor();
   await shot("trace");
+
+  // ---- the code arrives. It matches the design, until somebody changes it.
+  const put = async (file, text) => { await fs.mkdir(path.dirname(path.join(ws, file)), { recursive: true }); await fs.writeFile(path.join(ws, file), text); };
+  await put("db/schema.sql", `CREATE TABLE users (
+  id bigint unsigned NOT NULL PRIMARY KEY,
+  email varchar(255) NOT NULL UNIQUE,
+  name varchar(255) NOT NULL,
+  password varchar(255),
+  invited_by bigint unsigned REFERENCES users (id)
+);
+CREATE TABLE roles (id bigint unsigned NOT NULL PRIMARY KEY, name varchar(50) NOT NULL UNIQUE);
+CREATE TABLE user_roles (
+  user_id bigint unsigned NOT NULL REFERENCES users (id),
+  role_id bigint unsigned NOT NULL REFERENCES roles (id),
+  PRIMARY KEY (user_id, role_id)
+);
+CREATE TABLE sessions (
+  id varchar(255) NOT NULL PRIMARY KEY,
+  user_id bigint unsigned REFERENCES users (id),
+  last_activity int NOT NULL
+);
+`);
+  await put("server/session.js", `export function startSession(user) {\n  return { id: crypto.randomUUID(), userId: user.id };\n}\n`);
+  await put("server/auth.js", `import express from "express";
+import { startSession } from "./session.js";
+
+export const auth = express.Router();
+auth.post("/api/login", (req, res) => res.json(startSession(req.body)));
+auth.post("/api/logout", (req, res) => res.sendStatus(204));
+`);
+  await put("tests/auth.test.js", `import { auth } from "../server/auth.js";\n\ntest("signs in", () => expect(auth).toBeDefined());\n`);
+  for (let i = 0; !JSON.stringify(jdc("tree")).includes("server/auth.js"); i++) { if (i > 40) throw new Error("The app did not see the code"); await page.waitForTimeout(250); }
+  await open("Sign-in API");
+  await dock("Code").click();
+  await page.getByLabel("Pin a file").fill("server/auth.js");
+  await page.locator(".code-panel button", { hasText: "auth.js" }).first().click();
+  await page.locator(".code-panel .chip", { hasText: "checked" }).waitFor();
+  await fs.appendFile(path.join(ws, "server/auth.js"), `auth.post("/api/unlock", (req, res) => res.sendStatus(204));\n`);
+  await fs.appendFile(path.join(ws, "db/schema.sql"), "ALTER TABLE users ADD COLUMN locked_until timestamp;\n");
+
+  await page.locator(".banner:visible", { hasText: "auth.js changed" }).waitFor();
+  await shot("stale");
+  await page.locator(".scan-open").click();
+  await page.getByText("users.locked_until", { exact: true }).waitFor();
+  await dock("Code").click();
+  await shot("scan");
+
+  await dock("Library").click();
+  await page.getByRole("button", { name: /Background jobs/ }).click();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByText(/^Step 2 of/).scrollIntoViewIfNeeded();
+  await shot("library");
 
   const [download] = await Promise.all([page.waitForEvent("download"), page.locator(".menu").getByRole("button", { name: "Export" }).click()]);
   const file = path.join(base, "export.html");

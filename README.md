@@ -51,6 +51,12 @@ That needs Node.js 20 or newer and opens the project from the tour below. There 
 
 ![A timeline entry with the reason, a decision, a risk and the rejected table](docs/site/img/timeline.jpg)
 
+**5. The code changes, and the canvas notices.** Keep the canvas in the folder that holds the code. Here somebody added a column and told nobody. The scan found it. On a project with no canvas yet, the same scan drafts one for you to review.
+
+![The code scan lists the column users.locked_until, which is in the code and not on the canvas](docs/site/img/scan.jpg)
+
+Not sure how to build it in the first place? The [Library](#library) has eight architectures to step through and copy.
+
 Every picture is the real app. [`docs/site/shots.mjs`](docs/site/shots.mjs) takes them, playing the agent with the same commands an agent uses. The longer tour is a web page: open [`docs/site/index.html`](docs/site/index.html) from your copy. It has no JavaScript and 16 colors.
 
 ## ▓▓ WHAT IT DOES ▓▓
