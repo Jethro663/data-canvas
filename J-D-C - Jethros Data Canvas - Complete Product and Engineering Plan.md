@@ -21,7 +21,7 @@ While the app runs, a coding agent such as Claude Code or Codex can list, read, 
 3. **One source of truth.** Each item has one file. Board cards point to documents by id instead of copying them.
 4. **Agent-ready.** Every item type has a validated CLI path, stable ids, revision checks and JSON errors with a suggested fix.
 5. **Protect user work.** Every overwrite keeps the previous version; deletes go to a trash folder; conflicting edits are shown, never silently merged.
-6. **Practical.** Keyboard shortcuts, undo, search, light and dark themes, and a familiar VS Code-style layout.
+6. **Practical.** Keyboard shortcuts, undo, search, light and dark themes, and a layout people know from code editors, with a look of its own.
 
 ### Scope boundary
 

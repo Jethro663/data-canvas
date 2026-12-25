@@ -169,7 +169,7 @@ export function DocEditor({ tab, active }: { tab: Tab; active: boolean }) {
           <Rich body={body} docPath={tab.path} resetKey={resetKey} onChange={(b) => edit(fmPrefix + b)} onSave={doSave} toast={app.toast} />
         )}
         {outline && mode !== 'rich' && rendered.headings.length > 1 && (
-          <nav className="panel-body" style={{ flex: '0 0 220px', borderLeft: '1px solid var(--border)', background: 'var(--side)', padding: '8px 0' }} aria-label="Outline">
+          <nav className="panel-body outline" aria-label="Outline">
             <div className="panel-title" style={{ paddingLeft: 12 }}>Outline</div>
             {rendered.headings.map((h) => (
               <div key={h.id} className="tree-row" style={{ paddingLeft: 12 * h.level }} onClick={() => jumpTo(h)} title={h.text}><span className="name">{h.text}</span></div>

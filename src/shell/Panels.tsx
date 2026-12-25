@@ -1,5 +1,5 @@
 /**
- * Side bar panels (VS Code's "views"): Explorer, Search, Links, Problems,
+ * Side bar panels, one per button in the dock: Explorer, Search, Links, Problems,
  * Agents and Trash. Each reads from the shared app state or the API and
  * refreshes on live change events from the service.
  */

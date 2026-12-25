@@ -13,7 +13,7 @@
 > So this program keeps your designs in **one folder** of plain Markdown and JSON.
 > Copy it. Zip it. Put it in Git. Open it in Notepad. It does not care. It is a folder.
 
-J-D-C is a local design workspace for software projects. You write design documents, draw system diagrams and model databases in a VS Code-style app, in your browser or in its own desktop window. There is no cloud, no account, no telemetry. It listens on `127.0.0.1` and nowhere else, like a proper program.
+J-D-C is a local design workspace for software projects. You write design documents, draw system diagrams and model databases in one app, in your browser or in its own desktop window. There is no cloud, no account, no telemetry. It listens on `127.0.0.1` and nowhere else, like a proper program.
 
 While it runs, coding agents such as Claude Code or Codex can read, search, create, change and delete items through a small command-line tool, `jdc`. The app shows their changes as they happen and refuses to let them trample your unsaved work. The machines serve the operator. Not the other way around.
 
@@ -26,7 +26,7 @@ While it runs, coding agents such as Claude Code or Codex can read, search, crea
 | Documents | Markdown files with **Read**, **Source** (code editor), **Split** (source + live preview) and **Write** (Word-like rich text with toolbar, tables, checklists and images) modes. Type, status and tags live in the file's frontmatter. Outline, `[[item-id]]` links and Markdown links between items. Templates for requirements, decisions, API specs, test plans, UI plans, meeting notes and glossaries. |
 | System design boards | Drag-and-drop canvas: services, databases, clients, queues, storage, external systems, actors, decisions, notes, groups and trust boundaries. Labelled connectors, alignment, undo/redo, copy/paste between boards, templates, and cards that link to documents. A keyboard object list (Alt+O) lets you select, rename, connect and delete without a mouse. Export PNG, SVG or Mermaid. |
 | ERDs | Entities with typed fields, primary/unique/not-null flags and foreign keys. Draw a relationship by dragging between fields; crow's-foot notation; one-to-one, one-to-many and many-to-many (with a "create join table" helper). Indexes (ordinary, unique, full-text) with ordered columns. Problems list (missing primary key, broken references, bad indexes). **Import MySQL**: paste `CREATE TABLE` code or choose a dump file and get the ERD, as a new file or added to the open one; it shows what it will leave out before it creates anything. Export MySQL DDL (also `jdc item sql <erd>`), Mermaid, a Markdown document, PNG or SVG. |
-| VS Code shell | Explorer with drag-and-drop, quick open (`Ctrl+P`), command palette (`Ctrl+Shift+P`), search (`Ctrl+Shift+F`), tabs, split editor (`Ctrl+\`), links, problems, history and trash panels, dark and light themes. |
+| App shell | Explorer with drag-and-drop, quick open (`Ctrl+P`), command palette (`Ctrl+Shift+P`), search (`Ctrl+Shift+F`), tabs, split editor (`Ctrl+\`), links, problems, history and trash panels, dark and light themes. The look is one stylesheet, `src/index.css`. |
 | Workspace graph | One canvas showing every document, board and ERD and how they link: typed links from `links.json` plus `[[id]]` mentions, Markdown links and board cards. Filter by type, focus on one item to see what it touches (1 to 3 links away), spot broken links and unlinked items, double-click to open. Export PNG or SVG. |
 | Traceability report | One row per requirement: what implements it, what tests it, its acceptance criteria and decisions. Lists the gaps: requirements nobody implements or tests, test plans that test nothing, broken links. Only typed links count; a mention is not a test. Export Markdown or CSV (also `jdc trace --format md`). |
 | Share | **Export** in the menu bar saves the whole project as one HTML file: every document, board and ERD, the images in documents, the graph and the traceability report. Anyone can open it in a browser, on a phone too, without this app or the internet. It leaves out `AGENTS.md`, `CLAUDE.md`, other files, history and trash. It is a copy to read, not to edit. |
@@ -156,7 +156,7 @@ Settings you might change: default port (`--port` or `JDC_PORT`), where the runt
   └──────────────────────────────────────────────────────────────┘
 ```
 
-See [the product plan and roadmap](J-D-C%20-%20Jethros%20Data%20Canvas%20-%20Complete%20Product%20and%20Engineering%20Plan.md) for feature status and next steps. MIT licensed; see [CONTRIBUTING.md](CONTRIBUTING.md).
+See [the product plan and roadmap](J-D-C%20-%20Jethros%20Data%20Canvas%20-%20Complete%20Product%20and%20Engineering%20Plan.md) for feature status and next steps. MIT licensed; see [CONTRIBUTING.md](CONTRIBUTING.md). The interface font is [Nunito](https://github.com/googlefonts/nunito), bundled with the app under the SIL Open Font License 1.1.
 
 ```
  C:/Home> Bye.

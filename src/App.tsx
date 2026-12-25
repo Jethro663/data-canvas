@@ -1,6 +1,6 @@
 /**
  * J-D-C shell: title bar, activity bar, side bar, editor groups with tabs,
- * status bar, command palette and dialogs (a VS Code-style layout).
+ * status bar, command palette and dialogs (the look is in index.css).
  *
  * Data flow:
  *   - On start the UI asks the local service for its status and the open
@@ -379,7 +379,7 @@ export default function App() {
         </header>
 
         {!ws ? (
-          <div style={{ minHeight: 0 }}><Welcome recent={status.recent} cli={status.cli} hasWorkspace={false} onPick={() => setPicker(true)} onOpenRecent={(p) => api.open(p).then(refresh).catch((e) => toast(e.message, 'error'))} /></div>
+          <div className="no-folder"><Welcome recent={status.recent} cli={status.cli} hasWorkspace={false} onPick={() => setPicker(true)} onOpenRecent={(p) => api.open(p).then(refresh).catch((e) => toast(e.message, 'error'))} /></div>
         ) : (
           <div className={`main${panel ? '' : ' no-side'}`} style={{ ['--sidebar-w' as string]: `${sideW}px` }}>
             <nav className="activitybar" aria-label="Views">
@@ -445,17 +445,20 @@ export default function App() {
           </div>
         )}
 
-        <footer className={`statusbar${ws ? '' : ' no-ws'}`}>
-          {ws ? <button className="item" title={ws.root} onClick={() => setPicker(true)}><Icon name="folder" />{ws.name}</button> : <span className="item">No folder open</span>}
-          {ws && <button className="item" title="Problems" onClick={() => setPanel('problems')}><Icon name="error" />{errorCount}<Icon name="warning" />{warnCount}</button>}
-          {!connected && <span className="item" style={{ background: '#a1260d' }}><Icon name="sync" />Reconnecting to the J-D-C service…</span>}
-          {ws && !ws.watching && <span className="item" title={ws.watchError ?? ''}>Polling for file changes</span>}
-          <span className="spacer" />
-          {dirty.size > 0 && <span className="item">{dirty.size} unsaved</span>}
-          {activeEntry && <span className="item">{activeEntry.type === 'doc' ? 'Markdown' : activeEntry.type === 'board' ? 'Board' : activeEntry.type === 'erd' ? 'ERD' : 'File'}{activeEntry.status ? ` · ${activeEntry.status}` : ''}</span>}
-          {activeEntry && <span className="item mono" title="Revision (content hash) used to detect conflicting changes">rev {activeEntry.rev?.slice(0, 7)}</span>}
-          {ws && <button className="item" title="Agents can use the jdc CLI while this is on. Click to toggle." onClick={() => api.setAccess(!status.agentAccess).then(refresh)}><Icon name="robot" />Agents {status.agentAccess ? 'on' : 'off'}</button>}
-          <span className="item">J-D-C {status.version}</span>
+        <footer className="statusbar">
+          <div className="start">
+            {ws ? <button className="item ws" title={ws.root} onClick={() => setPicker(true)}><Icon name="folder" /><span>{ws.name}</span></button> : <span className="item">No folder open</span>}
+            {ws && <button className="item" title="Problems" onClick={() => setPanel('problems')}><Icon name="error" />{errorCount}<Icon name="warning" />{warnCount}</button>}
+            {!connected && <span className="item alert"><Icon name="sync" />Reconnecting to the J-D-C service…</span>}
+            {ws && !ws.watching && <span className="item" title={ws.watchError ?? ''}>Polling for file changes</span>}
+          </div>
+          <div className="end">
+            {dirty.size > 0 && <span className="item">{dirty.size} unsaved</span>}
+            {activeEntry && <span className="item type">{activeEntry.type === 'doc' ? 'Markdown' : activeEntry.type === 'board' ? 'Board' : activeEntry.type === 'erd' ? 'ERD' : 'File'}{activeEntry.status ? ` · ${activeEntry.status}` : ''}</span>}
+            {activeEntry && <span className="item mono rev" title="Revision (content hash) used to detect conflicting changes">rev {activeEntry.rev?.slice(0, 7)}</span>}
+            {ws && <button className="item" title="Agents can use the jdc CLI while this is on. Click to toggle." onClick={() => api.setAccess(!status.agentAccess).then(refresh)}><Icon name="robot" />Agents {status.agentAccess ? 'on' : 'off'}</button>}
+            <span className="item version">J-D-C {status.version}</span>
+          </div>
         </footer>
       </div>
 

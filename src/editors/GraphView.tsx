@@ -206,7 +206,7 @@ function GraphInner({ tab, active }: { tab: Tab; active: boolean }) {
     return {
       id: e.key, source: e.from, target: e.to, type: 'link', selectable: false, zIndex: 0,
       data: { edge: e, dim, showLabel: showLabels, offset },
-      markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16, color: e.explicit ? '#3794ff' : '#8f8f8f' },
+      markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16, color: color },
       style: { stroke: color, strokeWidth: e.explicit ? 1.6 : 1.2, strokeDasharray: e.explicit ? undefined : '5 4', opacity: dim ? 0.12 : 1 },
     }
     })
