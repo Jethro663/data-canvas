@@ -1,0 +1,140 @@
+/**
+ * First-start and browser check, run by CI on Windows, macOS and Linux.
+ *
+ * It does what a new user does: runs start.bat or start.sh with a relative
+ * folder name, waits for install and build, opens the page in a real browser,
+ * then edits a document, draws on a board and checks the files on disk.
+ * Every step runs even when an earlier one failed, so one run shows all problems.
+ *
+ * Usage:  node tests/ui-smoke.mjs
+ * It is not part of `npm test`, because it needs Playwright and a browser:
+ *   JDC_PLAYWRIGHT  folder holding node_modules/playwright-core (or playwright)
+ *   JDC_BROWSERS    comma list of chrome, msedge (installed browsers), chromium,
+ *                   webkit (Playwright's own copies). Default: chromium
+ *   JDC_SHOTS       folder for screenshots. Default: a temporary folder
+ */
+import { spawn, spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const WIN = process.platform === "win32";
+const MOD = process.platform === "darwin" ? "Meta" : "Control";
+const PORT = 4970;
+const load = createRequire(path.resolve(process.env.JDC_PLAYWRIGHT || REPO, "x.js"));
+let playwright;
+try { playwright = load("playwright-core"); } catch { playwright = load("playwright"); }
+
+const base = await fs.mkdtemp(path.join(os.tmpdir(), "jdc-ui-"));
+const shots = path.resolve(process.env.JDC_SHOTS || path.join(base, "shots"));
+await fs.mkdir(shots, { recursive: true });
+await fs.cp(path.join(REPO, "examples", "sample-design"), path.join(base, "My Designs"), { recursive: true });
+
+let failures = 0;
+async function step(name, run) {
+  try { await run(); console.log(`ok      ${name}`); } catch (err) { failures++; console.log(`FAILED  ${name}\n        ${String(err?.message || err).split("\n").slice(0, 6).join("\n        ")}`); }
+}
+async function until(check, what, ms = 10000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    if (await check()) return;
+    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
+// ---- start the app the way a person does, from another folder
+let log = "";
+const args = ["My Designs", "--no-open", "--port", String(PORT)];
+const env = { ...process.env, JDC_RUNTIME_DIR: path.join(base, "runtime") };
+const child = WIN
+  ? spawn(`"${path.join(REPO, "start.bat")}" ${args.map((a) => `"${a}"`).join(" ")}`, { cwd: base, env, shell: true })
+  : spawn(path.join(REPO, "start.sh"), args, { cwd: base, env });
+for (const s of [child.stdout, child.stderr]) s.on("data", (d) => { log += d; process.stdout.write(d); });
+const stop = () => { if (WIN) spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"]); else child.kill(); };
+
+const ws = path.join(base, "My Designs");
+await step("the start script installs, builds and starts the app", () => until(() => { if (child.exitCode !== null) throw new Error(`it stopped with code ${child.exitCode}`); return log.includes("Press Ctrl+C"); }, "the app", 300000));
+await step("a relative folder means the folder you are standing in", () => { if (!/^Workspace: .*My Designs\s*$/m.test(log)) throw new Error(log.match(/^(Workspace|No workspace|Could not).*$/m)?.[0]); });
+
+for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
+  let browser, page;
+  const errors = [];
+  await step(`[${name}] starts`, async () => {
+    const installed = name === "chrome" || name === "msedge";
+    browser = await playwright[installed ? "chromium" : name].launch(installed ? { channel: name } : {});
+    page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
+    page.setDefaultTimeout(10000);
+    page.on("pageerror", (e) => errors.push(String(e)));
+    await page.goto(`http://127.0.0.1:${PORT}/`);
+    await page.getByText("Sign-in requirement").first().waitFor();
+    console.log(`        ${name} ${browser.version()}`);
+  });
+  if (!page) { await browser?.close(); continue; }
+  const shot = (label) => page.screenshot({ path: path.join(shots, `${process.platform}-${name}-${label}.png`) });
+  const openFile = async (title) => {
+    await page.keyboard.press(`${MOD}+p`);
+    await page.keyboard.type(title);
+    await page.keyboard.press("Enter");
+  };
+  // On a Mac, Option+letter types a symbol: the browser reports key "Dead" or
+  // "ø" and only `code` still names the letter. Send exactly that event.
+  const macOption = (code, key) => page.evaluate(([c, k]) => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { altKey: true, code: c, key: k, bubbles: true, cancelable: true })), [code, key]);
+
+  await step(`[${name}] edits a document in Source mode and saves with the keyboard`, async () => {
+    await openFile("Sign-in API");
+    await page.getByLabel("View mode").getByText("Source", { exact: true }).click();
+    await page.locator(".cm-content").click();
+    await page.keyboard.press(`${MOD}+${process.platform === "darwin" ? "ArrowDown" : "End"}`);
+    await page.keyboard.type(`Typed in ${name}`);
+    await page.keyboard.press(`${MOD}+s`);
+    await until(async () => (await fs.readFile(path.join(ws, "docs", "sign-in-api.md"), "utf8")).includes(`Typed in ${name}`), "the file on disk");
+    await shot("document");
+  });
+  await step(`[${name}] shows a change another program makes`, async () => {
+    await page.getByLabel("View mode").getByText("Read", { exact: true }).click();
+    await fs.appendFile(path.join(ws, "docs", "sign-in-api.md"), `\n\nOutside edit ${name}\n`);
+    await page.getByText(`Outside edit ${name}`).first().waitFor();
+  });
+  await step(`[${name}] copies and pastes a board shape with the keyboard`, async () => {
+    const file = path.join(ws, "boards", "sign-in-system.board.json");
+    const count = async () => JSON.parse(await fs.readFile(file, "utf8")).nodes.length;
+    const start = await count();
+    await openFile("Sign-in system");
+    await page.locator(".react-flow__node").first().waitFor();
+    await shot("board");
+    await page.locator(".react-flow__pane").click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press(`${MOD}+a`);
+    await page.keyboard.press(`${MOD}+c`);
+    await page.keyboard.press(`${MOD}+v`);
+    await until(async () => (await count()) > start, "the pasted shapes on disk");
+    await page.keyboard.press(`${MOD}+z`);
+    await until(async () => (await count()) === start, "undo on disk");
+  });
+  await step(`[${name}] opens the object list with Option+O as a Mac sends it`, async () => {
+    await macOption("KeyO", "ø");
+    await page.getByRole("button", { name: "Objects" }).and(page.locator("[aria-pressed=true]")).waitFor({ timeout: 3000 });
+  });
+  await step(`[${name}] opens an ERD`, async () => {
+    await openFile("Identity");
+    await page.locator(".react-flow__node:visible").first().waitFor();
+    await shot("erd");
+  });
+  await step(`[${name}] makes a new document with Option+N as a Mac sends it`, async () => {
+    await macOption("KeyN", "Dead");
+    await page.getByRole("dialog", { name: "New document" }).waitFor({ timeout: 3000 });
+    await page.keyboard.type(`From ${name}`);
+    await page.keyboard.press("Enter");
+    await until(() => fs.access(path.join(ws, "docs", `from-${name}.md`)).then(() => true, () => false), "the new file");
+  });
+  await step(`[${name}] ran without script errors`, () => { if (errors.length) throw new Error(errors.join("\n")); });
+  await browser.close();
+}
+
+stop();
+await fs.rm(path.join(base, "My Designs"), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
+console.log(failures ? `${failures} step(s) failed` : "All steps passed");
+process.exit(failures ? 1 : 0);
