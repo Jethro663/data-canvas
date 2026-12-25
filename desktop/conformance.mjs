@@ -63,7 +63,7 @@ class Side {
     const text = await res.text();
     const type = res.headers.get("content-type");
     let value = text;
-    if (type?.startsWith("application/json") && (res.status >= 400 || !route.includes("/api/file?"))) value = JSON.parse(text);
+    if (type?.startsWith("application/json") && (res.status >= 400 || method !== "GET" || !route.includes("/api/file?"))) value = JSON.parse(text);
     if (save) for (const [k, get] of Object.entries(save)) this.saved[k] = get(value);
     return this.neutral({ status: res.status, type, value });
   }
@@ -247,6 +247,39 @@ try {
   await waitFor("/api/tree", (v) => v.files.some((f) => f.path === "docs/opened.md") && !v.files.some((f) => f.path === "docs/open.md"));
   await sleep(500);
   await readAll();
+
+  // Nothing may get lost: folders, odd names and encodings, ids used twice, files other programs delete.
+  const long = `docs/${"long-folder-name/".repeat(5)}${"設".repeat(60)}`;
+  onDisk((ws) => {
+    const files = { "docs/del/a.md": "---\nid: doc-del\n---\n# A", "docs/del/b/c.md": "# C", "docs/del-link.md": "[[doc-del]]", "docs/latin.md": Buffer.from("# Caf\xe9", "latin1"), "docs/same1.md": "---\nid: doc-same\n---\n1", "docs/same2.md": "---\nid: doc-same\n---\n2", "docs/gone.md": "# Gone outside" };
+    if (process.platform !== "win32") files[`${long}.md`] = "one"; // needs paths over 260 characters
+    for (const [rel, body] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(ws, rel)), { recursive: true }); fs.writeFileSync(path.join(ws, rel), body); }
+  });
+  await waitFor("/api/tree", (v) => ["docs/del/b/c.md", "docs/latin.md", "docs/same2.md", "docs/gone.md"].every((p) => v.files.some((f) => f.path === p)));
+  await sleep(700);
+  if (process.platform !== "win32") {
+    await put(`/api/items/${enc(`${long}.md`)}`, { content: "two" });
+    await post("/api/file/move", { from: "docs/long-folder-name", to: "docs/shorter" });
+    await send({ route: `/api/items/${enc(`${long.replace("docs/long-folder-name", "docs/shorter")}.md`)}/history` });
+  }
+  await send({ method: "DELETE", route: "/api/file?path=docs%2Fdel" });
+  await send({ method: "DELETE", route: "/api/file?path=docs%2Fdel&force=1" });
+  for (const s of sides) s.saved.folder = (await (await fetch(`${s.url}/api/trash`, { headers: { "X-JDC-Token": s.tokens.ui } })).json())[0].name;
+  await post("/api/trash/restore", { name: "$folder" });
+  await send({ route: "/api/items/doc-del" });
+  await send({ route: "/api/items/docs%2Flatin.md" });
+  await put("/api/items/docs%2Flatin.md", { meta: { status: "draft" } });
+  await send({ method: "DELETE", route: "/api/items/docs%2Fsame1.md?force=1" });
+  await send({ route: "/api/items/docs%2Fsame2.md" });
+  await post("/api/items", { type: "doc", title: "Hidden", path: "build/" });
+  await post("/api/file/mkdir", { path: "docs/vendor/x" });
+  await post("/api/file/move", { from: "docs/del", to: "docs/target" });
+  await post("/api/file/move", { from: "links.json", to: "docs/l.json" });
+  await put("/api/file", { path: "docs", content: "a folder is there" });
+  onDisk((ws) => fs.rmSync(path.join(ws, "docs/gone.md")));
+  await waitFor("/api/trash", (v) => v.some((t) => t.originalPath === "docs/gone.md"));
+  await send({ route: "/api/trash" }, (r) => { r.value = r.value.map((t) => `${t.originalPath} ${t.actor}`).sort(); return r; });
+  await send({ route: "/api/tree" });
 
   // Agent review: changes go to a draft, and the person decides.
   await post("/api/review/mode", { enabled: true }, { as: "ui" });

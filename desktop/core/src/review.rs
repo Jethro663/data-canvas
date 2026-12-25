@@ -97,23 +97,23 @@ impl Review {
         let Some(draft) = &mut self.draft else { return Ok(()) };
         let base = self.state["base"].as_object_mut().expect("checked in load");
         let (target, base_file) = (join(draft.root(), rel), join(&self.dir.join("base"), rel));
-        let _ = fs::remove_file(&target);
         if !live.has(rel) {
+            let _ = fs::remove_file(&target);
             let _ = fs::remove_file(&base_file);
             base.shift_remove(rel);
             draft.reload(rel);
             return Ok(());
         }
-        fs::create_dir_all(target.parent().unwrap_or(draft.root()))?;
+        // Each file is replaced in one step. A crash that left it missing or half
+        // written would look as if the agent had deleted or changed it.
         if let Some(bytes) = live.bytes(rel) {
-            fs::create_dir_all(base_file.parent().unwrap_or(&self.dir))?;
-            fs::write(&target, bytes)?;
-            fs::write(&base_file, bytes)?;
+            replace_file(&target, |tmp| fs::write(tmp, bytes))?;
+            replace_file(&base_file, |tmp| fs::write(tmp, bytes))?;
         } else {
             // Images and other large files: a link costs no space. Saves replace
             // files instead of writing into them, so the original stays as it is.
             let real = join(live.root(), rel);
-            fs::hard_link(&real, &target).or_else(|_| fs::copy(&real, &target).map(drop))?;
+            replace_file(&target, |tmp| fs::hard_link(&real, tmp).or_else(|_| fs::copy(&real, tmp).map(drop)))?;
         }
         draft.reload(rel);
         let (id, title) = live.id_and_title(rel);
@@ -196,7 +196,7 @@ impl Review {
         self.sync(live)?;
         let mut changes = self.changes(live);
         if let Some(draft) = self.draft.as_ref().filter(|_| full) {
-            let shown = |ws: &Workspace, rel: &str| ws.bytes(rel).map(|b| String::from_utf8_lossy(b).into_owned());
+            let shown = |ws: &Workspace, rel: &str| ws.text(rel).map(String::from);
             for c in &mut changes {
                 let path = text(c, "path").to_string();
                 let old = some_text(c, "from").unwrap_or(&path).to_string();
