@@ -11,7 +11,7 @@
 import { createContext, useContext } from 'react'
 import type { Entry, Status, Tree } from './api'
 
-export interface Tab { key: string; path: string; view: 'item' | 'history' | 'graph' | 'trace' | 'review' | 'library' | 'welcome' | 'agents-guide'; deleted?: boolean }
+export interface Tab { key: string; path: string; view: 'item' | 'history' | 'graph' | 'trace' | 'review' | 'timeline' | 'library' | 'welcome' | 'agents-guide'; deleted?: boolean }
 export interface Group { tabs: Tab[]; active: string | null }
 export type Toast = { id: number; text: string; kind: 'info' | 'error' | 'agent'; action?: { label: string; run: () => void } }
 
