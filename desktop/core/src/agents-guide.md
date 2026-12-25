@@ -1,0 +1,63 @@
+# {{name}} — J-D-C design workspace
+
+This folder is a J-D-C (Jethro's Data Canvas) workspace: software design
+documents, system diagrams and ERDs stored as plain Markdown and JSON.
+People edit it in the J-D-C app; coding agents may read and change it too.
+
+## Layout
+
+| Path | What it holds |
+| --- | --- |
+| `jdc.json` | Workspace manifest. Do not change `id` or `formatVersion`. |
+| `docs/*.md` | Documents. Frontmatter: `id`, `title`, `type` (doc, requirement, decision, api, test-plan, ui-plan, note, glossary, meeting), `status` (draft, proposed, approved, implemented, outdated, archived), `tags`. |
+| `boards/*.board.json` | System design canvases: `nodes` (id, kind, label, x, y, width?, height?, parent?, ref?) and `edges` (id, from, to, label?). |
+| `models/*.erd.json` | ERDs: `entities` (id, name, fields[], x, y) with fields (id, name, type, pk, nullable, unique, default, references{entity, field}), optional `indexes` (id, name?, fields[] = field ids in column order, unique?, type? "fulltext") and `relationships` (from/to: entity, field?, cardinality one|many, optional). |
+| `links.json` | Typed links between item ids: requires, depends_on, implements, documents, tests, uses, references, decided_by, related_to. |
+| `assets/` | Images used by documents. |
+| `.jdc/` | App data: history/ (previous versions), trash/ (deleted files). Do not edit. |
+
+## How to make changes
+
+Prefer the `jdc` CLI while the app is running. It validates against the
+schemas, checks revisions so you never overwrite newer work, and the app
+shows your change immediately. Every command prints JSON.
+
+```sh
+{{jdc}} status
+{{jdc}} item list [--type doc|board|erd] [--status draft] [--tag auth]
+{{jdc}} item get <id-or-path>                 # content, data, revision ("rev"), links
+{{jdc}} search "password reset" [--type doc]
+{{jdc}} item create --type doc --title "Login flow" [--kind requirement] [--content-file body.md]
+{{jdc}} item create --type board --title "Auth system"
+{{jdc}} item update <id> --if-revision <rev> --content-file new.md      # whole Markdown file
+{{jdc}} item meta <id> --status approved --tags auth,login               # frontmatter only
+{{jdc}} item patch <id> --if-revision <rev> --ops '[{"op":"add","collection":"nodes","value":{"kind":"service","label":"API","x":200,"y":80}}]'
+{{jdc}} item delete <id> --if-revision <rev>                             # goes to .jdc/trash
+{{jdc}} link add <from-id> implements <to-id>
+{{jdc}} graph --focus <id> --depth 2                                     # what an item touches, before changing or deleting it
+{{jdc}} trace                                                        # requirements with no implements/tests link, and other gaps (--format md|csv)
+{{jdc}} problems
+{{jdc}} schema get board
+```
+{{windows}}
+Patch ops for boards and ERDs: `set` {key, value}; `add` {collection, value};
+`update` {collection, id, set}; `remove` {collection, id}. Collections:
+`nodes`, `edges`, `entities`, `relationships`, `entities/<entityId>/fields`,
+`entities/<entityId>/indexes`. Removing a field also removes it from its entity's indexes.
+`{{jdc}} item sql <erd-id>` prints MySQL DDL for an ERD, indexes included.
+
+If the app is closed (`APP_UNAVAILABLE`), you may edit the files directly.
+You may also edit files directly while it runs; the app reloads them live.
+
+## Rules
+
+1. Refer to items by `id`, not by path. Paths can change; ids do not.
+2. Read before you write, and pass `--if-revision` with the `rev` you read.
+   On `REVISION_CONFLICT`, read again and reapply your change.
+3. Keep existing ids, unknown fields and frontmatter keys you do not understand.
+4. Write pretty-printed JSON (2 spaces) and UTF-8 Markdown.
+5. Never delete without checking incoming links (`item get` shows them).
+6. Do not edit anything in `.jdc/`.
+7. Boards and models are checked: a change that adds an edge to a missing node,
+   a duplicate name or a key to a missing field is refused and nothing is saved.
+   Run `problems` to see what needs fixing.

@@ -4,3 +4,6 @@ jdc    text eol=lf
 *.sh   text eol=lf
 *.bat  -text
 *.cmd  -text
+
+# These are built into the desktop app, which must be the same from every system.
+desktop/core/** text eol=lf

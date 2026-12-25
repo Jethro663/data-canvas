@@ -22,6 +22,11 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WIN = process.platform === "win32";
 const RM = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 };
 
+// JDC_TEST_RUST=<folder with jdc and jdc-server> runs the same tests on the
+// desktop app's Rust service and command instead of the Node ones.
+const RUST = process.env.JDC_TEST_RUST && path.resolve(process.env.JDC_TEST_RUST);
+const program = (name, app) => (RUST ? [path.join(RUST, `${name === "main" ? "jdc-server" : "jdc"}${WIN ? ".exe" : ""}`)] : [process.execPath, path.join(app, name === "main" ? "server/main.mjs" : "bin/jdc.mjs")]);
+
 let base, wsDir, child, status, env;
 let log = "";
 
@@ -38,7 +43,8 @@ async function until(check, what, ms = 15000) {
 
 /** Run the CLI without a shell and return { code, json }. */
 function jdc(...args) {
-  const r = spawnSync(process.execPath, [path.join(base, "My Apps", "bin", "jdc.mjs"), ...args], { env, encoding: "utf8" });
+  const [command, ...first] = program("jdc", path.join(base, "My Apps"));
+  const r = spawnSync(command, [...first, ...args], { env, encoding: "utf8" });
   let json;
   try { json = JSON.parse(r.stdout); } catch { assert.fail(`Not JSON (exit ${r.status}): ${r.stdout}\n${r.stderr}`); }
   return { code: r.status, json, stderr: r.stderr };
@@ -51,7 +57,8 @@ before(async () => {
   wsDir = path.join(base, "Design Café");
   await fs.mkdir(wsDir);
   env = { ...process.env, JDC_RUNTIME_DIR: path.join(base, "runtime") };
-  child = spawn(process.execPath, [path.join(app, "server", "main.mjs"), wsDir, "--init", "--no-open", "--port", "4960"], { env });
+  const [command, ...first] = program("main", app);
+  child = spawn(command, [...first, wsDir, "--init", ...(RUST ? ["--state-dir", path.join(base, "state")] : ["--no-open"]), "--port", "4960"], { env });
   child.stdout.on("data", (d) => { log += d; });
   child.stderr.on("data", (d) => { log += d; });
   await until(() => log.includes("Press Ctrl+C"), "the service to start");
@@ -111,7 +118,8 @@ test("CLI errors are JSON with exit code 1, and nothing crashes on the way out",
 });
 
 test("CLI reports a closed app with exit code 2", () => {
-  const r = spawnSync(process.execPath, [path.join(base, "My Apps", "bin", "jdc.mjs"), "status"], { env: { ...env, JDC_RUNTIME_DIR: path.join(base, "nowhere") }, encoding: "utf8" });
+  const [command, ...first] = program("jdc", path.join(base, "My Apps"));
+  const r = spawnSync(command, [...first, "status"], { env: { ...env, JDC_RUNTIME_DIR: path.join(base, "nowhere") }, encoding: "utf8" });
   assert.equal(JSON.parse(r.stdout).error.code, "APP_UNAVAILABLE");
   assert.equal(r.status, 2);
 });

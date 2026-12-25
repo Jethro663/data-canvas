@@ -67,7 +67,7 @@ export default function App() {
     setToasts((t) => [...t.slice(-3), { id, text, kind, action }])
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 8000 : 4500)
   }, [])
-  const ask = useCallback((opts: AskOptions) => new Promise<string | null>((resolve) => setAsking({ opts, resolve })), [])
+  const ask = useCallback((opts: AskOptions) => new Promise<string | null>((resolve) => setAsking((open) => { open?.resolve(null); return { opts, resolve } })), [])
 
   const refresh = useCallback(async () => {
     const s = await api.status()
@@ -245,6 +245,53 @@ export default function App() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [groups, focused, activeTab, closeTab, splitRight, saveActive, saveAll, newItem])
+
+  // Requests from the desktop app's window (desktop/app/src/main.rs).
+  const dirtyNow = useRef(dirty)
+  useEffect(() => { dirtyNow.current = dirty }, [dirty])
+  const askSave = useCallback(async (title: string, ok: string) => {
+    if (!dirty.size) return true
+    const ans = await ask({ title, message: `${dirty.size} file${dirty.size > 1 ? 's have' : ' has'} unsaved changes.`, ok, alt: 'Discard changes' })
+    if (ans !== 'ok') return ans !== null
+    await saveAll()
+    // The editors report what is still unsaved a moment later.
+    for (let i = 0; i < 20 && dirtyNow.current.size; i++) await new Promise((r) => setTimeout(r, 50))
+    if (dirtyNow.current.size) toast('Some changes could not be saved. The window stays open.', 'error')
+    return !dirtyNow.current.size
+  }, [dirty, ask, saveAll, toast])
+  const windowAsking = useRef(false)
+  useEffect(() => onEvent(async (e) => {
+    if (e.type === 'download') toast(e.ok ? `Saved ${e.path ?? 'to your Downloads folder'}` : 'The download failed.', e.ok ? 'info' : 'error')
+    if (e.type !== 'close-request' && e.type !== 'open-request') return
+    if (e.type === 'close-request' && dirty.size) api.window({ close: false }).catch(() => {})
+    if (windowAsking.current) return // the question is already on screen
+    windowAsking.current = true
+    try {
+      if (e.type === 'close-request') {
+        if (await askSave('Close Data Canvas?', 'Save and close')) await api.window({ close: true })
+      } else if (e.path && (dirty.size ? await askSave(`Open ${e.path}?`, 'Save and open') : await ask({ title: 'Open this folder?', message: e.path, ok: 'Open' }))) {
+        await api.open(e.path)
+      }
+    } catch (err) { toast((err as Error).message, 'error') } finally { windowAsking.current = false }
+  }), [dirty, ask, askSave, toast])
+
+  // Browsers zoom by themselves; the desktop window leaves it to the page.
+  const desktop = status?.desktop === true
+  useEffect(() => {
+    if (!desktop) return
+    const set = (z: number) => { localStorage.setItem('jdc:zoom', String(z)); api.window({ zoom: z }).catch(() => {}) }
+    const now = () => Number(localStorage.getItem('jdc:zoom')) || 1
+    if (now() !== 1) set(now())
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return
+      const step = e.key === '+' || e.key === '=' ? 0.1 : e.key === '-' ? -0.1 : e.key === '0' ? 0 : null
+      if (step === null) return
+      e.preventDefault()
+      set(step ? Math.min(3, Math.max(0.5, Math.round((now() + step) * 10) / 10)) : 1)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [desktop])
 
   // Warn before leaving with unsaved documents.
   useEffect(() => {

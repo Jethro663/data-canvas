@@ -59,9 +59,9 @@ export interface ItemDetail extends Entry {
 }
 
 export interface WorkspaceInfo { root: string; name: string; initialized: boolean; manifest: any; truncated: boolean; watching: boolean; watchError: string | null }
-export interface Status { app: string; version: string; agentAccess: boolean; workspace: WorkspaceInfo | null; recent: string[]; cli: string; platform: string; url: string }
+export interface Status { app: string; version: string; agentAccess: boolean; workspace: WorkspaceInfo | null; recent: string[]; cli: string; platform: string; url: string; desktop?: boolean }
 export interface Tree { dirs: string[]; files: Entry[] }
-export interface ServerEvent { type: 'hello' | 'changed' | 'removed' | 'moved' | 'tree' | 'workspace' | 'access'; path?: string; id?: string; rev?: string; actor?: 'ui' | 'agent' | 'outside' | 'app'; from?: string; to?: string; enabled?: boolean; at?: string }
+export interface ServerEvent { type: 'hello' | 'changed' | 'removed' | 'moved' | 'tree' | 'workspace' | 'access' | 'close-request' | 'open-request' | 'download'; ok?: boolean; path?: string; id?: string; rev?: string; actor?: 'ui' | 'agent' | 'outside' | 'app'; from?: string; to?: string; enabled?: boolean; at?: string }
 
 export class ApiError extends Error {
   code: string
@@ -116,6 +116,8 @@ export const api = {
   restoreTrash: (name: string) => call('POST', '/api/trash/restore', { name }),
   setAccess: (enabled: boolean) => call<{ agentAccess: boolean }>('POST', '/api/access', { enabled }),
   activity: () => call<ServerEvent[]>('GET', '/api/activity'),
+  /** The desktop app's own window; refused in a browser. close: false means "wait, the person is being asked". */
+  window: (body: { close: boolean } | { zoom: number }) => call('POST', '/api/window', body),
   schemas: () => call<{ types: string[]; enums: { statuses: string[]; docKinds: string[]; nodeKinds: string[]; linkTypes: string[] } }>('GET', '/api/schemas'),
 }
 

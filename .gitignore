@@ -31,3 +31,6 @@ __pycache__/
 .jdc-local/
 examples/**/.jdc/
 examples/**/AGENTS.md
+desktop/target
+desktop/app/bin
+desktop/app/gen

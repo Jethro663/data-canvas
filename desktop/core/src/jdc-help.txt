@@ -1,0 +1,36 @@
+jdc — work with the running J-D-C app (all output is JSON)
+
+  jdc status                                   app, workspace, agent access
+  jdc open <folder> [--init] [--name N]        switch the app to a folder (--init creates jdc.json, folders, AGENTS.md)
+  jdc tree                                     every folder and file with type, id, rev
+  jdc schema list | jdc schema get <type>      types: workspace, doc, board, erd, links
+
+  jdc item list [--type doc|board|erd] [--status S] [--tag T] [--kind K]
+  jdc item get <id|path>                       content/data, rev, links in and out
+  jdc item create --type doc|board|erd --title T [--path P] [--kind K] [--status S] [--tags a,b]
+                  [--content TEXT | --content-file F] [--data JSON | --data-file F]
+  jdc item update <id> --if-revision R (--content TEXT | --content-file F | --data JSON | --data-file F)
+  jdc item meta <id> [--if-revision R] [--title T] [--status S] [--kind K] [--tags a,b]
+  jdc item patch <id> [--if-revision R] (--ops JSON | --ops-file F)
+  jdc item delete <id> [--if-revision R] [--force]
+  jdc item history <id> | jdc item restore <id> <version>
+  jdc item sql <erd-id|path>                   MySQL DDL for an ERD (tables, keys, indexes); prints SQL, not JSON
+
+  jdc search <query> [--type T] [--limit N]
+  jdc link list | jdc link add <from> <type> <to> [--note N] | jdc link remove <link-id>
+  jdc graph [--focus <id|path>] [--depth N] [--no-implicit]
+                                               items as nodes, links as edges (--focus: only items within N links)
+  jdc trace [--format json|md|csv]             traceability report: what implements and tests each requirement, and gaps
+                                               (md and csv print text, not JSON)
+  jdc problems
+  jdc file read <path> | jdc file write <path> (--content TEXT | --content-file F) [--if-revision R]
+  jdc file move <from> <to> | jdc file mkdir <path>
+  jdc trash list | jdc trash restore <name>
+  jdc activity                                 recent changes (app, agents, outside edits)
+
+Use "-" as a file name to read from stdin. Patch ops:
+  {"op":"set","key":"title","value":"..."}
+  {"op":"add","collection":"nodes","value":{"kind":"service","label":"API","x":100,"y":80}}
+  {"op":"update","collection":"entities/<entityId>/fields","id":"<fieldId>","set":{"nullable":false}}
+  {"op":"remove","collection":"edges","id":"<edgeId>"}
+  {"op":"add","collection":"entities/<entityId>/indexes","value":{"name":"users_email_idx","fields":["<fieldId>"],"unique":true}}

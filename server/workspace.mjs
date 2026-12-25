@@ -76,6 +76,10 @@ function checkDocMeta({ status, type }) {
   if (type != null && !DOC_KINDS.includes(type)) throw new JdcError("INVALID_INPUT", `Kind must be one of: ${DOC_KINDS.join(", ")} (got "${type}").`);
 }
 
+/** A hand-written file may hold a list or number where text belongs; one such title must not break search. */
+const asText = (v) => (v == null || typeof v === "string" ? v : String(v));
+const asList = (v) => (Array.isArray(v) ? v : []);
+
 /** Relative .md links and [[id]] mentions inside a Markdown body. */
 function markdownRefs(body, fromRel) {
   const refs = [];
@@ -120,6 +124,7 @@ export class Workspace {
     this.manifest = null;
     this.pending = new Map(); // rel -> timer (debounced watcher events)
     this.selfWrites = new Map(); // rel -> rev written by the app, to tell app writes from outside edits
+    this.reading = new Map(); // rel -> the last started read of it (see indexFile)
     this.watcher = null;
     this.dirWatchers = null; // Linux: folder -> its watcher
     this.truncated = false;
@@ -160,30 +165,39 @@ export class Workspace {
   }
 
   async scan() {
-    this.index.clear();
-    this.byId.clear();
-    this.dirs.clear();
+    // Requests come in while this runs, so the old index is never emptied. First
+    // list what is there, then drop what is gone, then read the files. Dropping
+    // goes first, or a moved file's id would still seem to be in use.
     this.truncated = false;
-    let count = 0;
+    const seen = new Set();
+    const files = [];
     const walk = async (absDir) => {
       let entries;
       try { entries = await fs.readdir(absDir, { withFileTypes: true }); } catch { return; }
       for (const ent of entries) {
-        if (count >= MAX_FILES) { this.truncated = true; return; }
+        if (files.length >= MAX_FILES) { this.truncated = true; return; }
         const abs = path.join(absDir, ent.name);
         const rel = toRel(this.root, abs);
         if (ent.isDirectory()) {
           if (IGNORED_DIRS.has(ent.name)) continue;
+          seen.add(rel);
           this.dirs.add(rel);
           this.watchDir(rel); // before reading it, so nothing added meanwhile is missed
           await walk(abs);
         } else if (ent.isFile()) {
-          count++;
-          await this.indexFile(rel, { quiet: true });
+          seen.add(rel);
+          files.push(rel);
         }
       }
     };
     await walk(this.root);
+    for (const rel of [...this.dirs, ...this.index.keys()]) {
+      if (seen.has(rel)) continue;
+      if ((await exists(path.join(this.root, rel))) && (await this.spelledSo(rel))) continue; // made a moment ago
+      this.dirs.delete(rel);
+      this.removeFromIndex(rel);
+    }
+    for (const rel of files) await this.indexFile(rel, { quiet: true });
     await this.loadLinks();
   }
 
@@ -322,14 +336,23 @@ export class Workspace {
 
   // ------------------------------------------------------------------ indexing
 
-  /** Read one file and (re)build its index entry. */
-  async indexFile(rel, { quiet = false } = {}) {
+  /**
+   * Read one file and (re)build its index entry. Reads of the same file wait
+   * for each other: if an older read finished last, the index would hold old
+   * content, and the next edit would build on that and undo newer work.
+   */
+  async indexFile(rel, options) {
+    const before = this.reading.get(rel);
+    const read = (async () => { await before?.catch(() => {}); return this.readIntoIndex(rel, options); })();
+    this.reading.set(rel, read);
+    try { return await read; } finally { if (this.reading.get(rel) === read) this.reading.delete(rel); }
+  }
+
+  async readIntoIndex(rel, { quiet = false } = {}) {
     const abs = path.join(this.root, rel);
     let st;
     try { st = await fs.stat(abs); } catch { return null; }
     const type = itemTypeOf(rel);
-    const prev = this.index.get(rel);
-    if (prev?.id && this.byId.get(prev.id) === rel) this.byId.delete(prev.id);
     const entry = { path: rel, type, id: null, title: path.basename(rel), rev: null, mtime: st.mtimeMs, size: st.size, kind: null, status: null, tags: [], text: "", refs: [], errors: [], problems: [] };
     const indexable = (type !== "file" || isTextPath(rel)) && st.size <= MAX_INDEX_BYTES;
     if (indexable) {
@@ -341,6 +364,9 @@ export class Workspace {
     } else {
       entry.rev = `m${Math.round(st.mtimeMs).toString(36)}-${st.size.toString(36)}`;
     }
+    // No await from here on: a request in between would not find the item by its id.
+    const prev = this.index.get(rel);
+    if (prev?.id && this.byId.get(prev.id) === rel) this.byId.delete(prev.id);
     if (!entry.id) entry.id = type === "file" ? null : `path:${rel}`;
     if (entry.id) {
       const clash = this.byId.get(entry.id);
@@ -363,9 +389,9 @@ export class Workspace {
       const meta = parseFrontmatter(fm);
       entry.id = typeof meta.id === "string" && meta.id ? meta.id : null;
       const heading = /^#\s+(.+)$/m.exec(body);
-      entry.title = meta.title || (heading ? heading[1].trim() : path.basename(rel).replace(/\.(md|markdown)$/i, ""));
-      entry.kind = meta.type || "doc";
-      entry.status = meta.status || null;
+      entry.title = asText(meta.title) || (heading ? heading[1].trim() : path.basename(rel).replace(/\.(md|markdown)$/i, ""));
+      entry.kind = asText(meta.type) || "doc";
+      entry.status = asText(meta.status) || null;
       entry.tags = Array.isArray(meta.tags) ? meta.tags : meta.tags ? [meta.tags] : [];
       entry.text = `${entry.title}\n${markdownText(body)}`;
       entry.refs = markdownRefs(body, rel);
@@ -383,18 +409,18 @@ export class Workspace {
     if (data.formatVersion > FORMAT_VERSION) entry.errors.push(`formatVersion ${data.formatVersion} is newer than this app supports (${FORMAT_VERSION}); the app will not save it.`);
     if (type === "board" || type === "erd") {
       entry.id = typeof data.id === "string" && data.id ? data.id : null;
-      entry.title = data.title || path.basename(rel);
-      entry.status = data.status || null;
+      entry.title = asText(data.title) || path.basename(rel);
+      entry.status = asText(data.status) || null;
       entry.kind = type;
       entry.tags = Array.isArray(data.tags) ? data.tags : [];
       if (!entry.errors.length) entry.problems.push(...checkSemantics(type, data));
       const words = [entry.title, data.description || ""];
       if (type === "board") {
-        for (const n of data.nodes || []) { words.push(n.label || "", n.text || ""); if (n.ref) entry.refs.push({ kind: "id", target: n.ref, via: n.id }); }
-        for (const e of data.edges || []) words.push(e.label || "");
+        for (const n of asList(data.nodes)) { words.push(n.label || "", n.text || ""); if (n.ref) entry.refs.push({ kind: "id", target: n.ref, via: n.id }); }
+        for (const e of asList(data.edges)) words.push(e.label || "");
       } else {
-        for (const en of data.entities || []) { words.push(en.name, en.description || ""); for (const f of en.fields || []) words.push(f.name, f.type || "", f.note || ""); }
-        for (const r of data.relationships || []) words.push(r.name || "", r.note || "");
+        for (const en of asList(data.entities)) { words.push(en.name, en.description || ""); for (const f of asList(en.fields)) words.push(f.name, f.type || "", f.note || ""); }
+        for (const r of asList(data.relationships)) words.push(r.name || "", r.note || "");
       }
       entry.text = words.join("\n");
     }
@@ -765,7 +791,7 @@ export class Workspace {
       if (meta && entry.type === "doc") text = setFrontmatterKeys(text, meta);
       bytes = Buffer.from(text);
     } else if (data !== undefined) {
-      if (entry.type === "board" || entry.type === "erd") {
+      if ((entry.type === "board" || entry.type === "erd") && data && typeof data === "object" && !Array.isArray(data)) {
         data = { ...data, formatVersion: data.formatVersion ?? FORMAT_VERSION, type: entry.type, id: data.id || entry.id };
         this.fillIds(entry.type, data);
       }

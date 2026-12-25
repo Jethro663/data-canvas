@@ -1,0 +1,15 @@
+{
+  "name": "data-canvas-desktop",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "Builds the desktop app. The app itself needs no Node.js.",
+  "scripts": {
+    "prepare-bundle": "node prepare.mjs",
+    "dist": "node prepare.mjs && tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}

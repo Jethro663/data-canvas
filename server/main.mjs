@@ -20,6 +20,8 @@
  *
  * App state (recent workspaces, last workspace, agent access) is kept in
  * .jdc-local/state.json next to the app, so a copied app folder stays portable.
+ * JDC_STATE_DIR moves it. The desktop app does not use this file: its service is
+ * the Rust version in desktop/core, which must behave the same.
  */
 import http from "node:http";
 import os from "node:os";
@@ -36,7 +38,7 @@ import { JdcError, STATUS_HTTP, exists, atomicWrite, cliCommandFor } from "./uti
 
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DIST = path.join(APP_DIR, "dist");
-const STATE_FILE = path.join(APP_DIR, ".jdc-local", "state.json");
+const STATE_FILE = path.join(process.env.JDC_STATE_DIR || path.join(APP_DIR, ".jdc-local"), "state.json");
 const VERSION = JSON.parse(await fs.readFile(path.join(APP_DIR, "package.json"), "utf8")).version;
 export const RUNTIME_DIR = process.env.JDC_RUNTIME_DIR || path.join(os.tmpdir(), `jdc-${os.userInfo().username}`);
 const RUNTIME_FILE = path.join(RUNTIME_DIR, "runtime.json");

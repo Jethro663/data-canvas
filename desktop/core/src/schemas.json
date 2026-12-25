@@ -1,0 +1,535 @@
+{
+  "workspace": {
+    "title": "Workspace manifest (jdc.json)",
+    "type": "object",
+    "required": [
+      "formatVersion",
+      "id",
+      "name"
+    ],
+    "properties": {
+      "formatVersion": {
+        "type": "integer"
+      },
+      "id": {
+        "type": "string",
+        "minLength": 1
+      },
+      "name": {
+        "type": "string"
+      },
+      "created": {
+        "type": "string"
+      },
+      "settings": {
+        "type": "object"
+      }
+    }
+  },
+  "doc": {
+    "title": "Markdown document (any .md file). Frontmatter keys below are optional; unknown keys are kept as written.",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1
+      },
+      "title": {
+        "type": "string"
+      },
+      "type": {
+        "type": "string",
+        "enum": [
+          "doc",
+          "requirement",
+          "decision",
+          "api",
+          "test-plan",
+          "ui-plan",
+          "note",
+          "glossary",
+          "meeting"
+        ]
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "draft",
+          "proposed",
+          "approved",
+          "implemented",
+          "outdated",
+          "archived"
+        ]
+      },
+      "tags": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "board": {
+    "title": "System design canvas (*.board.json)",
+    "type": "object",
+    "required": [
+      "formatVersion",
+      "id",
+      "type",
+      "title",
+      "nodes",
+      "edges"
+    ],
+    "properties": {
+      "formatVersion": {
+        "type": "integer"
+      },
+      "id": {
+        "type": "string",
+        "minLength": 1
+      },
+      "type": {
+        "type": "string",
+        "enum": [
+          "board"
+        ]
+      },
+      "title": {
+        "type": "string"
+      },
+      "description": {
+        "type": "string"
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "draft",
+          "proposed",
+          "approved",
+          "implemented",
+          "outdated",
+          "archived"
+        ]
+      },
+      "nodes": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "id",
+            "kind",
+            "x",
+            "y"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "box",
+                "note",
+                "text",
+                "actor",
+                "client",
+                "service",
+                "database",
+                "queue",
+                "storage",
+                "external",
+                "decision",
+                "boundary",
+                "group",
+                "doc"
+              ]
+            },
+            "label": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "ref": {
+              "type": "string",
+              "description": "Item id this node represents, e.g. a document."
+            },
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "width": {
+              "type": "number"
+            },
+            "height": {
+              "type": "number"
+            },
+            "parent": {
+              "type": "string",
+              "description": "Id of a group/boundary node that contains this node; x/y are then relative to it."
+            },
+            "color": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "edges": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "id",
+            "from",
+            "to"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "from": {
+              "type": "string",
+              "minLength": 1
+            },
+            "to": {
+              "type": "string",
+              "minLength": 1
+            },
+            "label": {
+              "type": "string"
+            },
+            "style": {
+              "type": "string",
+              "enum": [
+                "solid",
+                "dashed"
+              ]
+            },
+            "arrow": {
+              "type": "string",
+              "enum": [
+                "end",
+                "both",
+                "none"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "erd": {
+    "title": "Entity-relationship model (*.erd.json)",
+    "type": "object",
+    "required": [
+      "formatVersion",
+      "id",
+      "type",
+      "title",
+      "entities",
+      "relationships"
+    ],
+    "properties": {
+      "formatVersion": {
+        "type": "integer"
+      },
+      "id": {
+        "type": "string",
+        "minLength": 1
+      },
+      "type": {
+        "type": "string",
+        "enum": [
+          "erd"
+        ]
+      },
+      "title": {
+        "type": "string"
+      },
+      "description": {
+        "type": "string"
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "draft",
+          "proposed",
+          "approved",
+          "implemented",
+          "outdated",
+          "archived"
+        ]
+      },
+      "entities": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "id",
+            "name",
+            "fields"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": {
+              "type": "string"
+            },
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "color": {
+              "type": "string"
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "type": {
+                    "type": "string",
+                    "description": "Data type, or empty while undecided."
+                  },
+                  "nullable": {
+                    "type": "boolean"
+                  },
+                  "pk": {
+                    "type": "boolean"
+                  },
+                  "unique": {
+                    "type": "boolean"
+                  },
+                  "default": {
+                    "type": "string"
+                  },
+                  "references": {
+                    "type": "object",
+                    "required": [
+                      "entity"
+                    ],
+                    "properties": {
+                      "entity": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "field": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "description": "Foreign key target: entity id and field id."
+                  },
+                  "note": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "indexes": {
+              "type": "array",
+              "description": "Indexes on this entity. Exported to MySQL DDL as KEY, UNIQUE KEY or FULLTEXT KEY.",
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "fields"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "Index name in SQL; generated from the table and columns when empty."
+                  },
+                  "fields": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "Field ids, in index column order."
+                  },
+                  "unique": {
+                    "type": "boolean"
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "index",
+                      "fulltext"
+                    ],
+                    "description": "\"fulltext\" for a MySQL FULLTEXT index; ordinary otherwise."
+                  },
+                  "note": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "relationships": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "id",
+            "from",
+            "to"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "type": "string"
+            },
+            "note": {
+              "type": "string"
+            },
+            "from": {
+              "type": "object",
+              "required": [
+                "entity",
+                "cardinality"
+              ],
+              "properties": {
+                "entity": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "field": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "cardinality": {
+                  "type": "string",
+                  "enum": [
+                    "one",
+                    "many"
+                  ]
+                },
+                "optional": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "to": {
+              "type": "object",
+              "required": [
+                "entity",
+                "cardinality"
+              ],
+              "properties": {
+                "entity": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "field": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "cardinality": {
+                  "type": "string",
+                  "enum": [
+                    "one",
+                    "many"
+                  ]
+                },
+                "optional": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "links": {
+    "title": "Typed links between items (links.json)",
+    "type": "object",
+    "required": [
+      "formatVersion",
+      "links"
+    ],
+    "properties": {
+      "formatVersion": {
+        "type": "integer"
+      },
+      "links": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "id",
+            "from",
+            "type",
+            "to"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "from": {
+              "type": "string",
+              "minLength": 1
+            },
+            "to": {
+              "type": "string",
+              "minLength": 1
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "requires",
+                "depends_on",
+                "implements",
+                "documents",
+                "tests",
+                "uses",
+                "references",
+                "decided_by",
+                "related_to"
+              ]
+            },
+            "note": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

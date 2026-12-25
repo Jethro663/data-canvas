@@ -15,5 +15,6 @@ export default defineConfig({
       },
     },
   },
-  build: { chunkSizeWarningLimit: 2000 },
+  // license: writes dist/.vite/license.md, the notices of the libraries bundled into the UI.
+  build: { chunkSizeWarningLimit: 2000, license: true },
 })

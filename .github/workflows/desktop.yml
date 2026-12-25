@@ -1,0 +1,131 @@
+# Builds the desktop app (Rust, Tauri) for Linux, Windows and macOS, checks that
+# its service behaves like the Node one, installs it, tests the installed app
+# (desktop/smoke.mjs) and keeps the installers as downloads on the run page.
+# It does not publish a release.
+name: Desktop app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    paths: ["desktop/**", "server/**", "bin/**", "src/**", "tests/platform.test.mjs", "package.json", "package-lock.json", "vite.config.ts", ".github/workflows/desktop.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: desktop (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # An old Ubuntu on purpose: programs built here also run on newer systems, not the other way around.
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: macos-latest, target: universal-apple-darwin, test: aarch64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      BUILT: desktop/target/${{ matrix.test || matrix.target }}/release
+      BUNDLE: desktop/target/${{ matrix.target }}/release/bundle
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - name: Rust and system libraries
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+          if [ "$RUNNER_OS" = macOS ]; then rustup target add aarch64-apple-darwin x86_64-apple-darwin; fi
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf file xvfb dbus-x11 openbox wmctrl webkit2gtk-driver
+          fi
+      - uses: actions/cache/restore@v5
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry
+            desktop/target
+            !desktop/target/**/bundle
+          key: desktop-${{ matrix.os }}-${{ hashFiles('desktop/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: desktop-${{ matrix.os }}-${{ hashFiles('desktop/Cargo.lock') }}-
+      - run: npm ci
+      - run: npm run build
+      - run: npm ci --prefix desktop
+      - name: Build the service and the jdc command
+        run: node desktop/prepare.mjs ${{ matrix.target }}
+      - name: Same behaviour as the Node version
+        run: node desktop/conformance.mjs "$BUILT/jdc-server$([ "$RUNNER_OS" = Windows ] && echo .exe)"
+      - name: Platform tests on the Rust version
+        run: JDC_TEST_RUST="$BUILT" node --test tests/platform.test.mjs
+      - name: Unit tests
+        working-directory: desktop
+        run: cargo test --locked -p jdc-core --release --target ${{ matrix.test || matrix.target }}
+      - name: Build the app and its installers
+        working-directory: desktop
+        run: npx tauri build --target ${{ matrix.target }}
+      # Kept even when a test after this fails, so the next try is quick.
+      - uses: actions/cache/save@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            desktop/target
+            !desktop/target/**/bundle
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: Clippy
+        working-directory: desktop
+        run: cargo clippy --locked --release --all-targets --target ${{ matrix.test || matrix.target }} -- -D warnings
+
+      # Test the installed app, not just the build folder.
+      - name: Install and test (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y ./"$BUNDLE"/deb/*.deb
+          xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session sh -c 'openbox & sleep 1; node desktop/smoke.mjs /usr/bin/data-canvas smoke.png'
+      - name: Install and test (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          MSYS_NO_PATHCONV=1 "$(ls "$BUNDLE"/nsis/*-setup.exe)" /S
+          app="$(cygpath "$LOCALAPPDATA")/Data Canvas/data-canvas.exe"
+          ls -l "$(dirname "$app")"
+          # Lets the test look into the window. The environment variable for this
+          # did not reach WebView2 here; its policy setting is the other way.
+          for root in HKLM HKCU; do
+            MSYS_NO_PATHCONV=1 reg add "$root\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments" /v data-canvas.exe /t REG_SZ /d "--remote-debugging-port=9339" /f
+          done
+          node desktop/smoke.mjs "$(cygpath -m "$app")" smoke.png
+      - name: Install and test (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -nobrowse -mountpoint /tmp/dmg "$BUNDLE"/dmg/*.dmg
+          cp -R "/tmp/dmg/Data Canvas.app" /Applications/
+          codesign --verify --deep --strict "/Applications/Data Canvas.app"
+          lipo -info "/Applications/Data Canvas.app/Contents/MacOS/data-canvas" "/Applications/Data Canvas.app/Contents/MacOS/jdc"
+          node desktop/smoke.mjs "/Applications/Data Canvas.app/Contents/MacOS/data-canvas" smoke.png
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: data-canvas-${{ runner.os }}
+          path: |
+            ${{ env.BUNDLE }}/deb/*.deb
+            ${{ env.BUNDLE }}/appimage/*.AppImage
+            ${{ env.BUNDLE }}/nsis/*.exe
+            ${{ env.BUNDLE }}/dmg/*.dmg
+            smoke.png
+          if-no-files-found: error

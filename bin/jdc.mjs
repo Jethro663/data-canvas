@@ -106,7 +106,7 @@ let runtime;
 async function api(method, route, body, { raw = false } = {}) {
   if (!runtime) {
     try { runtime = JSON.parse(await fs.readFile(RUNTIME_FILE, "utf8")); } catch {
-      fail("APP_UNAVAILABLE", "J-D-C is not running. Start it with start.sh / start.bat. While it is closed you may edit the workspace files directly.", { runtimeFile: RUNTIME_FILE }, 2);
+      fail("APP_UNAVAILABLE", "J-D-C is not running. Start the desktop app, or start.sh / start.bat. While it is closed you may edit the workspace files directly.", { runtimeFile: RUNTIME_FILE }, 2);
     }
   }
   let res;

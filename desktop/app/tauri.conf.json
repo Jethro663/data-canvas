@@ -1,0 +1,23 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Data Canvas",
+  "mainBinaryName": "data-canvas",
+  "identifier": "io.github.jethro663.data-canvas",
+  "build": { "frontendDist": "../../dist" },
+  "app": { "windows": [], "security": { "capabilities": [] } },
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "appimage", "nsis", "dmg", "app"],
+    "publisher": "Jethro663",
+    "category": "DeveloperTool",
+    "shortDescription": "Design documents, system boards and ERDs in plain files",
+    "license": "MIT",
+    "copyright": "MIT License",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "externalBin": ["bin/jdc"],
+    "resources": { "bin/THIRD-PARTY-LICENSES.txt": "THIRD-PARTY-LICENSES.txt" },
+    "linux": { "deb": { "section": "devel" } },
+    "macOS": { "signingIdentity": "-", "minimumSystemVersion": "11.3" },
+    "windows": { "nsis": { "installMode": "currentUser" } }
+  }
+}

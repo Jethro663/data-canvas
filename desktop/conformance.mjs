@@ -1,0 +1,288 @@
+/**
+ * Does the Rust service behave like the Node service?
+ *
+ * Usage:  node desktop/conformance.mjs [path to jdc-server]
+ *         (default: desktop/target/release/jdc-server)
+ *
+ * Starts both on copies of the same workspace, sends both the same requests,
+ * and compares every status, every answer, the live events and, at the end,
+ * every file on disk byte by byte. Values that must differ (random ids, times,
+ * revisions of files that hold them) are replaced by numbers in the order they
+ * appear, so "the same id again" still has to match. Needs no npm packages.
+ */
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const EXE = process.platform === "win32" ? ".exe" : "";
+const RUST = path.resolve(process.argv[2] ?? path.join(REPO, `desktop/target/release/jdc-server${EXE}`));
+const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "jdc-conform-")));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Files that test the readers more than the sample does. */
+const EXTRA = {
+  "docs/windows.md": "\uFEFF---\r\nid: doc-win\r\ntitle: \"Café: notes\"\r\nstatus: review\r\ntags:\r\n  - a b\r\n  - 'c'\r\nowner: dana # who\r\n---\r\n# Heading\r\n\r\nSee [[doc-heading]] and [plan](plan%20b.md#top), [gone](../nope.md), [web](https://x.org/a.md).\r\n",
+  "docs/plan b.md": "#   Spaced heading  \n\nNo frontmatter, user_id and server-side -- a--b.\n\n```js\nconst zebra_1 = `x`;\n```\n",
+  "docs/heading.md": "---\nid: doc-heading\n---\nplain\n\n# First\n",
+  "docs/open.md": "---\nid: doc-open\ntitle: never closed\n",
+  "docs/list.md": "---\ntitle: [x, y]\nid: doc-list\ntags: one\ntype: requirement\nstatus: implemented\n---\n\n## Acceptance Criteria\n\n- [x] a\n- [ ] b\n```\n- [ ] code\n```\n## Other\n- [ ] c\n",
+  "docs/dup.md": "---\nid: doc-win\n---\n# Same id\n",
+  "docs/deep/er/x.markdown": "[up](../../plan b.md) [ok](../../list.md) [[board-odd]]",
+  "boards/odd.board.json": JSON.stringify({ formatVersion: 1, id: "board-odd", type: "board", title: "Odd", extra: { keep: [1.5, 1e21, -0.25] }, nodes: [{ id: "a", kind: "service", x: 0, y: 1.25, label: "Ünï" }, { id: "a", kind: "note", x: 1, y: 2, parent: "zz" }, { id: "r", kind: "doc", ref: "doc-list", x: 0, y: 0 }], edges: [{ id: "e", from: "a", to: "gone" }] }),
+  "boards/bad.board.json": "{ \"formatVersion\": 1, \"id\": \"board-bad\", \"nodes\": 5, \"title\": \"Bad\" }",
+  "boards/new.board.json": JSON.stringify({ formatVersion: 2, id: "board-new", type: "board", title: "Future", nodes: [], edges: [] }),
+  "models/odd.erd.json": JSON.stringify({ formatVersion: 1, id: "erd-odd", type: "erd", title: "Odd", entities: [{ id: "u", name: "users", fields: [{ id: "u1", name: "id", type: "bigint", pk: true }, { id: "u2", name: "ID", type: "text", default: "'x'", unique: true }], indexes: [{ id: "i1", fields: ["u1"] }, { id: "i2", name: "primary", fields: ["u2", "u2", "no"] }, { id: "i3", fields: [], type: "fulltext", unique: true }, { id: "i4", fields: ["u2"] }, { id: "i5", fields: ["u2"] }] }, { id: "o", name: "Users", fields: [{ id: "o1", name: "user", type: "bigint", references: { entity: "u" } }, { id: "o2", name: "b", references: { entity: "u", field: "zz" } }, { id: "o3", name: "c", references: { entity: "q" } }] }], relationships: [{ id: "r1", name: "has", from: { entity: "u", cardinality: "many" }, to: { entity: "o", field: "none", cardinality: "many" } }, { id: "r2", from: { entity: "zz", cardinality: "one" }, to: { entity: "o", cardinality: "one" } }] }),
+  "notes/data.csv": "a,b\n1,2\n", "notes/readme": "plain", "notes/raw.bin": Buffer.from([0, 255, 1]), "node_modules/x/readme.md": "# hidden\n",
+};
+
+class Side {
+  constructor(name, command, args) {
+    Object.assign(this, { name, dir: path.join(base, name), seen: new Map(), events: [], saved: {} });
+    this.ws = path.join(this.dir, "ws");
+    fs.cpSync(path.join(REPO, "examples/sample-design"), this.ws, { recursive: true, filter: (p) => !/[\\/]\.jdc$|AGENTS\.md$/.test(p) });
+    for (const [rel, body] of Object.entries(EXTRA)) { const f = path.join(this.ws, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body); }
+    this.env = { ...process.env, JDC_RUNTIME_DIR: path.join(this.dir, "run"), JDC_STATE_DIR: path.join(this.dir, "state") };
+    this.child = spawn(command, args(this), { env: this.env, stdio: ["ignore", "pipe", "inherit"] });
+    this.ready = new Promise((resolve, reject) => { let out = ""; this.child.stdout.on("data", (d) => { out += d; if (out.includes("Press Ctrl+C")) resolve(); }); this.child.on("exit", () => reject(new Error(`${name} stopped: ${out}`))); });
+  }
+  async connect() {
+    await this.ready;
+    const run = JSON.parse(fs.readFileSync(path.join(this.dir, "run/runtime.json"), "utf8"));
+    this.url = run.url;
+    this.tokens = { agent: run.agentToken, ui: (await (await fetch(`${this.url}/api/session`)).json()).token };
+    const stream = (await fetch(`${this.url}/api/events?token=${this.tokens.ui}`)).body.pipeThrough(new TextDecoderStream());
+    (async () => { let buf = ""; for await (const s of stream) { buf += s; const parts = buf.split("\n\n"); buf = parts.pop(); for (const p of parts) if (p.startsWith("data:")) this.events.push(JSON.parse(p.slice(5))); } })().catch(() => {});
+  }
+  fill(v) { return typeof v === "string" ? v.replace(/\$(\w+)/g, (_, k) => this.saved[k]) : Array.isArray(v) ? v.map((x) => this.fill(x)) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, this.fill(x)])) : v; }
+  async send({ as = "agent", method = "GET", route, body, save, headers = {} }) {
+    const res = await fetch(this.url + this.fill(route), { method, headers: { ...(as ? { "X-JDC-Token": this.tokens[as] } : {}), ...headers }, body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(this.fill(body)) });
+    const text = await res.text();
+    const type = res.headers.get("content-type");
+    let value = text;
+    if (type?.startsWith("application/json") && (res.status >= 400 || !route.includes("/api/file?"))) value = JSON.parse(text);
+    if (save) for (const [k, get] of Object.entries(save)) this.saved[k] = get(value);
+    return this.neutral({ status: res.status, type, value });
+  }
+  /** Replace what must differ between the two sides; sort what has no fixed order. */
+  neutral(v) {
+    const sorted = (x) => Array.isArray(x) ? x.map(sorted) : x && typeof x === "object" ? Object.fromEntries(Object.keys(x).filter((k) => !["mtime", "pid", "desktop"].includes(k)).sort().map((k) => [k, sorted(x[k])])) : x;
+    return JSON.parse(this.neutralText(JSON.stringify(sorted(v))));
+  }
+  neutralText(s) {
+    const roots = [this.dir, REPO].map((d) => JSON.stringify(d).slice(1, -1));
+    for (const [i, r] of roots.entries()) s = s.replaceAll(r, `<dir${i}>`);
+    s = s.replaceAll(this.url, "<url>").replace(/Invalid JSON: [^"]*/g, "Invalid JSON");
+    return s.replace(/(?<=^|\\[nr]|[^0-9A-Za-z])(?:(?:doc|board|erd|ws|lnk|ent|idx|rel|[nefx])-(?=[a-z0-9]{8}\b)[a-z0-9]{8}|[0-9a-f]{16}(?![0-9A-Za-z])|m[0-9a-z]+-[0-9a-z]+(?=")|\d{4}-\d\d-\d\dT[\d:.-]+Z|\d{4}-\d\d-\d\d \d\d:\d\d(?= UTC))/g, (m) => {
+      const kind = /^\d{4}-/.test(m) ? "time" : /^[0-9a-f]{16}$/.test(m) ? "rev" : /^m[0-9a-z]+-/.test(m) ? "stat" : m.split("-")[0];
+      if (kind === "time" || kind === "stat") return `<${kind}>`;
+      if (!this.seen.has(m)) this.seen.set(m, `<${kind}${[...this.seen.values()].filter((x) => x.startsWith(`<${kind}`)).length}>`);
+      return this.seen.get(m);
+    });
+  }
+  files() {
+    const out = {};
+    const walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) { const f = path.join(dir, e.name); if (e.isDirectory()) walk(f); else out[path.relative(this.ws, f).split(path.sep).join("/")] = fs.readFileSync(f).toString("latin1"); } };
+    walk(this.ws);
+    return out;
+  }
+}
+
+const node = new Side("node", process.execPath, (s) => [path.join(REPO, "server/main.mjs"), s.ws, "--no-open", "--port", "5310"]);
+const rust = new Side("rust", RUST, (s) => [s.ws, "--port", "5340", "--state-dir", s.env.JDC_STATE_DIR]);
+const sides = [node, rust];
+let checks = 0, failures = 0;
+function same(what, a, b) {
+  checks++;
+  try { assert.deepEqual(b, a); } catch (e) { failures++; console.log(`DIFFERENT  ${what}\n${e.message.split("\n").slice(0, 30).map((l) => `    ${l.slice(0, 220)}`).join("\n")}`); }
+}
+const send = async (request, tidy = (x) => x) => {
+  const [a, b] = await Promise.all(sides.map((s) => s.send(request)));
+  same(`${request.as ?? "agent"} ${request.method ?? "GET"} ${request.route} ${request.body ? JSON.stringify(request.body).slice(0, 120) : ""}`, tidy(a), tidy(b));
+  return a;
+};
+const post = (route, body, more) => send({ method: "POST", route, body, ...more });
+const put = (route, body, more) => send({ method: "PUT", route, body, ...more });
+const byText = (r) => { if (Array.isArray(r.value)) r.value = r.value.map((x) => JSON.stringify(x)).sort(); return r; };
+const onDisk = (change) => sides.forEach((s) => change(s.ws));
+const enc = encodeURIComponent;
+
+/** Everything that can be read without changing anything. */
+async function readAll() {
+  const tree = await send({ route: "/api/tree" });
+  for (const r of ["/api/workspace", "/api/links", "/api/schemas", "/api/items", "/api/items?type=doc&status=review", "/api/items?tag=a%20b", "/api/items?kind=requirement"]) await send({ route: r });
+  await send({ route: "/api/problems" }, byText);
+  for (const t of ["workspace", "doc", "board", "erd", "links", "nope"]) await send({ route: `/api/schemas/${t}` });
+  for (const q of ["session", "sign in", "SERVER-side", "user_id", "zebra_1", "café", "ünï", "a b", "", "nothing-has-this", "e"]) await send({ route: `/api/search?limit=1000&q=${enc(q)}` }, byText);
+  await send({ route: "/api/search?q=session&type=board" }, byText);
+  const edgesByKey = (r) => { r.value.edges?.sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)); return r; };
+  for (const q of ["", "?implicit=0", "?focus=doc-list", "?focus=doc-list&depth=3", "?focus=doc-list&depth=99", "?focus=docs/heading.md&depth=0", "?focus=nope", "?depth=x"]) await send({ route: `/api/graph${q}` }, edgesByKey);
+  const trace = (r) => { if (r.value.gaps) { r.value.gaps = r.value.gaps.map((g) => JSON.stringify(g)).sort(); r.value.requirements = r.value.requirements.map((x) => JSON.stringify({ ...x, other: x.other.map((o) => o.id).sort() })).sort(); } else if (typeof r.value === "string") r.value = r.value.split(/\r?\n/).sort(); return r; };
+  for (const f of ["", "?format=md", "?format=csv", "?format=pdf"]) await send({ route: `/api/traceability${f}` }, trace);
+  const linksAnyOrder = (r) => { for (const k of ["incoming", "outgoing"]) if (r.value.links) r.value.links[k] = r.value.links[k].map((l) => JSON.stringify(l)).sort(); return r; };
+  for (const f of tree.value.files) {
+    // Paths hold no random ids here except the ones a test made, which both sides named alike.
+    await send({ route: `/api/items/${enc(f.path)}` }, linksAnyOrder);
+    await send({ route: `/api/file?path=${enc(f.path)}` });
+    await send({ route: `/api/items/${enc(f.path)}/history` });
+  }
+  await send({ route: "/api/trash" });
+}
+
+try {
+  await Promise.all(sides.map((s) => s.connect()));
+  await readAll();
+
+  // Who may do what.
+  await send({ as: null, route: "/api/tree" });
+  await send({ route: "/api/tree", headers: { "X-JDC-Token": "wrong" } });
+  await send({ route: "/api/tree", headers: { Origin: "http://evil.example" } });
+  await send({ as: null, route: "/api/session", headers: { "Sec-Fetch-Site": "cross-site" } });
+  await post("/api/access", { enabled: false });
+  await send({ route: `/api/fs/list?path=${enc(REPO)}` });
+  await send({ as: "ui", route: `/api/fs/list?path=${enc(REPO)}` }, (r) => { delete r.value.home; return r; });
+  await post("/api/access", { enabled: false }, { as: "ui" });
+  await send({ route: "/api/tree" });
+  await post("/api/access", { enabled: true }, { as: "ui" });
+  await send({ route: "/api/nothing" });
+  await post("/api/items", "{ not json");
+
+  // Documents.
+  const docA = { a: (v) => v.id, aRev: (v) => v.rev };
+  await post("/api/items", { type: "doc", title: " Login flow: Ünïcode & more! ", kind: "requirement", tags: ["auth", "a:b"], content: "# Login\n\n- [ ] one\n" }, { save: docA });
+  await post("/api/items", { type: "doc", title: "Login flow: Ünïcode & more!" });
+  await post("/api/items", { type: "doc", title: "CON" });
+  await post("/api/items", { type: "doc", title: "設計" });
+  await post("/api/items", { type: "doc", title: "no", path: "docs\\sub/given", content: "---\nx: 1\ntitle: old\n---\nbody" });
+  await post("/api/items", { type: "doc", title: "again", path: "docs/sub/given.md" });
+  await post("/api/items", { type: "doc", title: "In folder", path: "/docs/sub/" });
+  await post("/api/items", { type: "doc", title: "bad", status: "done" });
+  await post("/api/items", { type: "doc", title: "bad", kind: "story" });
+  await post("/api/items", { type: "doc", title: "ui may", status: "done", kind: "story" }, { as: "ui" });
+  await post("/api/items", { type: "doc", title: "yes", id: "doc-list" });
+  await post("/api/items", { type: "nope", title: "x" });
+  for (const p of ["../out", "docs/../../out", ".jdc/x", "docs/.JDC./x"]) await put("/api/file", { path: p, content: "no" });
+  await put("/api/items/$a", { ifRevision: "$aRev", meta: { status: "approved", tags: ["x", "y z", "3d"], title: "true", owner: "null" } }, { save: { aRev2: (v) => v.rev } });
+  await put("/api/items/$a", { ifRevision: "$aRev", meta: { status: "draft" } });
+  await put("/api/items/$a", { meta: { status: "done" } });
+  await put("/api/items/$a", { ifRevision: "$aRev2", meta: { tags: [], owner: null } });
+  await put("/api/items/doc-win", { meta: { tags: ["n"], status: "", type: "note" } });
+  await put("/api/items/docs%2Fplan%20b.md", { meta: { status: "draft" } });
+  await put("/api/items/doc-heading", { content: "---\nid: doc-heading\n---\nreplaced [[doc-win]]\n" });
+  await put("/api/items/notes%2Fdata.csv", { content: "a,b\n3,4\n" });
+  await put("/api/items/nope", { content: "x" });
+  await send({ route: "/api/items/%2E%2Fdocs%5Clist.md" });
+
+  // Boards and models.
+  await post("/api/items", { type: "board", title: "System", data: { nodes: [{ kind: "service", label: "API", x: 1.5, y: 2 }], extra: true } }, { save: { b: (v) => v.id, bRev: (v) => v.rev, n1: (v) => v.data.nodes[0].id } });
+  await post("/api/items", { type: "board", title: "Bad", data: { nodes: [{ kind: "zeppelin", x: "a" }] } });
+  await post("/api/items/$b/patch", { ifRevision: "$bRev", ops: [{ op: "add", collection: "nodes", value: { id: "db", label: "DB", kind: "database" } }, { op: "add", collection: "nodes" }, { op: "add", collection: "edges", value: { from: "$n1", to: "db", label: "reads" } }, { op: "set", key: "description", value: "d" }, { op: "update", collection: "nodes", id: "db", set: { x: 10, label: null, id: "no", color: "#fff" } }] }, { save: { bRev2: (v) => v.item.rev } });
+  for (const ops of [[], [{ op: "zap" }], [{ op: "set", key: "id", value: "x" }], [{ op: "add", collection: "zoo", value: {} }], [{ op: "add", collection: "nodes", value: { id: "db" } }], [{ op: "update", collection: "nodes", id: "zz", set: {} }], [{ op: "add", collection: "edges", value: { from: "db", to: "zz" } }], [{ op: "add", collection: "entities/x/fields", value: {} }], [{ op: "add", collection: "nodes", value: { kind: 5 } }]]) await post("/api/items/$b/patch", { ops });
+  await post("/api/items/$b/patch", { ifRevision: "$bRev", ops: [{ op: "set", key: "title", value: "late" }] });
+  await post("/api/items/$b/patch", { ops: [{ op: "remove", collection: "nodes", id: "db" }, { op: "set", key: "description", value: null }] });
+  await post("/api/items/board-odd/patch", { ops: [{ op: "set", key: "title", value: "Still odd" }] });
+  await post("/api/items/board-bad/patch", { ops: [{ op: "set", key: "title", value: "x" }] });
+  await post("/api/items/doc-win/patch", { ops: [{ op: "set", key: "title", value: "x" }] });
+  await put("/api/items/board-new", { data: { title: "x" } });
+  await put("/api/items/$b", { data: { title: "Whole", nodes: [{ id: "q", kind: "queue", x: 0, y: 0 }], edges: [{ from: "q", to: "zz" }] } });
+  await put("/api/items/$b", { data: { title: "Whole", nodes: [{ id: "q", kind: "queue", x: 0, y: 0 }], edges: [{ from: "q", to: "zz" }] } }, { as: "ui" });
+  await put("/api/items/$b", { data: [1] });
+  await put("/api/items/$b", {});
+  await post("/api/items", { type: "erd", title: "Shop", data: { entities: [{ name: "users", fields: [{ id: "f1", name: "id", type: "int", pk: true }, { id: "f2", name: "mail", type: "text" }], indexes: [{ fields: ["f2"] }] }, { name: "orders" }] } }, { save: { m: (v) => v.id } });
+  await post("/api/items/$m/patch", { ops: [{ op: "add", collection: "entities/orders/fields", value: { id: "f3", name: "user", references: { entity: "zz" } } }] });
+  await post("/api/items/$m/patch", { ops: [{ op: "add", collection: "entities/orders/fields", value: { name: "note" } }, { op: "add", collection: "entities/orders/indexes", value: { fields: [] } }, { op: "remove", collection: "entities/users/fields", id: "mail" }, { op: "add", collection: "entities", value: { name: "carts", fields: [{ name: "id" }] } }, { op: "add", collection: "relationships", value: { from: { entity: "nope", cardinality: "one" }, to: { entity: "nope", cardinality: "one" } } }] });
+  await post("/api/items/$m/patch", { ops: [{ op: "remove", collection: "entities/users/fields", id: "mail" }, { op: "add", collection: "entities", value: { name: "carts", fields: [{ name: "id" }] } }] });
+
+  // Links, moving, deleting, history, trash.
+  await post("/api/links", { from: "$a", type: "implements", to: "doc-list", note: "why" }, { save: { l: (v) => v.id } });
+  await post("/api/links", { from: "$a", type: "implements", to: "docs/list.md" });
+  await post("/api/links", { from: "$a", type: "likes", to: "doc-list" });
+  await post("/api/links", { from: "$a", type: "tests", to: "$a" });
+  await post("/api/links", { from: "$a", type: "tests", to: "zz" });
+  await send({ route: "/api/items/doc-list/links" });
+  await send({ method: "DELETE", route: "/api/items/doc-list" });
+  await send({ method: "DELETE", route: "/api/items/doc-list?ifRevision=0&force=1" });
+  await send({ method: "DELETE", route: "/api/items/jdc.json" });
+  await send({ method: "DELETE", route: "/api/items/doc-list?force=1" });
+  await post("/api/items", { type: "doc", title: "Takes the place", path: "docs/list.md" });
+  await post("/api/trash/restore", { name: "nope" });
+  for (const s of sides) s.saved.trash = (await (await fetch(`${s.url}/api/trash`, { headers: { "X-JDC-Token": s.tokens.ui } })).json())[0].name;
+  await post("/api/trash/restore", { name: "$trash" });
+  await post("/api/file/move", { from: "docs/sub", to: "docs/moved" });
+  await post("/api/file/move", { from: "docs/heading.md", to: "docs/moved/heading.md" });
+  await post("/api/file/move", { from: "docs/heading.md", to: "docs/x.md" });
+  await post("/api/file/move", { from: "docs/moved/heading.md", to: "docs/list.md" });
+  await post("/api/file/mkdir", { path: "docs/empty/one" });
+  await put("/api/file", { path: "assets/dot.png", base64: "iVBORw0KGgo=" });
+  await send({ route: "/api/file?path=assets%2Fdot.png" });
+  await send({ route: "/api/file?path=..%2F..%2Fetc" });
+  for (const s of sides) s.saved.version = (await (await fetch(`${s.url}/api/items/doc-heading/history`, { headers: { "X-JDC-Token": s.tokens.ui } })).json())[0].version;
+  await send({ route: "/api/items/doc-heading/history?version=$version" });
+  await send({ route: "/api/items/doc-heading/history?version=..%2F..%2Fx" });
+  await post("/api/items/doc-heading/restore", { version: "$version" });
+  await send({ method: "DELETE", route: "/api/links/$l" });
+  await send({ method: "DELETE", route: "/api/links/$l" });
+
+  // Other programs change files.
+  const waitFor = async (route, test) => { for (const s of sides) for (const end = Date.now() + 10000; ; await sleep(50)) { const v = await (await fetch(s.url + route, { headers: { "X-JDC-Token": s.tokens.agent } })).json(); if (test(v)) break; if (Date.now() > end) { failures++; console.log(`${s.name} did not notice: ${route}`); break; } } };
+  const announced = () => sides.map((s) => s.neutral([...new Set(s.events.filter((e) => ["changed", "moved"].includes(e.type)).map(({ type, path: p, actor, from, to }) => JSON.stringify({ type, p, actor, from, to })))].sort()));
+  same("announced changes made through the API", ...announced());
+  onDisk((ws) => { fs.mkdirSync(path.join(ws, "docs/out/side"), { recursive: true }); fs.writeFileSync(path.join(ws, "docs/out/side/new.md"), "# Quokka\n"); });
+  await waitFor("/api/search?q=quokka", (v) => v.length === 1);
+  await sleep(700); // changes in quick succession may be recorded as one, by either side
+  onDisk((ws) => fs.appendFileSync(path.join(ws, "docs/out/side/new.md"), "\nwombat\n"));
+  await waitFor("/api/search?q=wombat", (v) => v.length === 1);
+  await send({ route: `/api/items/${enc("docs/out/side/new.md")}/history` });
+  onDisk((ws) => fs.rmSync(path.join(ws, "docs/out"), { recursive: true }));
+  await waitFor("/api/search?q=wombat", (v) => v.length === 0);
+  onDisk((ws) => fs.renameSync(path.join(ws, "docs/open.md"), path.join(ws, "docs/opened.md")));
+  await waitFor("/api/tree", (v) => v.files.some((f) => f.path === "docs/opened.md") && !v.files.some((f) => f.path === "docs/open.md"));
+  await sleep(500);
+  await readAll();
+
+  // A new workspace, with the AGENTS.md each service writes.
+  for (const s of sides) s.saved.fresh = path.join(s.dir, "Fresh one");
+  const cliFree = (r) => { r.value.manifest && delete r.value.manifest.created; return r; };
+  await post("/api/workspace/open", { path: "$fresh", create: true, name: "Fresh" }, {}, cliFree);
+  await post("/api/workspace/open", { path: "$fresh/none" });
+  await send({ route: "/api/tree" }, (r) => { for (const f of r.value.files) if (f.path === "AGENTS.md") { delete f.rev; delete f.size; } return r; });
+  const guides = sides.map((s) => {
+    const cli = JSON.parse(spawnSync(process.execPath, [path.join(REPO, "bin/jdc.mjs"), "status"], { env: s.env }).stdout).cli;
+    return fs.readFileSync(path.join(s.dir, "Fresh one/AGENTS.md"), "utf8").replaceAll(cli, "<jdc>").replace(/\nOn Windows: [\s\S]*?instead of `--ops` or `--data`\.\n/, "");
+  });
+  same("AGENTS.md", ...guides);
+
+  // Both command-line tools, against both services.
+  const RUST_CLI = RUST.replace(/jdc-server(\.exe)?$/, `jdc${EXE}`);
+  const cli = (s, rustCli, args, input) => { const r = rustCli ? spawnSync(RUST_CLI, args, { env: s.env, input }) : spawnSync(process.execPath, [path.join(REPO, "bin/jdc.mjs"), ...args], { env: s.env, input }); return { code: r.status, out: r.stdout.toString() }; };
+  for (const s of sides) cli(s, true, ["open", s.ws]);
+  const utf16 = path.join(base, "utf16.json");
+  fs.writeFileSync(utf16, Buffer.from('\uFEFF{"op":"set","key":"description","value":"é"}', "utf16le"));
+  for (const args of [[], ["help"], ["tree"], ["status"], ["schema", "list"], ["schema", "get", "erd"], ["search", "sign", "in", "--limit", "2", "--type", "doc"], ["search"], ["item", "list", "--type", "erd"], ["item", "get", "docs/moved/heading.md"], ["item", "get"], ["item", "get", "zz"], ["item", "sql", "erd-odd"], ["item", "sql", "doc-win"], ["item", "zap"], ["item", "update", "doc-win", "--content", "x"], ["item", "meta", "doc-win"], ["item", "patch", "erd-odd", "--ops", "{bad"], ["item", "create", "--title", "x"], ["link", "add", "x"], ["graph", "--focus", "doc-win", "--no-implicit"], ["trace", "--format", "zip"], ["file", "read", "notes/data.csv"], ["file", "zap"], ["zap"], ["trash"], ["item", "history", "doc-win"]]) {
+    const [a, b] = [cli(rust, false, args), cli(rust, true, args)];
+    const tidy = (r) => { try { const v = JSON.parse(r.out); if (v.error?.message) v.error.message = v.error.message.replace(/(is not valid JSON).*/, "$1"); return { code: r.code, v }; } catch { return r; } };
+    same(`jdc ${args.join(" ")}`, tidy(a), tidy(b));
+  }
+  sides.forEach((s, i) => {
+    same(`jdc patch from a UTF-16 file (${s.name})`, 0, cli(s, i === 1, ["item", "patch", "board-odd", "--ops-file", utf16]).code);
+    same(`jdc content from standard input (${s.name})`, 0, cli(s, i === 1, ["item", "create", "--type", "doc", "--title", "Piped", "--tags", "a, b", "--content-file", "-"], "# From a pipe é\n").code);
+  });
+
+  // Every file, byte by byte. History and trash names hold times, so compare those by content.
+  const [a, b] = sides.map((s) => {
+    const plain = {}, kept = [];
+    for (const [f, body] of Object.entries(s.files())) if (f.startsWith(".jdc/")) kept.push(s.neutralText(`${f.replace(/^(\.jdc\/history\/[^/]+)\/.*__(\w+)(\.\w+)$/, "$1 $2$3")}\n${body}`)); else plain[f] = s.neutralText(body);
+    return { plain, kept: kept.sort() };
+  });
+  same("list of files", Object.keys(a.plain), Object.keys(b.plain));
+  for (const f of Object.keys(a.plain)) same(`file ${f}`, a.plain[f], b.plain[f]);
+  same("history and trash", a.kept, b.kept);
+} finally {
+  for (const s of sides) s.child.kill();
+}
+console.log(`${checks - failures} of ${checks} checks are the same.`);
+fs.rmSync(base, { recursive: true, force: true, maxRetries: 10 });
+process.exit(failures ? 1 : 0);
