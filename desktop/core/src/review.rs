@@ -14,7 +14,7 @@
 //! answers as `server/review.mjs`; change the two together.
 
 use crate::util::*;
-use crate::workspace::{Emit, Workspace, item_type_of};
+use crate::workspace::{Emit, Workspace, is_item, item_type_of};
 use indexmap::IndexSet;
 use serde_json::{Map, Value, json};
 use std::fs;
@@ -233,6 +233,48 @@ impl Review {
         self.save()?;
         (self.emit)(json!({ "type": "review", "status": "ready" }));
         self.describe(live, false)
+    }
+
+    /// Put a draft that the app made itself (the code scan, src/scan/) into review:
+    /// `{ title, message, files: [{ path, content, ifRevision? }], pins: [{ item, add?, check? }] }`.
+    /// A file with `ifRevision` replaces that version; without it, the file must be
+    /// new. It is all or nothing, and never mixes with changes already waiting.
+    pub fn propose(&mut self, live: &mut Workspace, body: &Value) -> Result<Map<String, Value>> {
+        self.sync(live)?;
+        if !self.changes(live).is_empty() {
+            return Err(err("ALREADY_EXISTS", "Other changes are waiting for review. Keep or reject those first."));
+        }
+        for f in list(body, "files") {
+            let path = text(f, "path");
+            if !is_item(item_type_of(path)) {
+                return Err(err("INVALID_INPUT", format!("\"{path}\" is not a document, board or ERD.")));
+            }
+            if some_text(f, "ifRevision").is_none() && live.has(path) {
+                return Err(err("ALREADY_EXISTS", format!("\"{path}\" already exists.")));
+            }
+        }
+        let done = self.fill_proposal(live, body);
+        if done.is_err() {
+            self.draft = None;
+            self.state = Value::Null;
+            fs::remove_dir_all(&self.dir)?;
+            if !self.decision.is_null() {
+                atomic_write(&self.dir.join("decision.json"), &file_json(&self.decision))?;
+            }
+        }
+        done
+    }
+
+    fn fill_proposal(&mut self, live: &mut Workspace, body: &Value) -> Result<Map<String, Value>> {
+        let draft = self.workspace_for(live, true)?;
+        for f in list(body, "files") {
+            draft.write_raw(text(f, "path"), text(f, "content").as_bytes(), "scan", some_text(f, "ifRevision"))?;
+        }
+        for p in list(body, "pins") {
+            draft.change_pins(p, "scan")?;
+        }
+        self.state["by"] = json!("scan");
+        self.submit(live, body)
     }
 
     // -------------------------------------------------------- the decision

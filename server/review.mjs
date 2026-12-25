@@ -191,6 +191,35 @@ export class Review {
     return this.describe();
   }
 
+  /**
+   * Put a draft that the app made itself (the code scan, src/scan/) into review:
+   * { title, message, files: [{ path, content, ifRevision? }], pins: [{ item, add?, check? }] }.
+   * A file with `ifRevision` replaces that version; without it, the file must be
+   * new. It is all or nothing, and never mixes with changes already waiting.
+   */
+  async propose({ title, message, files, pins }) {
+    if (this.draft) await this.sync();
+    if (this.changes().length) throw new JdcError("ALREADY_EXISTS", "Other changes are waiting for review. Keep or reject those first.");
+    const list = (v) => (Array.isArray(v) ? v : []);
+    for (const f of list(files)) {
+      if (!["doc", "board", "erd"].includes(itemTypeOf(String(f.path)))) throw new JdcError("INVALID_INPUT", `"${f.path}" is not a document, board or ERD.`);
+      if (!f.ifRevision && this.live.index.has(f.path)) throw new JdcError("ALREADY_EXISTS", `"${f.path}" already exists.`);
+    }
+    const draft = await this.workspaceFor(true);
+    try {
+      for (const f of list(files)) await draft.writeRaw(f.path, Buffer.from(String(f.content ?? "")), { actor: "scan", ifRevision: f.ifRevision });
+      for (const p of list(pins)) await draft.changePins(p, "scan");
+      this.state.by = "scan";
+      return await this.submit({ title, message });
+    } catch (err) {
+      await fs.rm(this.dir, { recursive: true, force: true, maxRetries: 5 });
+      if (this.decision) await atomicWrite(path.join(this.dir, "decision.json"), JSON.stringify(this.decision, null, 2) + "\n");
+      this.draft = null;
+      this.state = null;
+      throw err;
+    }
+  }
+
   // ------------------------------------------------------------------ the decision
 
   async record(action, { note, kept, rejected }) {

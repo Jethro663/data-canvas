@@ -388,6 +388,7 @@ impl Service {
             let mut answer = match (call.method.as_str(), path) {
                 ("GET", "/api/review") => review.describe(ws, call.query("full") == Some("1"))?,
                 ("POST", "/api/review/submit") => review.submit(ws, &call.json()?)?,
+                ("POST", "/api/review/propose") => decide().and_then(|()| review.propose(ws, &call.json()?))?,
                 ("POST", "/api/review/decide") => decide().and_then(|()| review.decide(ws, &call.json()?))?,
                 ("POST", "/api/review/send-back") => decide().and_then(|()| review.send_back(ws, &call.json()?))?,
                 _ => return Err(err("NOT_FOUND", format!("No route {} {path}", call.method))),
@@ -509,6 +510,8 @@ fn workspace_api(ws: &mut Workspace, call: &Call, actor: &str, mut summary: Valu
                 other => Err(err("INVALID_INPUT", format!("format must be json, md or csv (got \"{other}\")."))),
             };
         }
+        ("GET", "/api/code") if actor != "ui" => return Err(err("PERMISSION_DENIED", "Only the app's own scan reads all code at once. Use jdc pack.")),
+        ("GET", "/api/code") => return ok(&ws.code_for_scan()),
         ("GET", "/api/pins") => return ok(&ws.pins(q("item"))?),
         ("POST", "/api/pins") => return done(200, ws.change_pins(&call.json()?, actor)?),
         ("GET", "/api/impact") => return ok(&ws.impact(q("item").unwrap_or(""))?),

@@ -261,6 +261,7 @@ async function handleReview(p, method, url, actor, body) {
   const answer = await held.run(() => {
     if (route === "GET /api/review") return held.describe({ full: url.searchParams.get("full") === "1" });
     if (route === "POST /api/review/submit") return held.submit(body);
+    if (route === "POST /api/review/propose") { uiOnly(); return held.propose(body); }
     if (route === "POST /api/review/decide") { uiOnly(); return held.decide(body); }
     if (route === "POST /api/review/send-back") { uiOnly(); return held.sendBack(body); }
     throw new JdcError("NOT_FOUND", `No route ${route}`);
@@ -330,7 +331,11 @@ async function handleWorkspace(ws, { p, method, url, actor, body, answer, summar
     return answer(200, format === "md" ? traceabilityToMarkdown(report) : format === "csv" ? traceabilityToCsv(report) : report);
   }
 
-  // Pinned code, packs and the impact check.
+  // Pinned code, packs, the impact check, and all code for the scan in the page.
+  if (p === "/api/code" && method === "GET") {
+    if (actor !== "ui") throw new JdcError("PERMISSION_DENIED", "Only the app's own scan reads all code at once. Use jdc pack.");
+    return answer(200, ws.codeForScan());
+  }
   if (p === "/api/pins" && method === "GET") return answer(200, ws.pins(url.searchParams.get("item") || undefined));
   if (p === "/api/pins" && method === "POST") return answer(200, await ws.changePins(body, actor));
   if (p === "/api/impact" && method === "GET") return answer(200, ws.impact(url.searchParams.get("item")));
