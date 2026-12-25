@@ -239,9 +239,12 @@ function Drawing({ file, rejected, focus, onSelect }: { file: ReviewFile; reject
       ;(size.firstElementChild as HTMLElement).style.transform = `scale(${scale})`
     }
     fit()
-    const watch = new ResizeObserver(fit)
+    // `fit` changes the height of what is watched, so it waits for the next frame: inside the
+    // observer's own callback that is a "ResizeObserver loop" error.
+    let frame = 0
+    const watch = new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit) })
     watch.observe(dia)
-    return () => watch.disconnect()
+    return () => { watch.disconnect(); cancelAnimationFrame(frame) }
   }, [html])
 
   // Choices change often, the drawing does not: only set classes on it.
