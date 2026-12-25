@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, fileUrl } from '../api'
 import { useApp, type Tab } from '../state'
 import { useItem } from '../useItem'
+import { asEdited, asSaved } from '../lineEnds'
 import { lineDiff } from '../lineDiff.mjs'
 import { Code } from './Code'
 import { CannotEdit, ConflictBanner, DeletedBanner } from './Conflict'
@@ -25,22 +26,23 @@ export function FileEditor({ tab }: { tab: Tab; active: boolean }) {
 
   useEffect(() => {
     if (item?.content == null) return
-    setText(item.content)
+    setText(asEdited(item.content))
     dirtyRef.current = false
     app.setDirty(tab.uid, false)
     setResetKey((k) => k + 1)
   }, [version]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const { setDirty, registerSaver, toast } = app
+  const disk = item?.content
   const doSave = useCallback(async () => {
     if (!dirtyRef.current) return true
     const text = textNow.current
     try {
-      await save(async (rev) => { await api.writeFile(tab.path, text, rev); return api.item(tab.path) })
+      await save(async (rev) => { await api.writeFile(tab.path, asSaved(text, disk), rev); return api.item(tab.path) })
       if (textNow.current === text) { dirtyRef.current = false; setDirty(tab.uid, false) }
     } catch (e) { toast(`Save failed: ${(e as Error).message}`, 'error') }
     return !dirtyRef.current
-  }, [save, tab.path, tab.uid, setDirty, toast])
+  }, [save, tab.path, tab.uid, setDirty, toast, disk])
   useEffect(() => { registerSaver(tab.uid, doSave); return () => registerSaver(tab.uid, null) }, [doSave, registerSaver, tab.uid])
 
   if (isImage) return <div className="image-view"><img src={`${fileUrl(tab.path)}&v=${item?.rev ?? ''}`} alt={tab.path} /></div>
@@ -50,11 +52,11 @@ export function FileEditor({ tab }: { tab: Tab; active: boolean }) {
   const json = /\.json$/i.test(tab.path)
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-      {deleted && <DeletedBanner onRecreate={() => recreate(text).then(() => { dirtyRef.current = textNow.current !== text; app.setDirty(tab.uid, dirtyRef.current) }).catch((e) => app.toast(`Save failed: ${e.message}`, 'error'))} />}
-      {incoming && <ConflictBanner mine={text} theirs={incoming.content ?? ''} onTheirs={acceptIncoming} onMine={keepMine} />}
+      {deleted && <DeletedBanner onRecreate={() => recreate(asSaved(text, disk)).then(() => { dirtyRef.current = textNow.current !== text; app.setDirty(tab.uid, dirtyRef.current) }).catch((e) => app.toast(`Save failed: ${e.message}`, 'error'))} />}
+      {incoming && <ConflictBanner mine={text} theirs={asEdited(incoming.content ?? '')} onTheirs={acceptIncoming} onMine={keepMine} />}
       {item.errors.map((e) => <div key={e} className="banner err">{e}</div>)}
       <Code value={text} language={json ? 'json' : /\.(md|markdown)$/i.test(tab.path) ? 'markdown' : 'text'} theme={app.theme} resetKey={resetKey}
-        onChange={(v) => { setText(v); const d = v !== item.content; dirtyRef.current = d; app.setDirty(tab.uid, d) }} />
+        onChange={(v) => { setText(v); const d = v !== asEdited(item.content ?? ''); dirtyRef.current = d; app.setDirty(tab.uid, d) }} />
     </div>
   )
 }
