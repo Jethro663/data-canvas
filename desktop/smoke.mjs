@@ -77,6 +77,7 @@ async function attach() {
   socket.onmessage = (m) => { const r = JSON.parse(m.data); waiting.get(r.id)?.(r.result); };
   const cdp = (method, params = {}) => new Promise((resolve) => { waiting.set(++id, resolve); socket.send(JSON.stringify({ id, method, params })); });
   page = {
+    mouse: async (x, y) => { for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }); },
     evaluate: async (expression) => { const r = await cdp("Runtime.evaluate", { expression, returnByValue: true, userGesture: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description); return r.result.value; },
     screenshot: async () => (await cdp("Page.captureScreenshot")).data,
   };
@@ -159,6 +160,19 @@ try {
     if (platform === "linux") assert(readdirSync(path.join(temp, "Downloads")).length === 1);
     step(`downloads are saved (${path.basename(saved)}) and the window says where`);
 
+    if (windows) {
+      // TEMPORARY: which downloads does WebView2 let through?
+      const toasts = () => page.evaluate("document.querySelector('.toasts').innerText + ' | dialogs: ' + [...document.querySelectorAll('.dialog')].map((d) => d.innerText).join()");
+      const saved = async (what, name) => { let ok = false; for (let i = 0; i < 80 && !ok; i++) { ok = (await toasts()).includes(name); await sleep(100); } console.log(`PROBE ${what}: ${ok ? "saved" : "NOT SAVED"}; ${JSON.stringify(await toasts())}`); };
+      const blob = (name) => page.evaluate(`void (() => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['x'], { type: 'text/html' })); a.download = '${name}'; a.click() })()`);
+      const box = await page.evaluate("(() => { const r = [...document.querySelectorAll('.menu button')].find((b) => b.innerText === 'Export').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()");
+      await page.mouse(...box); await saved("real click on Export", "learning app sign-in");
+      await sleep(5000);
+      await page.mouse(400, 8); await sleep(7000); await blob("late.html"); await saved("html, 7 s after a real click", "late");
+      await blob("second.sql"); await saved("sql, no click since", "second");
+      await blob("third.html"); await saved("html, no click since", "third");
+      await page.mouse(...box); await saved("real click on Export again", "learning app sign-in");
+    }
     await click(".menu button", "Export");
     const exported = await until("the project export", () => page.evaluate("/Saved (.+\\.html)/.exec(document.body.innerText)?.[1]"), 20_000);
     const html = readFileSync(exported, "utf8");
