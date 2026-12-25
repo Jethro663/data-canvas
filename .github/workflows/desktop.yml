@@ -1,6 +1,7 @@
-# Builds the desktop app for Linux, Windows and macOS, installs it, checks that
-# it works (desktop/smoke.mjs) and keeps the installers as downloads on the run
-# page. It does not publish a release.
+# Builds the desktop app (Rust, Tauri) for Linux, Windows and macOS, checks that
+# its service behaves like the Node one, installs it, tests the installed app
+# (desktop/smoke.mjs) and keeps the installers as downloads on the run page.
+# It does not publish a release.
 name: Desktop app
 
 on:
@@ -8,7 +9,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    paths: ["desktop/**", "server/**", "bin/**", "src/**", "package.json", "package-lock.json", "vite.config.ts", ".github/workflows/desktop.yml"]
+    paths: ["desktop/**", "server/**", "bin/**", "src/**", "tests/platform.test.mjs", "package.json", "package-lock.json", "vite.config.ts", ".github/workflows/desktop.yml"]
 
 permissions:
   contents: read
@@ -19,14 +20,20 @@ concurrency:
 
 jobs:
   build:
+    name: desktop (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, args: --linux }
-          - { os: windows-latest, args: --win }
-          - { os: macos-latest, args: --mac --arm64 --x64 }
+          # An old Ubuntu on purpose: programs built here also run on newer systems, not the other way around.
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: macos-latest, target: universal-apple-darwin, test: aarch64-apple-darwin }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      BUILT: desktop/target/${{ matrix.test || matrix.target }}/release
+      BUNDLE: desktop/target/${{ matrix.target }}/release/bundle
     defaults:
       run:
         shell: bash
@@ -39,41 +46,72 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             desktop/package-lock.json
+      - name: Rust and system libraries
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+          if [ "$RUNNER_OS" = macOS ]; then rustup target add aarch64-apple-darwin x86_64-apple-darwin; fi
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf file xvfb dbus-x11 openbox wmctrl webkit2gtk-driver
+          fi
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            desktop/target
+            !desktop/target/**/bundle
+          key: desktop-${{ matrix.os }}-${{ hashFiles('desktop/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: desktop-${{ matrix.os }}-${{ hashFiles('desktop/Cargo.lock') }}-
       - run: npm ci
       - run: npm run build
       - run: npm ci --prefix desktop
-      - run: npm run dist --prefix desktop -- ${{ matrix.args }}
-        env:
-          # macOS refuses to run an unsigned app on Apple silicon. electron-builder
-          # skips signing in pull requests to protect certificates; this app is
-          # signed ad hoc, without a certificate or secret, so there is none to leak.
-          CSC_FOR_PULL_REQUEST: "true"
+      - name: Build the service and the jdc command
+        run: node desktop/prepare.mjs ${{ matrix.target }}
+      - name: Same behaviour as the Node version
+        run: node desktop/conformance.mjs "$BUILT/jdc-server$([ "$RUNNER_OS" = Windows ] && echo .exe)"
+      - name: Platform tests on the Rust version
+        run: JDC_TEST_RUST="$BUILT" node --test tests/platform.test.mjs
+      - name: Unit tests
+        working-directory: desktop
+        run: cargo test --locked -p jdc-core --release --target ${{ matrix.test || matrix.target }}
+      - name: Build the app and its installers
+        working-directory: desktop
+        run: npx tauri build --target ${{ matrix.target }}
+      - name: Clippy
+        working-directory: desktop
+        run: cargo clippy --locked --release --all-targets --target ${{ matrix.test || matrix.target }} -- -D warnings
 
-      # Test the installed app, not just the build folder, where we can.
+      # Test the installed app, not just the build folder.
       - name: Install and test (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y xvfb ./desktop/out/*.deb
-          xvfb-run -a node desktop/smoke.mjs "$(readlink -f "$(command -v data-canvas)")" smoke.png
+          sudo apt-get install -y ./"$BUNDLE"/deb/*.deb
+          xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session sh -c 'openbox & sleep 1; node desktop/smoke.mjs /usr/bin/data-canvas smoke.png'
       - name: Install and test (Windows)
         if: runner.os == 'Windows'
         run: |
-          MSYS_NO_PATHCONV=1 ./desktop/out/data-canvas-*.exe /S
-          app="$(find "$(cygpath "$LOCALAPPDATA")/Programs" -name 'Data Canvas.exe' | head -1)"
-          echo "Installed: $app"
+          MSYS_NO_PATHCONV=1 "$(ls "$BUNDLE"/nsis/*-setup.exe)" /S
+          app="$(cygpath "$LOCALAPPDATA")/Data Canvas/data-canvas.exe"
+          ls -l "$(dirname "$app")"
           node desktop/smoke.mjs "$(cygpath -m "$app")" smoke.png
-      - name: Test (macOS)
+      - name: Install and test (macOS)
         if: runner.os == 'macOS'
         run: |
-          codesign --verify --deep "desktop/out/mac-arm64/Data Canvas.app"
-          node desktop/smoke.mjs "desktop/out/mac-arm64/Data Canvas.app/Contents/MacOS/Data Canvas" smoke.png
+          hdiutil attach -nobrowse -mountpoint /tmp/dmg "$BUNDLE"/dmg/*.dmg
+          cp -R "/tmp/dmg/Data Canvas.app" /Applications/
+          codesign --verify --deep --strict "/Applications/Data Canvas.app"
+          lipo -info "/Applications/Data Canvas.app/Contents/MacOS/data-canvas" "/Applications/Data Canvas.app/Contents/MacOS/jdc"
+          node desktop/smoke.mjs "/Applications/Data Canvas.app/Contents/MacOS/data-canvas" smoke.png
 
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: data-canvas-${{ runner.os }}
           path: |
-            desktop/out/data-canvas-*
+            ${{ env.BUNDLE }}/deb/*.deb
+            ${{ env.BUNDLE }}/appimage/*.AppImage
+            ${{ env.BUNDLE }}/nsis/*.exe
+            ${{ env.BUNDLE }}/dmg/*.dmg
             smoke.png
           if-no-files-found: error

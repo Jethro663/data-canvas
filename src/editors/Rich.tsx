@@ -128,7 +128,7 @@ function RichToolbar({ editor, docPath, urls, toast }: { editor: TEditor; docPat
       <B icon="strike" title="Strikethrough" on={editor.isActive('strike')} run={() => c().toggleStrike().run()} />
       <B icon="inlineCode" title="Inline code" on={editor.isActive('code')} run={() => c().toggleCode().run()} />
       <B icon="link" title="Link" on={editor.isActive('link')} run={async () => {
-        // The app's own dialog: window.prompt does nothing in the desktop app.
+        // The app's own dialog: window.prompt does not work in every desktop window.
         const prev = editor.getAttributes('link').href as string | undefined
         const href = await ask({ title: prev ? 'Change link' : 'Add link', message: 'URL or relative path to a workspace file', input: true, value: prev, ok: 'Apply', alt: prev ? 'Remove link' : undefined })
         if (href === null) return

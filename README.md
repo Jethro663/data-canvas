@@ -36,21 +36,21 @@ While it runs, coding agents such as Claude Code or Codex can read, search, crea
 
 ### Desktop app
 
-One window. No browser. No Node.js. Get the installer for your system from the latest green run of the [Desktop app workflow](https://github.com/Jethro663/data-canvas/actions/workflows/desktop.yml) (open the run, scroll to **Artifacts**; GitHub asks you to sign in), or build it yourself:
+One window. No Node.js. No browser packed inside: it is a Rust program that draws the interface with the engine your system already has. Get the installer from the latest green run of the [Desktop app workflow](https://github.com/Jethro663/data-canvas/actions/workflows/desktop.yml) (open the run, scroll to **Artifacts**; GitHub asks you to sign in), or build it yourself with [Rust](https://rustup.rs/), Node.js and [Tauri's system packages](https://v2.tauri.app/start/prerequisites/):
 
 ```sh
 npm ci && npm run build
 npm ci --prefix desktop
-npm run dist --prefix desktop        # installers for this system, in desktop/out/
+npm run dist --prefix desktop        # installers for this system, in desktop/target/release/bundle/
 ```
 
 | System | File | Note |
 | --- | --- | --- |
-| Linux | `.deb` (Debian, Ubuntu) or `.AppImage` (others) | Newer Ubuntu versions may refuse to start the AppImage because they block its sandbox. Use the `.deb` there. |
-| Windows | `.exe` installer or `.zip` | Not code-signed, so SmartScreen warns: **More info**, then **Run anyway**. |
-| macOS | `.dmg` (`arm64` for Apple silicon, `x64` for Intel) | Not notarized, so macOS blocks the first start: allow it in **System Settings > Privacy & Security**. |
+| Linux | `.deb` (Ubuntu 22.04, Debian 12 or newer) or `.AppImage` (others) | The `.deb` is small and uses the system's WebKitGTK. The AppImage is large because it brings its own. |
+| Windows | `.exe` installer | Uses Microsoft's WebView2, which Windows 11 and updated Windows 10 have; otherwise the installer downloads it. Not code-signed, so SmartScreen warns: **More info**, then **Run anyway**. |
+| macOS | `.dmg` (Apple silicon and Intel, macOS 11.3 or newer) | Not notarized, so macOS blocks the first start: allow it in **System Settings > Privacy & Security**. |
 
-Start it from your applications menu, or with a folder: `data-canvas ~/designs/my-project`. Recent folders and window size are kept in your app-data folder (`~/.config/data-canvas`, `%APPDATA%\data-canvas` or `~/Library/Application Support/data-canvas`). The `jdc` command for agents is there too, in `bin/`, and also needs no Node.js. There is no auto-update: install a newer file over the old one.
+Start it from your applications menu, or with a folder: `data-canvas ~/designs/my-project`. Recent folders and window size are kept in your app-data folder (`~/.config/data-canvas`, `%APPDATA%\data-canvas` or `~/Library/Application Support/data-canvas`). The `jdc` command for agents is there too, in `bin/`: a small Rust program with the same commands. There is no auto-update: install a newer file over the old one.
 
 ### From source, in your browser
 
@@ -134,14 +134,14 @@ npm run lint
 | --- | --- |
 | `server/` | Local service (plain Node, no framework): workspace index and file watcher, schemas and checks, HTTP API and live events. |
 | `bin/jdc.mjs`, `jdc`, `jdc.cmd` | Agent CLI. Finds the running app through a runtime file in the system temp folder. |
-| `desktop/` | Desktop app: Electron window around the same service, installer settings and a smoke test. Has its own `package.json`. `npm start --prefix desktop` runs it without packaging. |
+| `desktop/` | Desktop app in Rust. `core/`: the same service and `jdc` command as `server/` and `bin/`. `app/`: the window (Tauri). `conformance.mjs` runs both services and compares every answer; `smoke.mjs` tests the installed app. |
 | `src/` | React UI: `shell/` (explorer, panels, dialogs), `editors/` (document, board, ERD, file, history). |
 | `tests/` | Service tests, platform tests (shells, file-name rules, file watching) and the first-start browser check that CI runs on all three systems. |
 | `docs/archive/phase-0-tauri/` | Notes from the earlier Tauri prototype, kept for reference. |
 
 Settings you might change: default port (`--port` or `JDC_PORT`), where the runtime file lives (`JDC_RUNTIME_DIR`), where recent folders are remembered (`JDC_STATE_DIR`), file-size and file-count limits and history depth (constants at the top of `server/workspace.mjs`), document templates (`src/templates.ts`), and the agent guide text (`server/agents-guide.mjs`).
 
-**Known limits** (honesty is a feature): every change is tested by CI on Windows (Edge, Chrome), macOS (Chrome, WebKit, the engine in Safari) and Linux (Chrome). Those are clean GitHub machines, not somebody's real laptop. On a Mac, Option+N, W and O work as shortcuts except while you type in a text field, where they still type symbols. Firefox is untested. Write mode can reformat some Markdown (for example list markers and HTML comments); the app warns before switching and Source mode always keeps exact text. One app instance per workspace. The desktop app has no spellcheck on Linux and Windows, because Chromium would download dictionaries from Google.
+**Known limits** (honesty is a feature): every change is tested by CI on Windows (Edge, Chrome), macOS (Chrome, WebKit, the engine in Safari) and Linux (Chrome). Those are clean GitHub machines, not somebody's real laptop. On a Mac, Option+N, W and O work as shortcuts except while you type in a text field, where they still type symbols. Firefox is untested. Write mode can reformat some Markdown (for example list markers and HTML comments); the app warns before switching and Source mode always keeps exact text. One app instance per workspace. The desktop app opens no connection beyond your computer, and CI checks that; WebView2 on Windows is Microsoft's program and follows Microsoft's settings. On macOS the window itself cannot be driven by a test, so CI only checks that it opens and connects.
 
 ## ▓▓ THE LAW ▓▓
 

@@ -4,7 +4,7 @@
 >
 > Status (2026-12-19): **version 0.1.0 is built and runs locally.** This plan describes what exists now and what is still to do. Each feature is marked **Built**, **Partial** or **Not yet**. "Built" means it exists and was exercised in a browser or by tests on Linux. It does not mean it was tested on every platform or audited for accessibility.
 >
-> The original Tauri + Rust plan is kept at [docs/archive/phase-0-tauri/original-product-plan.md](docs/archive/phase-0-tauri/original-product-plan.md). The main change: J-D-C is now a **local web app** (a Node service and a React UI in the browser) started by a script. Since 2026-12-25 the same app can also be packaged as a desktop app (section 5).
+> The original Tauri + Rust plan is kept at [docs/archive/phase-0-tauri/original-product-plan.md](docs/archive/phase-0-tauri/original-product-plan.md). The main change: J-D-C is now a **local web app** (a Node service and a React UI in the browser) started by a script. Since 2026-12-25 there is also a desktop app, with the service rewritten in Rust and a Tauri window (section 5).
 
 ## 1. Product outcome
 
@@ -192,7 +192,7 @@ Other editors ──────────> workspace files ── watcher ─
 - **Live updates:** server-sent events tell the UI about every change and who made it (`ui`, `agent`, `outside`, `app`).
 - **UI:** React 19, Vite, TypeScript. CodeMirror 6 for source editing, Tiptap 3 for Write mode, React Flow (`@xyflow/react`) for boards and ERDs, markdown-it (HTML disabled) for preview, html-to-image for PNG/SVG export.
 - **Start scripts:** `start.sh` / `start.bat` check Node, install packages if missing, build if `dist/` is missing (or with `--rebuild`), then start the service and open the browser.
-- **Desktop app:** `desktop/main.mjs` (Electron) imports the same service and shows the same UI in one window, so there is no second code path for data. It bundles its own runtime, so neither the app nor the `jdc` command it installs needs Node.js. Electron was chosen over Tauri because the service is Node code and would otherwise need a rewrite or a second process.
+- **Desktop app:** `desktop/`, in Rust. `core/` is a second implementation of the service and of `jdc`, with the same files, checks and API; `app/` (Tauri 2) runs it and shows the same UI in one window, drawn by the system's browser engine. It bundles neither Chromium nor Node.js. The Node service stays the reference for the browser version; `desktop/conformance.mjs` runs both on the same requests and compares every answer and file.
 
 ### Responsibilities
 
@@ -342,7 +342,8 @@ Phases 0 to 4 of the original plan are covered by version 0.1.0, in the web-app 
 | Type check and build (`npm run build`) | Passes |
 | Lint (`npm run lint`) | No errors; style warnings remain |
 | Browser test | Run by hand against the sample workspace: documents in all modes, board, ERD, agent edits, conflict banner, access switch, light theme |
-| Desktop smoke test (`desktop/smoke.mjs`) | Opens the packaged app on the sample workspace, checks the window, the installed `jdc` command without Node.js, a live agent edit and a clean quit. `.github/workflows/desktop.yml` runs it on Linux, Windows and macOS |
+| Desktop conformance (`desktop/conformance.mjs`) | Sends about 400 requests and commands to the Node and the Rust service and compares answers, events and files byte by byte |
+| Desktop smoke test (`desktop/smoke.mjs`) | Runs the installed app on the sample workspace: the window, `jdc` without Node.js, a live agent edit, zoom, downloads, links, a second launch, unsaved changes on closing, no outside connections, a clean quit. On macOS only the checks from outside the window. `.github/workflows/desktop.yml` runs both on Linux, Windows and macOS |
 | CLI smoke test | Create, patch, conflict, invalid edge, links, search, delete protection, outside-edit history |
 
 Still to add: UI component tests, a fuller automated browser test (`tests/ui-smoke.mjs` covers first start and basic editing), and recovery tests (crash during save, disk full).

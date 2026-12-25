@@ -1,0 +1,23 @@
+[package]
+name = "data-canvas"
+description = "Data Canvas desktop app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+jdc-core = { path = "../core" }
+open = "5"
+rfd = { version = "0.15", default-features = false, features = ["gtk3"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
+tokio = { version = "1", features = ["signal"] }
+
+[features]
+# Set by `tauri build`: use the UI that is built into the program.
+custom-protocol = ["tauri/custom-protocol"]

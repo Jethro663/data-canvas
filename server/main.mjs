@@ -20,9 +20,8 @@
  *
  * App state (recent workspaces, last workspace, agent access) is kept in
  * .jdc-local/state.json next to the app, so a copied app folder stays portable.
- * The desktop app (desktop/main.mjs) imports this file and sets JDC_STATE_DIR
- * and JDC_CLI_DIR, because an installed app cannot write next to itself and has its
- * own `jdc` command in another folder.
+ * JDC_STATE_DIR moves it. The desktop app does not use this file: its service is
+ * the Rust version in desktop/core, which must behave the same.
  */
 import http from "node:http";
 import os from "node:os";
@@ -58,7 +57,7 @@ try { state = { ...state, ...JSON.parse(await fs.readFile(STATE_FILE, "utf8")) }
 const saveState = () => atomicWrite(STATE_FILE, JSON.stringify(state, null, 2)).catch(() => {});
 
 /** Command an agent should run to reach this install's CLI (written into AGENTS.md). */
-const cliCommand = cliCommandFor(process.env.JDC_CLI_DIR || APP_DIR);
+const cliCommand = cliCommandFor(APP_DIR);
 
 let ws = null;
 const clients = new Set(); // SSE responses
@@ -74,7 +73,7 @@ function broadcast(event) {
   for (const res of clients) res.write(line);
 }
 
-export async function openWorkspace(folder, { init = false, name } = {}) {
+async function openWorkspace(folder, { init = false, name } = {}) {
   const root = path.resolve(folder);
   const next = new Workspace(root, broadcast);
   await next.open();
@@ -88,9 +87,6 @@ export async function openWorkspace(folder, { init = false, name } = {}) {
   broadcast({ type: "workspace", root });
   return ws;
 }
-
-/** Folder of the open workspace, or null. */
-export const currentRoot = () => ws?.root ?? null;
 
 let port = PREFERRED_PORT;
 async function writeRuntime() {
@@ -339,7 +335,7 @@ if (initial) {
 }
 await writeRuntime();
 
-export const appUrl = `http://127.0.0.1:${port}/`;
+const appUrl = `http://127.0.0.1:${port}/`;
 console.log(`J-D-C ${VERSION} running at ${appUrl}`);
 console.log(ws ? `Workspace: ${ws.root}` : "No workspace open yet; choose one in the app.");
 console.log(`Agent CLI: ${cliCommand} status    (runtime file: ${RUNTIME_FILE})`);
@@ -350,15 +346,14 @@ if (!flag("--no-open") && !process.env.JDC_NO_OPEN) {
   try { spawn(opener[0], opener[1], { stdio: "ignore", detached: true, windowsHide: true }).on("error", () => {}).unref(); } catch { /* user opens the URL */ }
 }
 
-/** Close the workspace and remove the runtime file, so the CLI knows the app is gone. */
-export async function stop() {
+async function shutdown() {
   ws?.close();
   try {
     const info = JSON.parse(await fs.readFile(RUNTIME_FILE, "utf8"));
     if (info.pid === process.pid) await fs.rm(RUNTIME_FILE, { force: true });
   } catch { /* already gone */ }
+  process.exit(0);
 }
-const shutdown = () => stop().finally(() => process.exit(0));
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
 process.on("SIGHUP", shutdown); // the terminal window was closed (on Windows too)

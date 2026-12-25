@@ -7,7 +7,7 @@
     "start": "node server/main.mjs",
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "lint": "oxlint src server bin desktop vite.config.ts",
+    "lint": "oxlint src server bin desktop/*.mjs vite.config.ts",
     "test": "node --test tests/*.test.mjs",
     "jdc": "node bin/jdc.mjs"
   },

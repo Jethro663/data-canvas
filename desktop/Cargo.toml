@@ -1,0 +1,17 @@
+# The desktop app, in Rust. Two packages:
+#   core  the service (files, checks, HTTP API) and the `jdc` command
+#   app   the window (Tauri), which runs the service inside it
+[workspace]
+resolver = "2"
+members = ["core", "app"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/Jethro663/data-canvas"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

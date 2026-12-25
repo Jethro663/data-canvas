@@ -1,15 +1,15 @@
 {
-  "name": "j-d-c-desktop",
+  "name": "data-canvas-desktop",
   "private": true,
-  "description": "Build tools for the packaged J-D-C desktop app. Kept apart from the root package so start.sh and start.bat never download Electron.",
+  "version": "0.2.0",
   "type": "module",
+  "license": "MIT",
+  "description": "Builds the desktop app. The app itself needs no Node.js.",
   "scripts": {
-    "start": "electron main.mjs",
-    "dist": "electron-builder --projectDir .. --config desktop/electron-builder.json",
-    "smoke": "node smoke.mjs"
+    "prepare-bundle": "node prepare.mjs",
+    "dist": "node prepare.mjs && tauri build"
   },
   "devDependencies": {
-    "electron": "45.8.2",
-    "electron-builder": "26.18.0"
+    "@tauri-apps/cli": "^2.13.1"
   }
 }

@@ -1,0 +1,612 @@
+//! Local HTTP service: serves the UI and the JSON API used by the UI and `jdc`.
+//!
+//! Access model (one person's own computer, not a multi-user server):
+//!   - It listens on 127.0.0.1 only and refuses other Host and Origin headers,
+//!     so no website can reach it.
+//!   - The UI gets a "ui" token from /api/session (same-origin only). Agents
+//!     get an "agent" token from the runtime file, readable by this user only.
+//!     Agent access can be switched off; agents then get ACCESS_DISABLED.
+//!   - Programs already running as this user can read the runtime file. The
+//!     tokens keep out web pages, not local programs.
+
+use crate::guide::agents_guide;
+use crate::schemas::{self, SCHEMAS};
+use crate::trace;
+use crate::util::*;
+use crate::workspace::{Outside, Workspace};
+use axum::Router;
+use axum::body::{Body, Bytes, to_bytes};
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use futures_util::stream;
+use parking_lot::{Condvar, Mutex};
+use serde_json::{Value, json};
+use std::borrow::Cow;
+use std::collections::{HashMap, VecDeque};
+use std::convert::Infallible;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
+use std::time::Duration;
+use std::{env, fs, io};
+use tokio::sync::broadcast;
+
+const MAX_BODY: usize = 25 * 1024 * 1024;
+/// How many recent changes the Agents panel shows.
+const MAX_ACTIVITY: usize = 100;
+const MAX_RECENT: usize = 12;
+
+/// Finds a file of the built UI by its path, such as `index.html`.
+pub type Assets = fn(&str) -> Option<Cow<'static, [u8]>>;
+
+/// What the UI asks of the window it runs in.
+pub enum WindowRequest {
+    /// Close now; unsaved changes were dealt with.
+    Close,
+    /// Zoom the page; 1.0 is normal size.
+    Zoom(f64),
+    /// Do not close yet: the UI is asking the person about unsaved changes.
+    Asking,
+}
+
+pub struct Options {
+    pub port: u16,
+    pub assets: Assets,
+    /// Folder for state.json: recent workspaces and the agent access switch.
+    pub state_dir: PathBuf,
+    /// The `jdc` program to tell agents about.
+    pub cli: PathBuf,
+    /// Set when the UI runs in the app's own window, not in a browser.
+    pub window: Option<Box<dyn Fn(WindowRequest) + Send + Sync>>,
+}
+
+/// Remembered between runs. Same file format as the Node service.
+struct Saved {
+    file: PathBuf,
+    recent: Vec<String>,
+    last: Option<String>,
+    agent_access: bool,
+}
+
+impl Saved {
+    fn load(dir: &Path) -> Saved {
+        let file = dir.join("state.json");
+        let v: Value = fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        Saved { recent: list(&v, "recent").iter().filter_map(|r| r.as_str().map(String::from)).collect(), last: some_text(&v, "lastWorkspace").map(String::from), agent_access: v["agentAccess"] != false, file }
+    }
+
+    fn save(&self) {
+        let v = json!({ "recent": self.recent, "lastWorkspace": self.last, "agentAccess": self.agent_access });
+        let _ = atomic_write(&self.file, &file_json(&v)); // losing this is not worth an error
+    }
+}
+
+/// Live events and the list of recent changes.
+struct Events {
+    send: broadcast::Sender<Arc<str>>,
+    activity: Mutex<VecDeque<Value>>,
+}
+
+impl Events {
+    fn emit(&self, mut event: Value) {
+        event["at"] = json!(iso_now());
+        let line = event.to_string().into();
+        if matches!(text(&event, "type"), "changed" | "removed" | "moved") {
+            let mut activity = self.activity.lock();
+            activity.push_front(event);
+            activity.truncate(MAX_ACTIVITY);
+        }
+        let _ = self.send.send(line); // fails only when nobody listens
+    }
+}
+
+struct Inner {
+    ws: Option<Workspace>,
+    /// Counts opened workspaces, so a watcher of a closed one can tell.
+    opened: u64,
+    saved: Saved,
+}
+
+pub struct Service {
+    port: u16,
+    ui_token: String,
+    agent_token: String,
+    started: String,
+    cli_command: String,
+    options: Options,
+    events: Arc<Events>,
+    inner: Mutex<Inner>,
+    /// True while a folder is being opened at start; requests wait for it.
+    opening: Mutex<bool>,
+    opened: Condvar,
+}
+
+impl Service {
+    /// Listen on the wanted port or one of the 20 after it. Requests are
+    /// answered on the current tokio runtime.
+    pub async fn start(options: Options) -> io::Result<Arc<Service>> {
+        let mut port = options.port;
+        let listener = loop {
+            match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+                Ok(l) => break l,
+                // Permission denied: Windows reserves port ranges for Hyper-V and WSL.
+                Err(e) if matches!(e.kind(), io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied) && port < options.port.saturating_add(20) => port += 1,
+                Err(e) => return Err(e),
+            }
+        };
+        let service = Arc::new(Service {
+            port,
+            ui_token: new_token(),
+            agent_token: new_token(),
+            started: iso_now(),
+            cli_command: cli_command(&options.cli),
+            events: Arc::new(Events { send: broadcast::channel(1024).0, activity: Mutex::default() }),
+            inner: Mutex::new(Inner { ws: None, opened: 0, saved: Saved::load(&options.state_dir) }),
+            opening: Mutex::new(false),
+            opened: Condvar::new(),
+            options,
+        });
+        service.write_runtime(None)?;
+        let app = Router::new().fallback(handle).with_state(service.clone());
+        let listener = axum::serve::ListenerExt::tap_io(listener, |tcp| drop(tcp.set_nodelay(true)));
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        Ok(service)
+    }
+
+    pub fn url(&self) -> String {
+        format!("http://127.0.0.1:{}/", self.port)
+    }
+
+    pub fn cli_command(&self) -> &str {
+        &self.cli_command
+    }
+
+    /// Folder of the open workspace.
+    pub fn current_root(&self) -> Option<PathBuf> {
+        self.inner.lock().ws.as_ref().map(|w| w.root().to_path_buf())
+    }
+
+    /// The workspace that was open last time.
+    pub fn last_workspace(&self) -> Option<String> {
+        self.inner.lock().saved.last.clone()
+    }
+
+    /// Send an event to every open page.
+    pub fn emit(&self, event: Value) {
+        self.events.emit(event);
+    }
+
+    /// Tell `jdc` where this app is. Only this user may read the file: it holds the agent token.
+    fn write_runtime(&self, workspace: Option<&Path>) -> io::Result<()> {
+        let dir = runtime_dir();
+        fs::create_dir_all(&dir)?;
+        let file = dir.join("runtime.json");
+        let info = json!({
+            "pid": std::process::id(), "port": self.port, "url": format!("http://127.0.0.1:{}", self.port), "agentToken": self.agent_token,
+            "workspace": workspace.map(Path::to_string_lossy), "version": env!("CARGO_PKG_VERSION"), "startedAt": self.started,
+        });
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+            if !file.exists() {
+                fs::write(&file, "{}")?;
+            }
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o600))?;
+        }
+        fs::write(&file, file_json(&info))
+    }
+
+    /// Close the workspace and remove the runtime file, so `jdc` knows the app is gone.
+    pub fn stop(&self) {
+        self.inner.lock().ws = None;
+        let file = runtime_dir().join("runtime.json");
+        let info: Value = fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        if info["pid"] == std::process::id() {
+            let _ = fs::remove_file(file);
+        }
+    }
+
+    /// Open a folder without waiting for it. API requests wait instead, so a
+    /// page that loads meanwhile does not say that nothing is open.
+    pub fn open_in_background(self: &Arc<Self>, folder: PathBuf) {
+        *self.opening.lock() = true;
+        let service = self.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = service.open_workspace(&folder, false, None) {
+                eprintln!("Could not open {}: {}", folder.display(), e.message);
+            }
+            *service.opening.lock() = false;
+            service.opened.notify_all();
+        });
+    }
+
+    /// Open a folder in place of the current one. `init` adds the standard files.
+    pub fn open_workspace(self: &Arc<Self>, folder: &Path, init: bool, name: Option<&str>) -> Result<Value> {
+        let events = self.events.clone();
+        let mut ws = Workspace::open(folder, Arc::new(move |e| events.emit(e)))?;
+        if init {
+            let folder_name = ws.root().file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+            ws.init(name, &agents_guide(name.unwrap_or(&folder_name), &self.cli_command))?;
+        }
+        let root = ws.root().to_path_buf();
+        let shown = root.to_string_lossy().into_owned();
+        let mut inner = self.inner.lock();
+        inner.opened += 1;
+        let opened = inner.opened;
+        let service: Weak<Service> = Arc::downgrade(self);
+        ws.watch(move |change: Outside| {
+            let Some(service) = service.upgrade() else { return false };
+            let mut inner = service.inner.lock();
+            if inner.opened != opened {
+                return false;
+            }
+            inner.ws.as_mut().is_some_and(|ws| {
+                ws.outside_change(change);
+                true
+            })
+        });
+        let summary = ws.summary();
+        inner.ws = Some(ws);
+        inner.saved.last = Some(shown.clone());
+        inner.saved.recent.retain(|r| *r != shown);
+        inner.saved.recent.insert(0, shown.clone());
+        inner.saved.recent.truncate(MAX_RECENT);
+        inner.saved.save();
+        drop(inner);
+        self.write_runtime(Some(&root))?;
+        self.emit(json!({ "type": "workspace", "root": shown }));
+        Ok(summary)
+    }
+
+    fn host_allowed(&self, headers: &HeaderMap) -> bool {
+        let host = header_text(headers, "host").to_ascii_lowercase();
+        ["127.0.0.1", "localhost", "[::1]"].iter().any(|h| host == format!("{h}:{}", self.port))
+    }
+
+    fn origin_allowed(&self, headers: &HeaderMap) -> bool {
+        let origin = header_text(headers, "origin");
+        !headers.contains_key("origin") || ["127.0.0.1", "localhost", "[::1]"].iter().any(|h| origin == format!("http://{h}:{}", self.port))
+    }
+
+    /// Which token a request carries: "ui", "agent" or none.
+    fn actor(&self, call: &Call) -> Option<&'static str> {
+        let bearer = header_text(&call.headers, "authorization").strip_prefix("Bearer ").unwrap_or("");
+        let token = [header_text(&call.headers, "x-jdc-token"), call.query("token").unwrap_or(""), bearer].into_iter().find(|t| !t.is_empty())?;
+        if token == self.ui_token {
+            Some("ui")
+        } else if token == self.agent_token {
+            Some("agent")
+        } else {
+            None
+        }
+    }
+
+    /// Check the token of an API request. Returns who is asking.
+    fn authorize(&self, call: &Call) -> Result<&'static str> {
+        let actor = self.actor(call).ok_or_else(|| err("PERMISSION_DENIED", "Missing or wrong token. The CLI reads it from the runtime file; the UI gets it from /api/session."))?;
+        if actor == "agent" && !self.inner.lock().saved.agent_access {
+            return Err(err("ACCESS_DISABLED", "Agent access is switched off in J-D-C."));
+        }
+        Ok(actor)
+    }
+
+    fn api(self: &Arc<Self>, call: &Call) -> Result<Response> {
+        let (path, get, post) = (call.path.as_str(), call.method == Method::GET, call.method == Method::POST);
+        if path == "/api/session" && get {
+            // Only a page served by this app may fetch the UI token.
+            let site = header_text(&call.headers, "sec-fetch-site");
+            if !site.is_empty() && site != "same-origin" {
+                return Err(err("PERMISSION_DENIED", "Cross-site request refused."));
+            }
+            return ok(&json!({ "token": self.ui_token }));
+        }
+        let actor = self.authorize(call)?;
+        self.opened.wait_while(&mut self.opening.lock(), |opening| *opening);
+        let ui_only = |what: &str| if actor == "ui" { Ok(()) } else { Err(err("PERMISSION_DENIED", what)) };
+
+        match path {
+            "/api/events" if get => return Ok(self.live_events()),
+            "/api/status" => {
+                let inner = self.inner.lock();
+                return ok(&json!({
+                    "app": "J-D-C", "version": env!("CARGO_PKG_VERSION"), "pid": std::process::id(), "url": format!("http://127.0.0.1:{}", self.port), "agentAccess": inner.saved.agent_access,
+                    "workspace": inner.ws.as_ref().map(Workspace::summary), "recent": inner.saved.recent, "cli": self.cli_command, "platform": PLATFORM, "desktop": self.options.window.is_some(),
+                }));
+            }
+            "/api/schemas" => {
+                let types: Vec<&String> = SCHEMAS.as_object().into_iter().flat_map(|o| o.keys()).collect();
+                return ok(&json!({ "types": types, "enums": { "statuses": schemas::statuses(), "docKinds": schemas::doc_kinds(), "nodeKinds": schemas::node_kinds(), "linkTypes": schemas::link_types() } }));
+            }
+            "/api/access" if post => {
+                ui_only("Only the app UI can change agent access.")?;
+                let enabled = call.json()?["enabled"] == true;
+                let mut inner = self.inner.lock();
+                inner.saved.agent_access = enabled;
+                inner.saved.save();
+                self.emit(json!({ "type": "access", "enabled": enabled }));
+                return ok(&json!({ "agentAccess": enabled }));
+            }
+            "/api/activity" => return ok(&json!(*self.events.activity.lock())),
+            "/api/window" if post => {
+                ui_only("Only the app UI can control its window.")?;
+                let window = self.options.window.as_ref().ok_or_else(|| err("INVALID_INPUT", "The UI runs in a browser, not in the app's window."))?;
+                let body = call.json()?;
+                match (body["close"].as_bool(), body["zoom"].as_f64()) {
+                    (Some(true), _) => window(WindowRequest::Close),
+                    (Some(false), _) => window(WindowRequest::Asking),
+                    (_, Some(zoom)) => window(WindowRequest::Zoom(zoom.clamp(0.5, 3.0))),
+                    _ => return Err(err("INVALID_INPUT", "Pass close or zoom.")),
+                }
+                return ok(&json!({}));
+            }
+            "/api/fs/list" if get => {
+                ui_only("Folder browsing is only for the app UI.")?;
+                return ok(&list_folder(call.query("path"))?);
+            }
+            "/api/workspace/open" if post => {
+                let body = call.json()?;
+                let folder = some_text(&body, "path").ok_or_else(|| err("INVALID_INPUT", "path is required."))?;
+                let create = body["create"] == true;
+                if create {
+                    fs::create_dir_all(folder)?;
+                }
+                return ok(&self.open_workspace(Path::new(folder), create || body["init"] == true, some_text(&body, "name"))?);
+            }
+            _ => {}
+        }
+        if let Some(name) = path.strip_prefix("/api/schemas/") {
+            return match SCHEMAS.get(name) {
+                Some(s) => ok(s),
+                None => Err(err("NOT_FOUND", format!("No schema \"{name}\". Types: {}.", SCHEMAS.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>().join(", ")).unwrap_or_default()))),
+            };
+        }
+        let mut inner = self.inner.lock();
+        let ws = inner.ws.as_mut().ok_or_else(|| err("WORKSPACE_NOT_OPEN", "No workspace is open."))?;
+        self.workspace_api(ws, call, actor)
+    }
+
+    fn workspace_api(&self, ws: &mut Workspace, call: &Call, actor: &str) -> Result<Response> {
+        let q = |name: &str| call.query(name);
+        let if_revision = q("ifRevision");
+        let force = q("force") == Some("1");
+        match (call.method.as_str(), call.path.as_str()) {
+            ("GET", "/api/workspace") => {
+                let mut v = ws.summary();
+                v["tree"] = ws.tree();
+                return ok(&v);
+            }
+            ("POST", "/api/workspace/init") => {
+                let body = call.json()?;
+                let shown = plain(&ws.summary()["name"]);
+                ws.init(some_text(&body, "name"), &agents_guide(some_text(&body, "name").unwrap_or(&shown), &self.cli_command))?;
+                return ok(&ws.summary());
+            }
+            (_, "/api/tree") => return ok(&ws.tree()),
+            (_, "/api/problems") => return ok(&ws.problems()),
+            (_, "/api/search") => return ok(&ws.search(q("q").unwrap_or(""), q("type"), q("limit").and_then(|l| l.parse().ok()).unwrap_or(50))),
+            ("GET", "/api/items") => return ok(&ws.list_items(|k| q(k).map(String::from))),
+            ("POST", "/api/items") => return Ok(json_response(201, &ws.create_item(&call.json()?, actor)?)),
+            ("GET", "/api/file") => {
+                let rel = q("path").unwrap_or("");
+                return Ok(respond(200, mime(rel).unwrap_or("application/octet-stream"), ws.read_file_bytes(rel)?));
+            }
+            ("PUT", "/api/file") => {
+                let body = call.json()?;
+                let bytes = match body["base64"].as_str() {
+                    Some(b) => {
+                        use base64::Engine;
+                        base64::engine::general_purpose::STANDARD.decode(b).map_err(|_| err("INVALID_INPUT", "base64 is not valid."))?
+                    }
+                    None => plain(&body["content"]).into_bytes(),
+                };
+                return ok(&ws.write_file(text(&body, "path"), &bytes, actor, some_text(&body, "ifRevision"))?);
+            }
+            ("DELETE", "/api/file") => return ok(&ws.delete_item(q("path").unwrap_or(""), None, force, actor)?),
+            ("POST", "/api/file/move") => {
+                let body = call.json()?;
+                return ok(&ws.move_path(text(&body, "from"), text(&body, "to"), actor)?);
+            }
+            ("POST", "/api/file/mkdir") => return ok(&ws.mkdir(text(&call.json()?, "path"))?),
+            ("GET", "/api/graph") => {
+                let depth = q("depth").and_then(|d| d.parse().ok()).filter(|d: &f64| d.is_finite()).unwrap_or(1.0);
+                return ok(&ws.graph(q("focus"), depth, q("implicit") != Some("0"))?);
+            }
+            ("GET", "/api/traceability") => {
+                let report = ws.traceability()?;
+                return match q("format").unwrap_or("json") {
+                    "json" => ok(&report),
+                    "md" => Ok(respond(200, TEXT, trace::to_markdown(&report))),
+                    "csv" => Ok(respond(200, TEXT, trace::to_csv(&report))),
+                    other => Err(err("INVALID_INPUT", format!("format must be json, md or csv (got \"{other}\")."))),
+                };
+            }
+            ("GET", "/api/links") => return ok(&ws.all_links()),
+            ("POST", "/api/links") => return Ok(json_response(201, &ws.add_link(&call.json()?, actor)?)),
+            ("GET", "/api/trash") => return ok(&ws.list_trash()),
+            ("POST", "/api/trash/restore") => return ok(&ws.restore_trash(text(&call.json()?, "name"), actor)?),
+            _ => {}
+        }
+        if let ("DELETE", Some(id)) = (call.method.as_str(), call.path.strip_prefix("/api/links/")) {
+            return ok(&ws.remove_link(&decode(id), actor)?);
+        }
+        if let Some(rest) = call.path.strip_prefix("/api/items/").filter(|r| !r.is_empty()) {
+            // An id may hold "/" only in encoded form, so the last part is the action.
+            let (id, action) = rest.rsplit_once('/').filter(|(id, a)| !id.is_empty() && matches!(*a, "patch" | "history" | "restore" | "links")).unwrap_or((rest, ""));
+            let id = &decode(id);
+            match (call.method.as_str(), action) {
+                ("GET", "") => return ok(&ws.read_item(id)?),
+                ("PUT", "") => return ok(&ws.update_item(id, &call.json()?, actor)?),
+                ("DELETE", "") => return ok(&ws.delete_item(id, if_revision, force, actor)?),
+                ("POST", "patch") => return ok(&ws.patch_item(id, &call.json()?, actor)?),
+                ("GET", "links") => {
+                    let item = ws.read_item(id)?;
+                    return ok(&item["links"]);
+                }
+                ("GET", "history") => return ok(&match q("version") {
+                    Some(v) => ws.read_history(id, v)?,
+                    None => ws.history(id)?,
+                }),
+                ("POST", "restore") => return ok(&ws.restore_history(id, text(&call.json()?, "version"), actor)?),
+                _ => {}
+            }
+        }
+        Err(err("NOT_FOUND", format!("No route {} {}", call.method, call.path)))
+    }
+
+    /// Server-sent events: every change, as it happens.
+    fn live_events(&self) -> Response {
+        let events = stream::unfold((self.events.send.subscribe(), true), |(mut rx, first)| async move {
+            if first {
+                return Some((Ok::<_, Infallible>(Event::default().data(r#"{"type":"hello"}"#)), (rx, false)));
+            }
+            let line = match rx.recv().await {
+                Ok(line) => line,
+                // This page fell behind and missed events; make it load the list again.
+                Err(broadcast::error::RecvError::Lagged(_)) => r#"{"type":"tree"}"#.into(),
+                Err(broadcast::error::RecvError::Closed) => return None,
+            };
+            Some((Ok(Event::default().data(line)), (rx, false)))
+        });
+        let mut res = Sse::new(events).keep_alive(KeepAlive::new().interval(Duration::from_secs(25)).text("ping")).into_response();
+        res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        res
+    }
+
+    /// A file of the built UI; unknown paths get the start page.
+    fn page(&self, call: &Call) -> Response {
+        let path = decode(call.path.trim_start_matches('/'));
+        let found = (self.options.assets)(&path).filter(|_| !path.is_empty()).map(|b| (path.as_str(), b));
+        let Some((name, bytes)) = found.or_else(|| (self.options.assets)("index.html").map(|b| ("index.html", b))) else {
+            return respond(503, TEXT, "The J-D-C UI has not been built yet. Run `npm run build`.");
+        };
+        let mut res = respond(200, mime(name).unwrap_or("application/octet-stream"), bytes.into_owned());
+        let headers = res.headers_mut();
+        if name != "index.html" {
+            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
+        }
+        headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+        headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+        res
+    }
+}
+
+// --------------------------------------------------------------- HTTP helpers
+
+const TEXT: &str = "text/plain; charset=utf-8";
+
+/// One request, read completely.
+struct Call {
+    method: Method,
+    path: String,
+    query: HashMap<String, String>,
+    headers: HeaderMap,
+    body: Bytes,
+}
+
+impl Call {
+    /// A query parameter, None when missing or empty.
+    fn query(&self, name: &str) -> Option<&str> {
+        self.query.get(name).map(String::as_str).filter(|v| !v.is_empty())
+    }
+
+    fn json(&self) -> Result<Value> {
+        if self.body.is_empty() {
+            return Ok(json!({}));
+        }
+        serde_json::from_slice(&self.body).map_err(|_| err("INVALID_INPUT", "Request body must be JSON."))
+    }
+}
+
+fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
+    headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or("")
+}
+
+fn parse_query(query: &str) -> HashMap<String, String> {
+    let part = |s: &str| decode(&s.replace('+', " "));
+    query.split('&').filter(|p| !p.is_empty()).map(|p| p.split_once('=').unwrap_or((p, ""))).map(|(k, v)| (part(k), part(v))).collect()
+}
+
+fn respond(status: u16, content_type: &'static str, body: impl Into<Body>) -> Response {
+    let mut res = Response::new(body.into());
+    *res.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    res.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    res
+}
+
+fn json_response(status: u16, v: &Value) -> Response {
+    respond(status, "application/json; charset=utf-8", v.to_string())
+}
+
+#[allow(clippy::unnecessary_wraps)] // so handlers can end with `ok(...)`
+fn ok(v: &Value) -> Result<Response> {
+    Ok(json_response(200, v))
+}
+
+fn error_response(e: JdcError) -> Response {
+    let fix = match e.code {
+        "REVISION_CONFLICT" => Some("Read the item again (jdc item get), reapply your change, and pass the new rev."),
+        "WORKSPACE_NOT_OPEN" => Some("Open a folder in the app, or run: jdc open <folder>."),
+        "ACCESS_DISABLED" => Some("Ask the user to turn on agent access in the Agents panel of J-D-C."),
+        "NOT_FOUND" => Some("List items with jdc item list or jdc search."),
+        "BROKEN_REFERENCE" => Some("Remove the incoming links first, or pass --force."),
+        "INVALID_INPUT" => Some("Check the schema with jdc schema get <type>."),
+        _ => None,
+    };
+    let mut body = json!({ "code": e.code, "message": e.message });
+    if let Some(fix) = fix {
+        body["fix"] = json!(fix);
+    }
+    for (k, v) in e.extra {
+        body[k] = v;
+    }
+    json_response(http_status(e.code), &json!({ "error": body }))
+}
+
+fn mime(name: &str) -> Option<&'static str> {
+    Some(match ext_name(name).to_ascii_lowercase().as_str() {
+        ".html" => "text/html; charset=utf-8",
+        ".js" => "text/javascript; charset=utf-8",
+        ".css" => "text/css; charset=utf-8",
+        ".json" => "application/json; charset=utf-8",
+        ".md" | ".txt" => TEXT,
+        ".svg" => "image/svg+xml",
+        ".png" => "image/png",
+        ".jpg" | ".jpeg" => "image/jpeg",
+        ".gif" => "image/gif",
+        ".webp" => "image/webp",
+        ".ico" => "image/x-icon",
+        ".woff2" => "font/woff2",
+        ".pdf" => "application/pdf",
+        _ => return None,
+    })
+}
+
+/// Sub-folders of a folder, for the "open folder" dialog.
+fn list_folder(path: Option<&str>) -> Result<Value> {
+    let home = env::home_dir().unwrap_or_default();
+    let dir = absolute(&path.map_or_else(|| home.clone(), PathBuf::from));
+    let entries = fs::read_dir(&dir).map_err(|_| err("NOT_FOUND", format!("Cannot read {}", dir.display())))?;
+    let mut dirs: Vec<String> = entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| !n.starts_with('.')).collect();
+    dirs.sort_by(|a, b| compare(a, b));
+    let roots: Vec<String> = if cfg!(windows) { ('C'..='J').map(|d| format!("{d}:\\")).collect() } else { vec!["/".into()] };
+    Ok(json!({ "path": dir.to_string_lossy(), "parent": dir.parent().map(Path::to_string_lossy), "dirs": dirs, "isWorkspace": dir.join("jdc.json").exists(), "home": home.to_string_lossy(), "roots": roots }))
+}
+
+async fn handle(State(service): State<Arc<Service>>, request: Request) -> Response {
+    let (parts, body) = request.into_parts();
+    if !service.host_allowed(&parts.headers) || !service.origin_allowed(&parts.headers) {
+        return error_response(err("PERMISSION_DENIED", "Requests must come from this machine (127.0.0.1)."));
+    }
+    let Ok(body) = to_bytes(body, MAX_BODY).await else {
+        return error_response(err("INVALID_INPUT", "Request body too large (25 MB max)."));
+    };
+    let call = Call { path: parts.uri.path().into(), query: parse_query(parts.uri.query().unwrap_or("")), method: parts.method, headers: parts.headers, body };
+    // Files are read and written with ordinary blocking calls, off the network threads.
+    let answer = tokio::task::spawn_blocking(move || {
+        if call.path.starts_with("/api/") { service.api(&call).unwrap_or_else(error_response) } else { service.page(&call) }
+    });
+    answer.await.unwrap_or_else(|_| error_response(err("IO_ERROR", "Something went wrong inside J-D-C.")))
+}
