@@ -12,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Workspace, outdated } from "../server/workspace.mjs";
 import { Review } from "../server/review.mjs";
+import { buildReview } from "../src/review/pieces.mjs";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 let root, ws;
@@ -150,4 +151,39 @@ test("agents that change one board at the same time all get their change in", as
     const saves = await Promise.all(Array.from({ length: 5 }, (_, i) => send("PUT", "/api/items/board-x", { ifRevision: rev, data: { ...data, title: `T${i}` } })));
     assert.equal(saves.filter((r) => r.status === 200).length, 1);
   } finally { await new Promise((r) => { child.removeAllListeners("exit"); child.on("exit", r); child.kill(); }); }
+});
+
+test("an agent that sends only the body of a document does not cost it its id", async () => {
+  await put("docs/a.md", "---\r\nid: doc-a\r\ntitle: A\r\nowner: dana\r\n---\r\nold");
+  await ws.scan();
+  const save = (content) => ws.updateItem("doc-a", { content }, "agent"), text = () => fs.readFile(file("docs/a.md"), "utf8");
+  await save("\uFEFF# New\n");
+  assert.equal(await text(), "---\r\nid: doc-a\r\ntitle: A\r\nowner: dana\r\n---\r\n# New\n");
+  await save("---\ntitle: B\n---\n# New\n");
+  assert.equal(ws.resolve("doc-a").title, "B");
+  assert.equal(await codeOf(save("---\nid: doc-b\n---\nx")), "INVALID_INPUT");
+  // In the window a person sees the whole file and may take the frontmatter out.
+  await ws.updateItem("doc-a", { content: "plain" }, "ui");
+  assert.equal(await text(), "plain");
+});
+
+test("Git does not see .jdc, and a person can change that", async () => {
+  await ws.writeRaw("docs/a.md", Buffer.from("one"), { actor: "ui" });
+  await ws.writeRaw("docs/a.md", Buffer.from("two"), { actor: "ui" });
+  assert.equal(await fs.readFile(file(".jdc/.gitignore"), "utf8"), "*\n");
+  await put(".jdc/.gitignore", "");
+  await ws.writeRaw("docs/a.md", Buffer.from("three"), { actor: "ui" });
+  assert.equal(await fs.readFile(file(".jdc/.gitignore"), "utf8"), "");
+});
+
+test("a review names the item that code was pinned to, and the files", async () => {
+  await put("docs/a.md", "---\nid: doc-a\ntitle: Sign in\n---\nx");
+  await put("src/a.ts", "export {};\n");
+  await ws.scan();
+  const review = new Review(ws, () => {});
+  await review.run(async () => { await (await review.workspaceFor(true)).changePins({ item: "doc-a", add: ["src/a.ts"] }, "agent"); });
+  const { proposal } = await review.run(() => review.describe({ full: true }));
+  const [piece] = buildReview(proposal.changes).pieces;
+  assert.equal(piece.label, 'Pinned code of "Sign in"');
+  assert.deepEqual(piece.details, [{ key: "pins", after: "src/a.ts" }]);
 });

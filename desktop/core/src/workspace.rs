@@ -544,6 +544,13 @@ impl Workspace {
         self.index.get(rel).map_or((None, ""), |e| (e.id.as_deref(), &e.title))
     }
 
+    /// Title of a file for a person. A pins file only knows the id of its item.
+    pub fn title_for_person(&self, rel: &str) -> String {
+        let Some(e) = self.index.get(rel) else { return String::new() };
+        let item = if e.kind_of_file == "pins" { e.data().and_then(|d| self.index.get(self.by_id.get(text_of(&d, "item"))?)) } else { None };
+        item.map_or_else(|| e.title.clone(), |i| format!("Pinned code of \"{}\"", i.title))
+    }
+
     /// Read one file again without announcing it or keeping its old version.
     pub fn reload(&mut self, rel: &str) {
         self.forget(rel);
@@ -1189,7 +1196,7 @@ impl Workspace {
         let Some(bytes) = &e.bytes else { return Vec::new() };
         let again = Entry::blank(&e.path).describe(&String::from_utf8_lossy(bytes));
         let has_term = |l: &&str| { let low = l.to_lowercase(); terms.iter().any(|t| low.contains(t)) };
-        again.split('\n').filter(has_term).take(3).map(|l| cut(l.trim(), 200).to_string()).collect()
+        again.split('\n').filter(has_term).take(3).map(|l| cut(l.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}'), 200).to_string()).collect()
     }
 
     /// Everything wrong in the workspace, for the Problems panel.
@@ -1379,9 +1386,37 @@ impl Workspace {
         Ok(self.index.get(&rel).map_or_else(|| json!({ "path": rel }), |e| Value::Object(e.public(&pins::stale_ids(self)))))
     }
 
-    fn save_history(&self, rel: &str, bytes: &[u8], actor: &str) -> Result<()> {
-        let dir = self.root.join(".jdc").join(history_folder(rel));
+    /// New text for a document from an agent, which often sends only the body. A
+    /// text without frontmatter keeps the old one, and a frontmatter without the
+    /// id gets it back: links, pins and the timeline find a document by its id.
+    fn keep_id(&self, e: &Entry, text: String) -> Result<String> {
+        let old = String::from_utf8_lossy(e.bytes.as_deref().unwrap_or_default());
+        let (Some(fm), body) = frontmatter::split(&old) else { return Ok(text) };
+        let Some(given) = frontmatter::split(&text).0 else { return Ok(format!("{}{}", &old[..old.len() - body.len()], strip_bom(&text))) };
+        let (old_meta, new_meta) = (frontmatter::parse(Some(fm)), frontmatter::parse(Some(given)));
+        let (id, now) = (old_meta.get("id").filter(|v| !is_missing(Some(v))), new_meta.get("id").filter(|v| !is_missing(Some(v))));
+        match (id, now) {
+            (Some(id), Some(now)) if id != now => Err(invalid(format!("The id of \"{}\" is \"{}\" and cannot become \"{}\", because links and pins use it.", e.path, plain(id), plain(now)))),
+            (Some(id), None) => Ok(frontmatter::set_keys(&text, &serde_json::Map::from_iter([("id".to_string(), id.clone())]))),
+            _ => Ok(text),
+        }
+    }
+
+    /// Make a folder inside .jdc. It holds old versions, deleted files and copies
+    /// of the whole project, so the first time it gets a .gitignore that keeps
+    /// them out of Git. A person who wants them there can empty that file.
+    pub fn own_folder(&self, name: impl AsRef<Path>) -> Result<PathBuf> {
+        let own = self.root.join(".jdc");
+        let dir = own.join(name);
         fs::create_dir_all(&dir)?;
+        if let Ok(mut f) = fs::File::create_new(own.join(".gitignore")) {
+            let _ = f.write_all(b"*\n");
+        }
+        Ok(dir)
+    }
+
+    fn save_history(&self, rel: &str, bytes: &[u8], actor: &str) -> Result<()> {
+        let dir = self.own_folder(history_folder(rel))?;
         let ext = Some(ext_name(rel)).filter(|e| !e.is_empty() && e.len() <= 20).unwrap_or(".txt");
         // In one step, so that a full disk or a crash leaves no half version that could be restored later.
         replace_file(&dir.join(format!("{}__{}__{actor}{ext}", file_stamp(), revision_of(bytes))), |tmp| fs::write(tmp, bytes))?;
@@ -1491,6 +1526,9 @@ impl Workspace {
                 Some(c) => c,
                 None => String::from_utf8(fs::read(join(&self.root, &rel))?).map_err(|_| err("INVALID_FILE", format!("\"{rel}\" is not UTF-8 text, so changing it here would damage it.")))?,
             };
+            if kind == "doc" && actor != "ui" && body.get("content").is_some_and(|c| !c.is_null()) {
+                text = self.keep_id(e, text)?;
+            }
             if let Some(meta) = body["meta"].as_object().filter(|_| kind == "doc") {
                 if actor != "ui" {
                     check_doc_meta(meta.get("status"), meta.get("type"))?;
@@ -1618,8 +1656,7 @@ impl Workspace {
     /// about it is written first, so a crash in between cannot leave a deleted
     /// file that the Trash panel does not know. Returns its name in the trash.
     fn to_trash(&self, rel: &str, id: Option<&str>, actor: &str, put: impl FnOnce(&Path) -> io::Result<()>) -> Result<String> {
-        let trash = self.root.join(".jdc").join("trash");
-        fs::create_dir_all(&trash)?;
+        let trash = self.own_folder("trash")?;
         let note = json!({ "originalPath": rel, "id": id, "deletedAt": iso_now(), "actor": actor });
         let (stamp, base) = (file_stamp(), short_name(base_name(rel), MAX_NAME));
         // Files with the same name can be deleted in the same millisecond, and must not replace each other.

@@ -36,7 +36,7 @@ shows your change, or holds it for review (see below). Every command prints JSON
 {{jdc}} search "password reset" [--type doc]
 {{jdc}} item create --type doc --title "Login flow" [--kind requirement] [--content-file body.md]
 {{jdc}} item create --type board --title "Auth system"
-{{jdc}} item update <id> --if-revision <rev> --content-file new.md      # whole Markdown file
+{{jdc}} item update <id> --if-revision <rev> --content-file new.md      # new Markdown; without frontmatter, the old one stays
 {{jdc}} item meta <id> --status approved --tags auth,login               # frontmatter only
 {{jdc}} item patch <id> --if-revision <rev> --ops '[{"op":"add","collection":"nodes","value":{"kind":"service","label":"API","x":200,"y":80}}]'
 {{jdc}} item delete <id> --if-revision <rev>                             # goes to .jdc/trash

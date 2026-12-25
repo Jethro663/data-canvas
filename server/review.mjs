@@ -36,6 +36,12 @@ export const HELD = "Held for review: the person sees this change and decides. Y
 const now = () => new Date().toISOString();
 const readJson = async (file) => { try { return JSON.parse(await fs.readFile(file, "utf8")); } catch { return null; } };
 
+/** Title of a file for a person. A pins file only knows the id of its item. */
+function titleIn(ws, e) {
+  const item = e.type === "pins" ? ws.index.get(ws.byId.get(e.data?.item)) : null;
+  return item ? `Pinned code of "${item.title}"` : e.title;
+}
+
 export class Review {
   /**
    * @param {Workspace} live the open workspace
@@ -61,8 +67,7 @@ export class Review {
   }
 
   async openDraft() {
-    const root = path.join(this.dir, "draft");
-    await fs.mkdir(root, { recursive: true });
+    const root = await this.live.ownFolder("review", "draft");
     this.draft = new Workspace(root);
     this.draft.fallbackRoot = this.live.root;
     await this.draft.scan(); // no watcher: only this class and the agent's commands change it
@@ -153,7 +158,7 @@ export class Review {
     const rev = (ws, rel) => ws.index.get(rel)?.rev ?? null;
     const row = (rel, change, from = null) => {
       const e = this.draft.index.get(rel);
-      return { path: rel, from, change, type: itemTypeOf(rel), id: e ? e.id : base[rel].id, title: e ? e.title : base[rel].title, draftRev: rev(this.draft, rel), liveRev: rev(this.live, from ?? rel) };
+      return { path: rel, from, change, type: itemTypeOf(rel), id: e ? e.id : base[rel].id, title: e ? titleIn(this.draft, e) : base[rel].title, draftRev: rev(this.draft, rel), liveRev: rev(this.live, from ?? rel) };
     };
     const out = [];
     const gone = Object.keys(base).filter((rel) => !this.draft.index.has(rel));

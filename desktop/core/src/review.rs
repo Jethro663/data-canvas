@@ -58,8 +58,7 @@ impl Review {
     }
 
     fn open_draft(&mut self, live: &Workspace) -> Result<()> {
-        let root = self.dir.join("draft");
-        fs::create_dir_all(&root)?;
+        let root = live.own_folder(Path::new("review").join("draft"))?;
         // Nothing watches the draft: only this file and the agent's commands change it.
         let mut draft = Workspace::open(&root, Arc::new(|_| {}))?;
         draft.fallback_root = Some(live.root().to_path_buf());
@@ -163,7 +162,7 @@ impl Review {
         let Some(draft) = &self.draft else { return Vec::new() };
         let base = self.state["base"].as_object().expect("checked in load");
         let row = |rel: &str, change: &str, from: Option<&str>| {
-            let (id, title) = if draft.has(rel) { draft.id_and_title(rel) } else { (some_text(&base[rel], "id"), text(&base[rel], "title")) };
+            let (id, title) = if draft.has(rel) { (draft.id_and_title(rel).0, draft.title_for_person(rel)) } else { (some_text(&base[rel], "id"), text(&base[rel], "title").to_string()) };
             json!({ "path": rel, "from": from, "change": change, "type": item_type_of(rel), "id": id, "title": title, "draftRev": draft.rev(rel), "liveRev": live.rev(from.unwrap_or(rel)) })
         };
         let mut gone: Vec<&String> = base.keys().filter(|rel| !draft.has(rel)).collect();

@@ -254,7 +254,8 @@ export function buildReview(changes, titleOf = () => null) {
     const piece = (p) => { const whole = { path: c.path, needs: [], details: [], conflict: null, what: { board: "board", erd: "ERD", doc: "document", pins: "pinned code" }[c.type] ?? "file", label: c.title, ...p }; file.pieces.push({ ...whole, id: `${c.path}#${p.slot}` }); };
     if (c.change === "moved") piece({ slot: "move", change: "moved", what: "path", label: `${c.from} → ${c.path}` });
     if (c.change === "added") {
-      piece({ slot: "file", change: "added", item: c.id, conflict: c.liveRev === null ? null : "You made a file with this name too. Keeping this one replaces yours.", mentions: mentions(c.draft) });
+      const pinned = c.type === "pins" ? list(parse(c.draft)?.files).map((f) => ({ key: "pins", after: f.path })) : [];
+      piece({ slot: "file", change: "added", item: c.id, details: pinned, conflict: c.liveRev === null ? null : "You made a file with this name too. Keeping this one replaces yours.", mentions: mentions(c.draft) });
       return file;
     }
     if (c.change === "deleted") {

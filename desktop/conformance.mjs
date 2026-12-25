@@ -216,6 +216,9 @@ try {
   await put("/api/items/doc-win", { meta: { tags: ["n"], status: "", type: "note" } });
   await put("/api/items/docs%2Fplan%20b.md", { meta: { status: "draft" } });
   await put("/api/items/doc-heading", { content: "---\nid: doc-heading\n---\nreplaced [[doc-win]]\n" });
+  // Agents often send the body only, or a frontmatter without the id.
+  for (const content of ["\uFEFF# Body only\n", "---\ntitle: No id\n---\nx\n", "---\nid: doc-other\n---\nx\n", "---\nid: doc-win\nstatus: draft\n---\nwhole\n", ""]) await put("/api/items/doc-win", { content });
+  await put("/api/items/doc-win", { content: "body", meta: { status: "review" } });
   await put("/api/items/notes%2Fdata.csv", { content: "a,b\n3,4\n" });
   await put("/api/items/nope", { content: "x" });
   await send({ route: "/api/items/%2E%2Fdocs%5Clist.md" });
