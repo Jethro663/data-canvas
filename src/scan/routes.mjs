@@ -183,7 +183,7 @@ function django(f, mounts, add) {
   const at = mounts.get(f.path);
   for (const m of f.code.matchAll(/\b(path|re_path|url)\s*\(\s*r?["']([^"']*)["']\s*,\s*([\w.]+)/g)) {
     if (m[3] === "include" || /^admin\.site/.test(m[3])) continue;
-    const path = m[1] === "path" ? m[2] : m[2].replace(/^\^|\$$/g, "").replace(/\(\?P<(\w+)>[^)]*\)/g, "<$1>");
+    const path = m[1] === "path" ? m[2] : m[2].replace(/^\^|\$$/g, "").replace(/\(\?P<(\w+)>(?:[^()[\]]|\[[^\]]*\]|\([^()]*\))*\)/g, "<$1>").replace(/\((?:\?:)?(?:[^()[\]]|\[[^\]]*\])*\)|\[[^\]]*\][*+]?|\.[*+]/g, "<part>").replace(/\\([./-])/g, "$1");
     for (const p of at ?? [""]) add(f, "ANY", join(p, path), !!at || /(^|\/)urls\.py$/.test(f.path) && mounts.root === f.path, at || mounts.root === f.path ? undefined : NO_PREFIX);
   }
 }
