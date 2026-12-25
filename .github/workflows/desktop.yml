@@ -103,6 +103,11 @@ jobs:
           MSYS_NO_PATHCONV=1 "$(ls "$BUNDLE"/nsis/*-setup.exe)" /S
           app="$(cygpath "$LOCALAPPDATA")/Data Canvas/data-canvas.exe"
           ls -l "$(dirname "$app")"
+          # Lets the test look into the window. The environment variable for this
+          # did not reach WebView2 here; its policy setting is the other way.
+          for root in HKLM HKCU; do
+            MSYS_NO_PATHCONV=1 reg add "$root\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments" /v data-canvas.exe /t REG_SZ /d "--remote-debugging-port=9339" /f
+          done
           node desktop/smoke.mjs "$(cygpath -m "$app")" smoke.png
       - name: Install and test (macOS)
         if: runner.os == 'macOS'

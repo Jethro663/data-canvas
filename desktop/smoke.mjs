@@ -10,7 +10,8 @@
  * How it looks into the window depends on the system's browser engine:
  *   Linux    WebKitWebDriver (package webkit2gtk-driver); needs a screen, so
  *            run it under xvfb-run on a server
- *   Windows  WebView2's debugging port; needs Node 22+ (built-in WebSocket)
+ *   Windows  WebView2's debugging port 9339, which must be switched on first by
+ *            the policy in desktop.yml; needs Node 22+ (built-in WebSocket)
  *   macOS    nothing can drive WKWebView, so only the checks from outside run
  */
 import assert from "node:assert/strict";
@@ -64,7 +65,6 @@ if (platform === "linux") {
     screenshot: () => wd("GET", `/session/${sessionId}/screenshot`),
   };
 } else {
-  if (windows) env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9339";
   child = spawn(exe, [workspace], { env, stdio: "inherit" });
 }
 /** Windows: attach to WebView2's debugging port. */
@@ -219,7 +219,7 @@ try {
 } catch (e) {
   // A picture of the whole screen shows what the app looked like when it failed.
   try { if (screenshot && !existsSync(screenshot)) captureScreen(screenshot); } catch { /* the failure below matters more */ }
-  if (windows) console.log(execFileSync("powershell.exe", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'data-canvas|webview2|jdc' } | Format-List Name, ProcessId, ParentProcessId, CommandLine; Get-Process | Where-Object MainWindowTitle | Format-Table Name, Id, MainWindowTitle; Get-NetTCPConnection -State Listen | Where-Object LocalPort -in 4848, 9339 | Format-Table"], { encoding: "utf8" }));
+  if (windows) console.log(execFileSync("powershell.exe", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'data-canvas|webview2|jdc' } | Where-Object { $_.CommandLine -notmatch '--type=' } | Format-List Name, ProcessId, CommandLine; Get-Process | Where-Object MainWindowTitle | Format-Table Name, Id, MainWindowTitle; Get-NetTCPConnection -State Listen | Where-Object LocalPort -in 4848, 9339 | Format-Table"], { encoding: "utf8" }));
   throw e;
 } finally {
   try { if (pid) process.kill(pid); } catch { /* it has stopped */ }
