@@ -14,6 +14,7 @@
 use crate::guide::agents_guide;
 use crate::review::{HELD, Review};
 use crate::schemas::{self, SCHEMAS};
+use crate::timeline::{self, add_note, note_entry};
 use crate::trace;
 use crate::util::*;
 use crate::workspace::{Outside, Workspace};
@@ -401,6 +402,22 @@ impl Service {
             ws.init(some_text(&body, "name"), &agents_guide(some_text(&body, "name").unwrap_or(&shown), &self.cli_command))?;
             return ok(&ws.summary());
         }
+        // New entries and notes go straight to the open workspace, never to a draft.
+        if let Some(rest) = path.strip_prefix("/api/timeline").filter(|_| post) {
+            let body = call.json()?;
+            let written = if rest.is_empty() {
+                if actor == "agent" && inner.saved.agent_review {
+                    return Err(err("PERMISSION_DENIED", "Review is on, so the app writes the timeline entry when the person keeps your changes. Give your reasons with: jdc review submit --why, --decisions and --risks."));
+                }
+                note_entry(ws, &body, if actor == "agent" { "agent" } else { "note" })?
+            } else {
+                let id = rest.strip_prefix('/').and_then(|r| r.strip_suffix("/notes")).filter(|id| !id.is_empty() && !id.contains('/'));
+                let id = id.ok_or_else(|| err("NOT_FOUND", format!("No route POST {path}")))?;
+                ui_only("Only the person can add a note to an entry, in the app.")?;
+                add_note(ws, &decode(id), &body)?
+            };
+            return Ok(json_response(201, &written));
+        }
         if actor != "agent" || !inner.saved.agent_review {
             let summary = ws.summary();
             return workspace_api(ws, call, actor, summary, false);
@@ -516,6 +533,7 @@ fn workspace_api(ws: &mut Workspace, call: &Call, actor: &str, mut summary: Valu
             let pack = ws.pack(q("item").unwrap_or(""), q("budget"), q("mode").unwrap_or("build"))?;
             return if q("format") == Some("md") { Ok(respond(200, TEXT, text(&pack, "text").to_string())) } else { ok(&pack) };
         }
+        ("GET", "/api/timeline") => return ok(&ws.timeline(q("item"), q("limit").and_then(|l| l.parse().ok()).unwrap_or(timeline::DEFAULT_LIMIT))),
         ("GET", "/api/links") => return ok(&ws.all_links()),
         ("POST", "/api/links") => return done(201, ws.add_link(&call.json()?, actor)?),
         ("GET", "/api/trash") => return ok(&ws.list_trash()),

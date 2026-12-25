@@ -34,6 +34,7 @@ While it runs, coding agents such as Claude Code or Codex can read, search, crea
 | Safety | Every overwrite keeps the previous version in `.jdc/history/`; deletes go to `.jdc/trash/`. If a file changes on disk while you have unsaved edits, you choose: compare, load theirs or keep yours. |
 | Agents | The `jdc` CLI, an `AGENTS.md` written into each workspace, an on/off switch for agent access and a log of recent changes by you, agents or other programs. |
 | Review | Changes an agent makes wait until you have looked. New shapes glow on the board, changed fields light up in the ERD, changed text shows before and after. Keep or reject each piece, or send it all back with a note. |
+| Timeline | What changed and why, like Git history in plain words. When you keep an agent's changes, the app writes one entry: what changed, which agent, its reasons, decisions and risks, and what you did not want. **Note this** above an open item writes one about your own work. Agents read it with `jdc timeline` before they start. |
 
 ## ▓▓ RUN IT ▓▓
 
@@ -93,6 +94,7 @@ my-project/
   assets/               images used by documents and exported diagrams
   .jdc/history/         previous versions (safe to delete to save space)
   .jdc/trash/           deleted files, restorable from the Trash panel
+  timeline/             one Markdown file per timeline entry; the app adds to it and never rewrites it
   .jdc/review/          an agent's changes that wait for your review, and your last decision
 ```
 
@@ -121,7 +123,8 @@ jdc pin list --stale                             # items whose code changed sinc
 jdc impact src/auth/session.ts                   # what to read again, what may break, which tests to run
 jdc pack doc-signin01 --mode fix --budget 32k    # one Markdown file: the item, its links and its code
 jdc problems
-jdc review submit --title "Password reset" --wait  # done: ask for your review and wait for the answer
+jdc timeline --limit 5                             # what changed lately, and why
+jdc review submit --title "Password reset" --why "..." --wait  # done: ask for your review and wait for the answer
 ```
 
 Use the full path to `jdc` (Linux/macOS) or `jdc.cmd` (Windows), which the Agents panel shows: in this folder when you run from source, in the app-data folder for the desktop app. Every command prints JSON unless it exports text (`pack`, `item sql`, `trace --format md` or `csv`). Writes must pass the revision the agent last read, so an agent never silently overwrites newer work. No clobbering. Not on my watch; structural mistakes such as an edge to a missing node are refused before anything is saved. Turning agent access off in the Agents panel blocks the CLI immediately.

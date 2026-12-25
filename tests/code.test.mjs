@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { Workspace } from "../server/workspace.mjs";
 import { ImportFinder, gitignore, isSecretFile, redact, symbolsOf, tokensOf } from "../server/code.mjs";
+import { addEntry } from "../server/timeline.mjs";
 import { parseBudget } from "../server/pack.mjs";
 import { buildReview } from "../src/review/pieces.mjs";
 
@@ -83,6 +84,8 @@ test("a pack holds the item, its links and code, and no secrets", () => workspac
   assert.ok(!pack.text.includes("hunter2") && !pack.text.includes("topsecret") && !pack.text.includes("made by a tool"));
   assert.equal(pack.secretsRemoved, 1);
   assert.match(pack.text, /## Tests to run\n\n- `tests\/login\.test\.ts`/);
+  await addEntry(ws, { title: "Shorter sessions", why: "A tablet was shared.", source: "note", by: null, changes: [{ type: "doc", id: "doc-login", title: "Login", path: "docs/login.md" }] });
+  assert.ok(ws.pack({ item: "doc-login" }).text.includes("A tablet was shared."));
   assert.ok(ws.pack({ item: "doc-login", mode: "fix" }).included.some((x) => x.section === "Tests"));
 }));
 

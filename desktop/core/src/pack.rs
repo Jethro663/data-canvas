@@ -23,6 +23,7 @@ const MAX_BUDGET: usize = 1_000_000;
 const RESERVE: usize = 1_400;
 const MAX_MATCHES: usize = 12;
 const MAX_TEST_FILES: usize = 8;
+const MAX_TIMELINE: usize = 5;
 
 const TASKS: [(&str, &str); 3] = [
     ("build", "Build what the item below describes. Follow its decisions and its data model. Read the pinned code before you add anything, and use what already exists."),
@@ -331,6 +332,14 @@ pub fn build(ws: &Workspace, given: &str, budget: Option<&str>, mode: &str) -> R
     let linked_entries: Vec<&Entry> = linked.keys().filter_map(|k| entry_of(k)).collect();
     for (e, why) in linked_entries.iter().zip(linked.values()) {
         pack.item("Linked items", e, Some(why), room / 3);
+    }
+
+    // Recent timeline entries about this item, newest first.
+    for t in ws.timeline(Some(&own), MAX_TIMELINE) {
+        let (path, title) = (text(&t, "path"), text(&t, "title"));
+        let (body, secrets) = redact(path, text(&t, "body").trim());
+        let part = format!("### {}\n\n`{path}` · {}\n\n{}", one_line(title), text(&t, "at"), fenced(&body, "md"));
+        pack.place("Recent changes", path, Some(title), None, secrets, vec![("full", part)]);
     }
 
     for (k, why) in &linked {

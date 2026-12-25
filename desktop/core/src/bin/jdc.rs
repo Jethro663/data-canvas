@@ -59,8 +59,19 @@ impl Opts {
         self.text(name)?.map(parse).transpose()
     }
 
-    fn tags(&self) -> Option<Vec<&str>> {
-        self.get("tags").map(|t| t.split(',').map(str::trim).filter(|t| !t.is_empty()).collect())
+    /// What an agent says about its work, for the review and the timeline.
+    /// Claude Code sets CLAUDECODE for every command it runs.
+    fn reasons(&self) -> Result<Value> {
+        let known = std::env::var_os("CLAUDECODE").filter(|v| !v.is_empty()).map(|_| "Claude Code");
+        let mut out = json!({ "title": self.get("title"), "agent": self.get("agent").or(known) });
+        for key in ["message", "why", "decisions", "risks"] {
+            out[key] = json!(self.text(key)?);
+        }
+        Ok(out)
+    }
+
+    fn list(&self, name: &str) -> Option<Vec<&str>> {
+        self.get(name).map(|t| t.split(',').map(str::trim).filter(|t| !t.is_empty()).collect())
     }
 }
 
@@ -218,7 +229,7 @@ fn run(args: Vec<String>) -> Result<Output> {
         }
         ("pin", _) => return Err(invalid(format!("Unknown pin command \"{sub}\". Run jdc help."))),
         ("review", "" | "submit") => {
-            let mut answer = if sub.is_empty() { app.get("/api/review")? } else { app.post("/api/review/submit", &json!({ "title": opts.get("title"), "message": opts.get("message") }))? };
+            let mut answer = if sub.is_empty() { app.get("/api/review")? } else { app.post("/api/review/submit", &opts.reasons()?)? };
             let seconds = if opts.has("wait") { opts.get("wait").map_or(110.0, |w| w.parse().unwrap_or(0.0)) } else { 0.0 };
             let start = Instant::now();
             while answer["proposal"]["status"] == "ready" && start.elapsed().as_secs_f64() < seconds {
@@ -228,6 +239,13 @@ fn run(args: Vec<String>) -> Result<Output> {
             answer
         }
         ("review", _) => return Err(invalid(format!("Unknown review command \"{sub}\". Only the person can decide, in the app."))),
+        ("timeline", "") => app.get(&format!("/api/timeline{}", query(&[("limit", Some(opts.get("limit").unwrap_or("10"))), ("item", opts.get("item"))])))?,
+        ("timeline", "add") => {
+            let mut body = opts.reasons()?;
+            body["items"] = json!(opts.list("items"));
+            app.post("/api/timeline", &body)?
+        }
+        ("timeline", _) => return Err(invalid(format!("Unknown timeline command \"{sub}\". Use: jdc timeline [--item ID] [--limit N], or jdc timeline add --title T."))),
         ("file", "read") => return app.raw("GET", &format!("/api/file{}", query(&[("path", Some(need(2, "file read <path>")?))])), None).map(Output::Text),
         ("file", "write") => {
             let usage = "file write <path> --content TEXT | --content-file F";
@@ -255,7 +273,7 @@ fn item(app: &App, sub: &str, words: &[String], opts: &Opts) -> Result<Output> {
         let mut body = Map::new();
         for (key, value) in [
             ("type", json!(kind)), ("title", json!(opts.get("title"))), ("path", json!(opts.get("path"))), ("kind", json!(opts.get("kind"))), ("status", json!(opts.get("status"))),
-            ("tags", json!(opts.tags())), ("content", json!(opts.text("content")?)), ("data", json!(opts.json("data")?)), ("id", json!(opts.get("id"))),
+            ("tags", json!(opts.list("tags"))), ("content", json!(opts.text("content")?)), ("data", json!(opts.json("data")?)), ("id", json!(opts.get("id"))),
         ] {
             if !value.is_null() {
                 body.insert(key.into(), value);
@@ -289,7 +307,7 @@ fn item(app: &App, sub: &str, words: &[String], opts: &Opts) -> Result<Output> {
                 }
             }
             if opts.has("tags") {
-                meta.insert("tags".into(), json!(opts.tags().unwrap_or_default()));
+                meta.insert("tags".into(), json!(opts.list("tags").unwrap_or_default()));
             }
             if meta.is_empty() {
                 return Err(invalid("Nothing to change: pass --title, --status, --kind or --tags."));

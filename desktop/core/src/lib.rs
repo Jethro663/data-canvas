@@ -12,6 +12,7 @@ pub mod review;
 pub mod schemas;
 pub mod server;
 pub mod sql;
+pub mod timeline;
 pub mod trace;
 pub mod util;
 pub mod workspace;

@@ -36,6 +36,10 @@ pub fn split(text: &str) -> (Option<&str>, &str) {
 
 fn unquote(v: &str) -> String {
     let s = v.trim();
+    // Written by yaml_scalar below, so \" and \\ inside must become " and \ again.
+    if s.len() > 1 && s.starts_with('"') && s.ends_with('"') && let Ok(plain) = serde_json::from_str(s) {
+        return plain;
+    }
     for q in ['"', '\''] {
         if s.starts_with(q) && s.ends_with(q) {
             return s.get(1..s.len().max(2) - 1).unwrap_or("").to_string();
@@ -73,7 +77,7 @@ pub fn parse(fm: Option<&str>) -> Map<String, Value> {
     out
 }
 
-fn yaml_scalar(v: &Value) -> String {
+pub fn yaml_scalar(v: &Value) -> String {
     let s = plain(v);
     if PLAIN_SCALAR.is_match(&s) && !KEYWORD.is_match(&s) { s } else { Value::String(s).to_string() }
 }
@@ -143,6 +147,12 @@ mod tests {
         assert_eq!(parse(split(src).0)["id"], "doc-bom");
         assert_eq!(set(src, json!({ "status": "review" })), "\u{feff}---\r\nid: doc-bom\r\ntitle: Notepad\r\nstatus: review\r\n---\r\n# Body\r\n");
         assert_eq!(set("\u{feff}x", json!({ "id": "a" })), "\u{feff}---\nid: a\n---\nx");
+    }
+
+    #[test]
+    fn quotes_in_a_title_survive() {
+        let title = r#"Rename "users" to C:\accounts"#;
+        assert_eq!(parse(split(&set("x", json!({ "title": title }))).0)["title"], title);
     }
 
     #[test]
