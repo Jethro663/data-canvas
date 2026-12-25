@@ -1,0 +1,97 @@
+{
+  "about": "Rules for reading code, used by server/code.mjs and desktop/core/src/code.rs. Every pattern runs on one line at a time and must work in both JavaScript and Rust: no look-around, no \\w, \\s or \\b. A rule with \"i\" ignores case.",
+  "codeExt": [".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx", ".jsx", ".vue", ".svelte", ".css", ".scss", ".less", ".html", ".rs", ".py", ".go", ".php", ".rb", ".java", ".kt", ".cs", ".swift", ".scala", ".dart", ".c", ".h", ".cc", ".cpp", ".hpp", ".sql", ".prisma", ".graphql", ".proto", ".sh", ".bat", ".ps1", ".toml", ".yaml", ".yml", ".json"],
+  "skip": [
+    { "re": "(^|/)(coverage|out|obj|\\.idea|\\.vscode|\\.gradle|\\.nuxt|\\.output|\\.vite)/" },
+    { "re": "(^|/)(package-lock\\.json|npm-shrinkwrap\\.json|pnpm-lock\\.yaml|composer\\.lock)$" },
+    { "re": "(\\.min\\.(js|css)|\\.map|\\.generated\\.[a-z]+|\\.designer\\.cs|\\.g\\.cs|\\.d\\.(ts|mts|cts))$", "i": true }
+  ],
+  "secretNames": [
+    { "re": "(^|/)\\.env(\\.[^/]*)?$", "i": true },
+    { "re": "\\.(pem|key|p12|pfx|jks|keystore|kdbx|ppk|asc|tfstate|tfvars)(\\.backup)?$", "i": true },
+    { "re": "(^|/)(id_(rsa|dsa|ecdsa|ed25519)|\\.htpasswd|\\.netrc|\\.npmrc|\\.pypirc|\\.pgpass|\\.git-credentials|kubeconfig)$", "i": true },
+    { "re": "(^|/)(\\.aws|\\.ssh|\\.gnupg|secrets?)/", "i": true },
+    { "re": "(^|/)[^/]*(secrets?|credentials?|service[-_.]?account|firebase[-_.]?admin)[^/]*\\.(json|ya?ml|toml|ini|txt|properties|conf)$", "i": true }
+  ],
+  "secretNamesExcept": { "re": "\\.(example|sample|template|dist)$", "i": true },
+  "secretValues": [
+    "(?:AKIA|ASIA)[0-9A-Z]{16}",
+    "gh[pousr]_[0-9A-Za-z]{30,}",
+    "github_pat_[0-9A-Za-z_]{30,}",
+    "glpat-[0-9A-Za-z_-]{18,}",
+    "(?:sk|rk|pk)_(?:live|test)_[0-9A-Za-z]{10,}",
+    "whsec_[0-9A-Za-z]{16,}",
+    "sk-[0-9A-Za-z_-]{20,}",
+    "xox[abeoprs]-[0-9A-Za-z-]{10,}",
+    "AIza[0-9A-Za-z_-]{30,}",
+    "npm_[0-9A-Za-z]{30,}",
+    "SG\\.[0-9A-Za-z_-]{16,}\\.[0-9A-Za-z_-]{16,}",
+    "eyJ[0-9A-Za-z_-]{8,}\\.[0-9A-Za-z_-]{8,}\\.[0-9A-Za-z_-]{8,}"
+  ],
+  "secretAssign": [
+    { "re": "((?:password|passwd|passphrase|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|encryption[-_]?key|signing[-_]?key|credentials?|auth[-_]?key|app[-_]?key)[0-9A-Za-z_-]*[\"'`]?[ \\t]*(?:=>|:=|=|:)[ \\t]*[\"'`])([^\"'`]{6,})([\"'`])", "i": true },
+    { "re": "(identified[ \\t]+by[ \\t]+[\"'])([^\"']+)([\"'])", "i": true },
+    { "re": "(authorization[\"']?[ \\t]*[:,][ \\t]*[\"'`]?(?:bearer|basic)[ \\t]+)([0-9A-Za-z+/=._~-]{8,})()", "i": true },
+    { "re": "([a-z][0-9a-z+.-]*://[^ \\t:/@\"'`<>]*:)([^ \\t/@\"'`<>{}$]+)(@)", "i": true }
+  ],
+  "secretBare": { "re": "^([ \\t]*(?:-[ \\t]+)?(?:export[ \\t]+|set[ \\t]+)?[\"']?[0-9A-Za-z_.-]*(?:password|passwd|passphrase|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|app[-_]?key)[0-9A-Za-z_-]*[\"']?[ \\t]*[=:][ \\t]*)([^ \\t\"'`{}$<>()\\[\\]|&*!][^ \\t\"'`]{5,})()", "i": true },
+  "secretBareExt": [".md", ".markdown", ".txt", ".yaml", ".yml", ".toml", ".ini", ".sh", ".bat", ".ps1", ".properties", ".conf", ""],
+  "tests": [
+    { "re": "(^|/)(tests?|__tests__|specs?|e2e)/", "i": true },
+    { "re": "[._-](test|spec)s?\\.[0-9a-z]+$", "i": true },
+    { "re": "(^|/)test_[^/]*\\.(py|rb)$" },
+    { "re": "(Test|Tests|Spec)\\.(java|kt|cs|php|swift|scala)$" }
+  ],
+  "notTests": { "re": "(^|/)(fixtures?|snapshots?|__snapshots__|mocks?|__mocks__)/", "i": true },
+  "symbols": {
+    ".js .mjs .cjs .ts .mts .cts .tsx .jsx .vue .svelte": [
+      { "re": "^(?:export[ \\t]+)?(?:default[ \\t]+)?(?:declare[ \\t]+)?(?:abstract[ \\t]+)?(?:async[ \\t]+)?(?:function\\*?|class|interface|type|enum|const|let|var)[ \\t]+([0-9A-Za-z_$]+)" },
+      { "re": "^(?:  |    |\\t)(?:(?:public|private|protected|static|async|get|set|readonly|override)[ \\t]+)*\\*?([0-9A-Za-z_$#]+)[ \\t]*\\([^;]*\\{[ \\t]*$" }
+    ],
+    ".rs": [{ "re": "^[ \\t]*(?:pub(?:\\([^)]*\\))?[ \\t]+)?(?:(?:default|const|async|unsafe|extern \"C\")[ \\t]+)*(?:fn|struct|enum|trait|type|mod|static|const|union|macro_rules!)[ \\t]+([0-9A-Za-z_]+)" }],
+    ".py": [{ "re": "^[ \\t]*(?:async[ \\t]+)?(?:def|class)[ \\t]+([0-9A-Za-z_]+)" }],
+    ".go": [{ "re": "^func[ \\t]+(?:\\([^)]*\\)[ \\t]*)?([0-9A-Za-z_]+)" }, { "re": "^type[ \\t]+([0-9A-Za-z_]+)" }],
+    ".php": [{ "re": "^[ \\t]*(?:(?:public|private|protected|static|final|abstract|readonly)[ \\t]+)*(?:function|class|interface|trait|enum)[ \\t]+&?([0-9A-Za-z_]+)" }],
+    ".rb": [{ "re": "^[ \\t]*(?:def|class|module)[ \\t]+([0-9A-Za-z_.?!:]+)" }],
+    ".java .kt .cs .swift .scala .dart": [
+      { "re": "^[ \\t]*(?:(?:public|private|protected|internal|static|final|abstract|sealed|partial|open|data|override|suspend|async|case|inline)[ \\t]+)*(?:class|interface|enum|struct|record|object|trait|protocol|extension|fun|func|def)[ \\t]+([0-9A-Za-z_]+)" },
+      { "re": "^[ \\t]+(?:(?:public|private|protected|internal|static|final|abstract|virtual|override|async|synchronized)[ \\t]+)+[0-9A-Za-z_<>\\[\\],.? ]+[ \\t]+([0-9A-Za-z_]+)[ \\t]*\\(" }
+    ],
+    ".c .h .cc .cpp .hpp": [
+      { "re": "^(?:typedef[ \\t]+)?(?:struct|class|enum|union|namespace)[ \\t]+([0-9A-Za-z_]+)" },
+      { "re": "^[A-Za-z_][0-9A-Za-z_ \\t*&:<>,]*[ \\t*&]([0-9A-Za-z_~]+)[ \\t]*\\([^;]*$" }
+    ],
+    ".sql .prisma .graphql .proto": [
+      { "re": "^[ \\t]*create[ \\t]+(?:or[ \\t]+replace[ \\t]+)?(?:unique[ \\t]+)?(?:table|view|index|function|procedure|trigger)[ \\t]+(?:if[ \\t]+not[ \\t]+exists[ \\t]+)?[`\"\\[]?([0-9A-Za-z_.]+)", "i": true },
+      { "re": "^(?:model|enum|type|input|interface|message|service)[ \\t]+([0-9A-Za-z_]+)" }
+    ],
+    ".sh": [{ "re": "^(?:function[ \\t]+)?([0-9A-Za-z_-]+)[ \\t]*\\(\\)" }]
+  },
+  "notSymbols": ["if", "for", "while", "switch", "catch", "function", "return", "else", "do", "try", "with"],
+  "routes": [
+    { "re": "(?:app|router|server|api|routes?)\\.(get|post|put|delete|patch|all|route)\\([ \\t]*[\"'`]([^\"'`]+)[\"'`]", "i": true },
+    { "re": "Route::(get|post|put|delete|patch|any)\\([ \\t]*[\"']([^\"']+)[\"']", "i": true },
+    { "re": "\\[Http(Get|Post|Put|Delete|Patch)\\([ \\t]*\"([^\"]+)\"" },
+    { "re": "\\.Map(Get|Post|Put|Delete|Patch)\\([ \\t]*\"([^\"]+)\"" },
+    { "re": "@(Get|Post|Put|Delete|Patch|Request)Mapping\\([^\"]*\"([^\"]+)\"" },
+    { "re": "\\.(route|HandleFunc|Handle)\\([ \\t]*\"([^\"]+)\"" }
+  ],
+  "imports": {
+    ".js .mjs .cjs .ts .mts .cts .tsx .jsx .vue .svelte": [
+      { "re": "(?:^|[ \\t}*])from[ \\t]*[\"']([^\"']+)[\"']" },
+      { "re": "^[ \\t]*import[ \\t]*[\"']([^\"']+)[\"']" },
+      { "re": "(?:require|import)\\([ \\t]*[\"']([^\"']+)[\"']" }
+    ],
+    ".css .scss .less": [{ "re": "@(?:import|use|forward)[ \\t]+(?:url\\()?[\"']([^\"']+)[\"']" }],
+    ".html": [{ "re": "(?:src|href)=[\"']([^\"'?#]+)[\"'?#]" }],
+    ".rs": [{ "re": "^[ \\t]*(?:pub(?:\\([^)]*\\))?[ \\t]+)?use[ \\t]+([^;]+)" }, { "re": "((?:crate|super)::[0-9A-Za-z_:]+)" }],
+    ".py": [{ "re": "^[ \\t]*from[ \\t]+([0-9A-Za-z_.]+)[ \\t]+import[ \\t]" }, { "re": "^[ \\t]*import[ \\t]+([0-9A-Za-z_.]+)" }],
+    ".go": [{ "re": "^[ \\t]*(?:import[ \\t]+)?(?:[0-9A-Za-z_.]+[ \\t]+)?\"([^\"]+)\"[ \\t]*$" }],
+    ".php": [{ "re": "^use[ \\t]+(?:function[ \\t]+)?([0-9A-Za-z_\\\\]+)" }, { "re": "(?:require|include)(?:_once)?[ \\t(]+(?:__DIR__[ \\t]*\\.[ \\t]*)?[\"']/?([^\"']+)[\"']" }],
+    ".java .kt .scala": [{ "re": "^[ \\t]*import[ \\t]+(?:static[ \\t]+)?([0-9A-Za-z_.]+)" }],
+    ".rb": [{ "re": "^[ \\t]*require_relative[ \\t]+[\"']([^\"']+)[\"']" }],
+    ".dart": [{ "re": "^[ \\t]*import[ \\t]+[\"']([^\"']+)[\"']" }],
+    ".c .h .cc .cpp .hpp": [{ "re": "^[ \\t]*#[ \\t]*include[ \\t]+\"([^\"]+)\"" }]
+  },
+  "stopWords": ["the", "and", "for", "with", "from", "into", "that", "this", "its", "are", "not", "all", "any", "new", "use", "via", "per", "how", "why", "what", "when", "can", "should", "must", "will", "requirement", "requirements", "document", "documents", "doc", "docs", "note", "notes", "plan", "plans", "test", "tests", "spec", "design", "decision", "system", "diagram", "board", "erd", "model", "overview", "draft", "app", "src", "lib", "index", "main", "server", "client", "api", "data", "type", "types", "name", "item", "items", "value", "string", "true", "false", "null", "none", "json", "http", "https", "get", "post", "put", "delete", "patch"]
+}

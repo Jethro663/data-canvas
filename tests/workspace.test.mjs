@@ -162,3 +162,15 @@ test("moving a file or folder keeps its history and is announced once", async ()
     assert.equal(events.filter((e) => e.type === "moved").length, 2);
   } finally { await done(); }
 });
+
+test("an image the app writes is announced once, not again as an outside edit", async () => {
+  const { ws, done } = await freshWorkspace();
+  try {
+    const seen = [];
+    const emit = ws.emit.bind(ws);
+    ws.emit = (e) => { if (e.path === "assets/dot.png") seen.push(e.actor); return emit(e); };
+    await ws.writeRaw("assets/dot.png", Buffer.from([0, 1, 2]), { actor: "ui" });
+    await new Promise((r) => setTimeout(r, 600)); // longer than the watcher waits
+    assert.deepEqual(seen, ["ui"]);
+  } finally { await done(); }
+});

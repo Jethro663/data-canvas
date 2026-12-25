@@ -14,6 +14,7 @@
  *   timeline/<time>-<title>.md  timeline entry: what changed and why (timeline.mjs)
  *   links.json    typed links between item ids (workspace root)
  *   jdc.json      workspace manifest (workspace root)
+ *   pins/*.json   code files pinned to an item, one file per item (pins.mjs)
  * Any other file is listed in the explorer and can be read or written as raw text.
  *
  * Safety rules (see AGENTS.md in a workspace):
@@ -29,6 +30,10 @@ import path from "node:path";
 import { splitFrontmatter, parseFrontmatter, setFrontmatterKeys } from "./frontmatter.mjs";
 import { SCHEMAS, FORMAT_VERSION, validate, checkSemantics, LINK_TYPES, STATUSES, DOC_KINDS } from "./schemas.mjs";
 import { buildTraceability, countCriteria } from "./traceability.mjs";
+import { isCode, gitignore } from "./code.mjs";
+import { allPins, changePins, describePins, pinProblems, staleIds } from "./pins.mjs";
+import { buildPack, findItem } from "./pack.mjs";
+import { buildImpact } from "./impact.mjs";
 import { isEntryPath, listEntries, refuseEntry } from "./timeline.mjs";
 import { revisionOf, newId, atomicWrite, exists, slugify, stripBom, renameFile, JdcError, safeResolve, toRel } from "./util.mjs";
 
@@ -37,14 +42,18 @@ const IGNORED_DIRS = new Set([".git", ".hg", ".svn", "node_modules", ".jdc", "di
 const MAX_FILES = 20000;
 /** Text files larger than this are listed but not indexed or cached. */
 const MAX_INDEX_BYTES = 2 * 1024 * 1024;
+/** Longer code files are left out of packs and the impact check. */
+const MAX_CODE_BYTES = 400 * 1024;
 /** History snapshots kept per file. */
 const HISTORY_LIMIT = 40;
-const TEXT_EXT = new Set([".md", ".markdown", ".txt", ".json", ".yaml", ".yml", ".csv", ".sql", ".mmd", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".css", ".html", ".xml", ".svg", ".php", ".py", ".sh", ".bat", ".toml", ".ini", ".env.example"]);
+const TEXT_EXT = new Set([".md", ".markdown", ".txt", ".json", ".yaml", ".yml", ".csv", ".sql", ".mmd", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".css", ".html", ".xml", ".svg", ".php", ".py", ".sh", ".bat", ".toml", ".ini",
+  ".mts", ".cts", ".cjs", ".vue", ".svelte", ".scss", ".less", ".rs", ".go", ".rb", ".java", ".kt", ".cs", ".swift", ".scala", ".dart", ".c", ".h", ".cc", ".cpp", ".hpp", ".prisma", ".graphql", ".proto", ".ps1"]);
 
 export function itemTypeOf(rel) {
   const base = rel.split("/").pop().toLowerCase();
   if (rel === "jdc.json") return "workspace";
   if (rel === "links.json") return "links";
+  if (/^pins\/[^/]+\.json$/.test(rel)) return "pins";
   if (base.endsWith(".board.json")) return "board";
   if (base.endsWith(".erd.json")) return "erd";
   if (isEntryPath(rel)) return "timeline";
@@ -54,7 +63,7 @@ export function itemTypeOf(rel) {
 
 export function isTextPath(rel) {
   const ext = path.extname(rel).toLowerCase();
-  return TEXT_EXT.has(ext) || /(^|\/)(readme|license|agents|claude)(\.\w+)?$/i.test(rel);
+  return TEXT_EXT.has(ext) || /(^|\/)(readme|license|agents|claude)(\.\w+)?$|(^|\/)(\.gitignore|dockerfile|makefile)$/i.test(rel);
 }
 
 /** Folder each item type is created in by default. */
@@ -417,6 +426,7 @@ export class Workspace {
     entry.data = data;
     if (type === "workspace") { entry.id = "workspace"; entry.title = data.name || "Workspace"; this.manifest = data; }
     if (type === "links") { entry.id = "links"; entry.title = "Links"; }
+    if (type === "pins") entry.title = `Pinned code of ${asText(data.item) ?? ""}`;
     const schema = SCHEMAS[type];
     if (schema) for (const e of validate(schema, data)) entry.errors.push(e);
     if (data.formatVersion > FORMAT_VERSION) entry.errors.push(`formatVersion ${data.formatVersion} is newer than this app supports (${FORMAT_VERSION}); the app will not save it.`);
@@ -448,8 +458,9 @@ export class Workspace {
 
   // ------------------------------------------------------------------ queries
 
-  publicEntry(e) {
-    return { id: e.id, path: e.path, type: e.type, title: e.title, kind: e.kind, status: e.status, tags: e.tags, rev: e.rev, size: e.size, mtime: e.mtime, errors: e.errors, problemCount: e.problems.length };
+  /** `stale` tells that the item's pinned code changed; lists pass the ids they worked out once. */
+  publicEntry(e, stale = staleIds(this)) {
+    return { id: e.id, path: e.path, type: e.type, title: e.title, kind: e.kind, status: e.status, tags: e.tags, rev: e.rev, size: e.size, mtime: e.mtime, errors: e.errors, problemCount: e.problems.length, stale: stale.has(e.id) };
   }
 
   summary() {
@@ -465,20 +476,22 @@ export class Workspace {
   }
 
   tree() {
+    const stale = staleIds(this);
     return {
       dirs: [...this.dirs].sort(),
-      files: [...this.index.values()].map((e) => this.publicEntry(e)).sort((a, b) => a.path.localeCompare(b.path)),
+      files: [...this.index.values()].map((e) => this.publicEntry(e, stale)).sort((a, b) => a.path.localeCompare(b.path)),
     };
   }
 
   listItems({ type, status, tag, kind } = {}) {
+    const marks = staleIds(this);
     return [...this.index.values()]
       .filter((e) => ["doc", "board", "erd"].includes(e.type))
       .filter((e) => !type || e.type === type)
       .filter((e) => !status || e.status === status)
       .filter((e) => !kind || e.kind === kind)
       .filter((e) => !tag || e.tags.includes(tag))
-      .map((e) => this.publicEntry(e))
+      .map((e) => this.publicEntry(e, marks))
       .sort((a, b) => a.path.localeCompare(b.path));
   }
 
@@ -608,6 +621,26 @@ export class Workspace {
     return buildTraceability(this.graph(), { name: this.summary().name, criteriaOf: (key) => this.resolve(key).criteria ?? { done: 0, total: 0 } });
   }
 
+  /** Code files of the workspace that a pack may show: { path, text }, by path. Leaves out what .gitignore names. */
+  codeFiles() {
+    const ignored = gitignore([...this.index.values()].filter((e) => path.posix.basename(e.path) === ".gitignore" && this.cache.has(e.path)).map((e) => [e.path, this.cache.get(e.path).toString("utf8")]));
+    return [...this.index.values()].filter((e) => e.type === "file" && e.size <= MAX_CODE_BYTES && isCode(e.path) && this.cache.has(e.path) && !ignored(e.path))
+      .map((e) => ({ path: e.path, text: this.cache.get(e.path).toString("utf8") })).sort((a, b) => (a.path < b.path ? -1 : 1));
+  }
+
+  /** Pinned code: of one item, or of every item that has pins (rules in pins.mjs). */
+  pins(item) {
+    if (!item) return allPins(this);
+    const e = findItem(this, item);
+    if (!["doc", "board", "erd"].includes(e.type)) throw new JdcError("INVALID_INPUT", `"${e.path}" is not a document, board or ERD. To see which items a file is pinned to, use the impact check.`);
+    return describePins(this, e.id);
+  }
+  changePins(body, actor) { return changePins(this, { ...body, item: findItem(this, body.item).path }, actor); }
+  /** One Markdown file for an agent (pack.mjs). */
+  pack(options) { return buildPack(this, options); }
+  /** What a change of an item or file touches (impact.mjs). */
+  impact(item) { return buildImpact(this, findItem(this, item).path); }
+
   /** Timeline entries, newest first: { id, path, title, at, source, by, items, body } (timeline.mjs). */
   timeline(options) { return listEntries(this, options); }
 
@@ -635,7 +668,7 @@ export class Workspace {
   search(q, { type, limit = 50 } = {}) {
     const terms = String(q || "").toLowerCase().split(/\s+/).filter(Boolean);
     if (!terms.length) return [];
-    const hits = [];
+    const hits = [], stale = staleIds(this);
     for (const e of this.index.values()) {
       if (type && e.type !== type) continue;
       const hay = `${e.path}\n${e.text}`.toLowerCase();
@@ -653,7 +686,7 @@ export class Workspace {
         const low = lines[i].toLowerCase();
         if (terms.some((t) => low.includes(t))) matches.push(lines[i].trim().slice(0, 200));
       }
-      hits.push({ ...this.publicEntry(e), score, matches });
+      hits.push({ ...this.publicEntry(e, stale), score, matches });
     }
     return hits.sort((a, b) => b.score - a.score).slice(0, limit);
   }
@@ -672,6 +705,7 @@ export class Workspace {
     for (const l of this.links) {
       if (!known(l.from) || !known(l.to)) out.push({ path: "links.json", id: l.id, severity: "warning", message: `Link ${l.id} (${l.from} ${l.type} ${l.to}) has a missing end.` });
     }
+    out.push(...pinProblems(this));
     return out;
   }
 
@@ -701,6 +735,8 @@ export class Workspace {
     this.markSelfWrite(rel, rev);
     for (let d = path.posix.dirname(rel); d !== "."; d = path.posix.dirname(d)) this.dirs.add(d);
     const entry = await this.indexFile(rel);
+    // Images and other files that are not text have a revision made of time and size, known only now.
+    if (entry && entry.rev !== rev) this.markSelfWrite(rel, entry.rev);
     if (rel === "links.json") await this.loadLinks();
     this.emit({ type: "changed", path: rel, id: entry?.id, rev, actor });
     if (isNew) this.emit({ type: "tree" });

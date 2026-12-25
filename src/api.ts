@@ -8,7 +8,7 @@
  * whatever panels and editors subscribed with `onEvent`.
  */
 
-export type ItemType = 'doc' | 'board' | 'erd' | 'file' | 'workspace' | 'links' | 'timeline'
+export type ItemType = 'doc' | 'board' | 'erd' | 'file' | 'workspace' | 'links' | 'pins' | 'timeline'
 
 export interface Entry {
   id: string | null
@@ -23,6 +23,8 @@ export interface Entry {
   mtime: number
   errors: string[]
   problemCount: number
+  /** Its pinned code changed since someone last checked the item. */
+  stale: boolean
 }
 
 export interface LinkRow { id?: string; from: string; to: string; type: string; note?: string; explicit?: boolean; implicit?: boolean; toTitle?: string | null; fromTitle?: string | null }
@@ -60,6 +62,21 @@ export interface ReviewInfo {
 /** What GET /api/timeline returns (server/timeline.mjs). `items` are ids; some may be deleted by now. */
 export interface TimelineEntry { id: string; path: string; title: string; at: string; source: 'review' | 'note' | 'agent'; by: string | null; items: string[]; body: string }
 type ReviewSummary = { note?: string; kept: string[]; rejected: { label: string; path: string; note?: string }[] }
+
+/** Code pinned to an item (states are explained in server/pins.mjs). */
+export interface Pins {
+  item: string; title: string | null; path: string | null; type: ItemType | null; stale: boolean
+  files: { path: string; state: 'ok' | 'changed' | 'moved' | 'missing'; now?: string; checked: string | null; by: string | null }[]
+}
+/** What a change touches (server/impact.mjs). */
+export interface ImpactRow { path: string; title?: string; why: string }
+export interface Impact { reRead: { items: ImpactRow[]; code: ImpactRow[] }; mayBreak: { items: ImpactRow[]; code: ImpactRow[] }; tests: { files: ImpactRow[]; plans: ImpactRow[] }; more: number }
+/** One Markdown file for an agent (server/pack.mjs). */
+export interface Pack {
+  mode: 'build' | 'fix' | 'review'; budget: number; tokens: number; secretsRemoved: number; text: string
+  included: { section: string; path: string; title: string | null; why: string | null; how: 'full' | 'cut' | 'outline'; tokens: number }[]
+  leftOut: { path: string; why: string }[]
+}
 
 export interface Problem { path: string; id: string | null; severity: 'error' | 'warning' | 'info'; message: string; target?: string }
 
@@ -118,6 +135,11 @@ export const api = {
   graph: (opts: { focus?: string; depth?: number; implicit?: boolean } = {}) => call<Graph>('GET', `/api/graph?${new URLSearchParams({ ...(opts.focus ? { focus: opts.focus, depth: String(opts.depth ?? 1) } : {}), ...(opts.implicit === false ? { implicit: '0' } : {}) })}`),
   traceability: () => call<TraceReport>('GET', '/api/traceability'),
   traceabilityText: async (format: 'md' | 'csv') => { const t = await ensureToken(); const r = await fetch(`/api/traceability?format=${format}`, { headers: { 'X-JDC-Token': t } }); if (!r.ok) throw new Error(`Export failed (HTTP ${r.status})`); return r.text() },
+  allPins: () => call<Pins[]>('GET', '/api/pins'),
+  pins: (item: string) => call<Pins>('GET', `/api/pins?item=${enc(item)}`),
+  changePins: (body: { item: string; add?: string[]; remove?: string[]; check?: true | string[] }) => call<Pins>('POST', '/api/pins', body),
+  impact: (item: string) => call<Impact>('GET', `/api/impact?item=${enc(item)}`),
+  pack: (item: string, mode: Pack['mode'], budget: number) => call<Pack>('GET', `/api/pack?item=${enc(item)}&mode=${mode}&budget=${budget}`),
   links: () => call<LinkRow[]>('GET', '/api/links'),
   addLink: (from: string, type: string, to: string) => call<LinkRow>('POST', '/api/links', { from, type, to }),
   removeLink: (id: string) => call('DELETE', `/api/links/${enc(id)}`),

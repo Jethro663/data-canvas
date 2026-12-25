@@ -91,7 +91,7 @@ kbd { background: var(--soft); border-radius: 8px; padding: 2px 7px; font-size: 
 
 /* The views, as a dock that floats over the middle of the footer. The footer
  * leaves --dock-w free for it, so keep the two in step when adding a button. */
-.app { --dock-w: 604px; }
+.app { --dock-w: 652px; }
 .activitybar { position: fixed; bottom: 11px; left: 50%; transform: translateX(-50%); z-index: 20; display: flex; gap: 4px; padding: 5px 9px; background: var(--dock); border-radius: 99px; }
 .activitybar button { width: 44px; height: 40px; border: 0; border-radius: 99px; background: none; color: var(--dock-text); cursor: pointer; position: relative; display: grid; place-items: center; }
 .activitybar button:not(.on):hover { background: rgba(255,255,255,.16); color: #fff; }
@@ -127,6 +127,14 @@ kbd { background: var(--soft); border-radius: 8px; padding: 2px 7px; font-size: 
 .tree-row .meta { color: var(--muted); font-size: 12px; }
 .tree-row.err .name { color: var(--err); }
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+
+/* code panel */
+.code-panel .tree-row { padding-left: 12px; }
+.code-panel button.tree-row { width: 100%; background: none; border: 0; text-align: left; }
+.code-panel .tree-row.two { min-height: 44px; }
+.code-panel .tree-row.two small { display: block; overflow: hidden; text-overflow: ellipsis; }
+.code-panel .pad .btn { margin-top: 6px; }
+.impact-head { margin: 12px 12px 2px; padding-top: 12px; border-top: 2px solid var(--border); color: var(--text-strong); font-size: 15px; }
 
 /* editor area: tabs sit on the ground, and the breadcrumbs and editor under them make one card */
 .editor-area { display: flex; gap: 14px; min-width: 0; min-height: 0; }
@@ -172,8 +180,8 @@ kbd { background: var(--soft); border-radius: 8px; padding: 2px 7px; font-size: 
 @media (max-width: 1560px) { .statusbar .version { display: none; } }
 @media (max-width: 1400px) { .statusbar .rev { display: none; } }
 @media (max-width: 1160px) { .statusbar .type { display: none; } }
-@media (max-width: 960px) {
-  .app { --dock-w: 500px; }
+@media (max-width: 1040px) {
+  .app { --dock-w: 540px; }
   .activitybar { gap: 0; padding: 5px 7px; } .activitybar button { width: 40px; }
   .titlebar { gap: 6px; padding: 0 12px; } .titlebar .menu button { padding: 8px 9px; }
   .main { padding: 0 10px; gap: 10px; }
@@ -214,7 +222,7 @@ kbd { background: var(--soft); border-radius: 8px; padding: 2px 7px; font-size: 
 .chip.st-proposed { color: var(--info); }
 .chip.st-approved { color: var(--ok); background: color-mix(in srgb, var(--ok) 13%, var(--bg)); }
 .chip.st-implemented { color: var(--done); background: color-mix(in srgb, var(--done) 13%, var(--bg)); }
-.chip.st-outdated, .chip.st-archived { color: var(--warn); background: color-mix(in srgb, var(--warn) 13%, var(--bg)); }
+.chip.st-outdated, .chip.st-archived, .chip.stale { color: var(--warn); background: color-mix(in srgb, var(--warn) 13%, var(--bg)); }
 .tree-row.active .chip, .palette li.on .chip { background: #fff; }
 .sev-error { color: var(--err); } .sev-warning { color: var(--warn); } .sev-info { color: var(--info); }
 
@@ -233,6 +241,18 @@ kbd { background: var(--soft); border-radius: 8px; padding: 2px 7px; font-size: 
 .dialog p { margin: 0 0 8px; }
 .import-sql textarea { height: 34vh; min-height: 120px; resize: vertical; white-space: pre; font-size: 12px; }
 .import-sql .notes { margin: 6px 0 0; padding-left: 18px; max-height: 18vh; overflow: auto; color: var(--muted); font-size: 13px; }
+.dialog.pack { width: min(720px, 94vw); }
+.pack .choices { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 12px 0 8px; }
+.pack .choices select { width: auto; border-radius: 99px; }
+.pack .meter { height: 10px; border-radius: 99px; background: var(--soft); overflow: hidden; margin: 12px 0 6px; }
+.pack .meter i { display: block; height: 100%; min-width: 10px; border-radius: 99px; background: var(--accent); }
+.pack .contents { height: 38vh; margin: 10px 0 0; padding: 4px 16px 12px; overflow: auto; background: var(--soft); border-radius: 16px; }
+.pack pre.contents { padding: 14px 16px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pack h3 { font-size: 14px; font-weight: 900; color: var(--text-strong); margin: 12px 0 2px; }
+.pack .line { display: flex; gap: 8px; align-items: center; padding: 3px 0; }
+.pack .line .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pack .line small { display: block; }
+.pack .chip { background: var(--bg); }
 .dialog .row { display: flex; gap: 8px; margin-top: 18px; justify-content: flex-end; flex-wrap: wrap; }
 .dialog label { display: block; margin: 10px 0 4px; color: var(--muted); font-size: 13px; }
 .folder-list { height: 260px; overflow: auto; margin-top: 10px; background: var(--soft); border-radius: 16px; padding: 6px; }

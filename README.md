@@ -63,6 +63,7 @@ Every picture is the real app. [`docs/site/shots.mjs`](docs/site/shots.mjs) take
 | App shell | Explorer with drag-and-drop, quick open (`Ctrl+P`), command palette (`Ctrl+Shift+P`), search (`Ctrl+Shift+F`), tabs, split editor (`Ctrl+\`), links, problems, history and trash panels, dark and light themes. The look is one stylesheet, `src/index.css`. |
 | Workspace graph | One canvas showing every document, board and ERD and how they link: typed links from `links.json` plus `[[id]]` mentions, Markdown links and board cards. Filter by type, focus on one item to see what it touches (1 to 3 links away), spot broken links and unlinked items, double-click to open. Export PNG or SVG. |
 | Traceability report | One row per requirement: what implements it, what tests it, its acceptance criteria and decisions. Lists the gaps: requirements nobody implements or tests, test plans that test nothing, broken links. Only typed links count; a mention is not a test. Export Markdown or CSV (also `jdc trace --format md`). |
+| Code and packs | Keep the code in the same folder and pin the files that build an item to it. When one of them changes, the item is marked **stale** until you or an agent say it is still right. The **Code** panel also shows what a change touches: what to read again, what may break, which tests to run. **Make a pack** gives one Markdown file with the item, what it links to and its code, inside a token budget, to paste into any agent. |
 | Share | **Export** in the menu bar saves the whole project as one HTML file: every document, board and ERD, the images in documents, the graph and the traceability report. Anyone can open it in a browser, on a phone too, without this app or the internet. It leaves out `AGENTS.md`, `CLAUDE.md`, other files, history and trash. It is a copy to read, not to edit. |
 | Safety | Every overwrite keeps the previous version in `.jdc/history/`; deletes go to `.jdc/trash/`. If a file changes on disk while you have unsaved edits, you choose: compare, load theirs or keep yours. |
 | Agents | The `jdc` CLI, an `AGENTS.md` written into each workspace, an on/off switch for agent access and a log of recent changes by you, agents or other programs. |
@@ -120,6 +121,7 @@ my-project/
   jdc.json              workspace name and format version
   AGENTS.md             instructions for coding agents (written once, never overwritten)
   links.json            typed links between items (implements, tests, depends_on ...)
+  pins/*.json           code files pinned to an item, one file per item
   docs/*.md             documents, with id/title/type/status/tags frontmatter
   boards/*.board.json   system design boards
   models/*.erd.json     ERDs
@@ -150,14 +152,26 @@ jdc item sql erd-identity01 > identity.sql      # MySQL DDL, indexes included
 jdc link add doc-test01 tests doc-signin01
 jdc graph --focus doc-signin01 --depth 2         # everything within two links of the requirement
 jdc trace                                        # requirements nothing implements or tests, and other gaps
+jdc pin add doc-signin01 src/auth/signIn.ts      # this code belongs to that item
+jdc pin list --stale                             # items whose code changed since they were last checked
+jdc impact src/auth/session.ts                   # what to read again, what may break, which tests to run
+jdc pack doc-signin01 --mode fix --budget 32k    # one Markdown file: the item, its links and its code
 jdc problems
 jdc timeline --limit 5                             # what changed lately, and why
 jdc review submit --title "Password reset" --why "..." --wait  # done: ask for your review and wait for the answer
 ```
 
-Use the full path to `jdc` (Linux/macOS) or `jdc.cmd` (Windows), which the Agents panel shows: in this folder when you run from source, in the app-data folder for the desktop app. Every command prints JSON unless it exports text (`item sql`, `trace --format md` or `csv`). Writes must pass the revision the agent last read, so an agent never silently overwrites newer work. No clobbering. Not on my watch; structural mistakes such as an edge to a missing node are refused before anything is saved. Turning agent access off in the Agents panel blocks the CLI immediately.
+Use the full path to `jdc` (Linux/macOS) or `jdc.cmd` (Windows), which the Agents panel shows: in this folder when you run from source, in the app-data folder for the desktop app. Every command prints JSON unless it exports text (`pack`, `item sql`, `trace --format md` or `csv`). Writes must pass the revision the agent last read, so an agent never silently overwrites newer work. No clobbering. Not on my watch; structural mistakes such as an edge to a missing node are refused before anything is saved. Turning agent access off in the Agents panel blocks the CLI immediately.
 
 An agent can also edit the files directly. The app notices and records those changes, but the CLI is safer because it validates first.
+
+### Code, packs and stale marks
+
+- **Pins.** Drag a file from the Explorer onto the Code panel, type part of its name there, or use `jdc pin add`. J-D-C remembers a fingerprint of the file. Line endings do not count as a change, and a file that only moved is found again.
+- **Stale.** An item is stale when a pinned file changed or is gone. Read the item, correct it if needed, then press **Still right** (`jdc pin check`). Nobody types a status, so nobody can forget to.
+- **Pack.** Three modes: *build*, *fix* and *review*; the last two include the code of the tests. First comes the item, then pinned code, linked items, and code found by the item's words and API routes. A file that is too long becomes an outline of what it defines. What did not fit is listed.
+- **Secrets.** Files such as `.env` and private keys never go into a pack, and values that look like passwords, keys or tokens become `[removed]`. No filter knows every secret, so read a pack before you send it to anyone.
+- **Limits.** Imports and definitions are found with patterns (`server/code-rules.json`), not a compiler. They cover the common languages and can miss code that is loaded by a computed name. Files over 400 KB and what `.gitignore` names are left out. Token counts are estimates.
 
 ### Library
 
@@ -193,7 +207,7 @@ npm run lint
 | `server/` | Local service (plain Node, no framework): workspace index and file watcher, schemas and checks, HTTP API and live events. |
 | `bin/jdc.mjs`, `jdc`, `jdc.cmd` | Agent CLI. Finds the running app through a runtime file in the system temp folder. |
 | `desktop/` | Desktop app in Rust. `core/`: the same service and `jdc` command as `server/` and `bin/`. `app/`: the window (Tauri). `conformance.mjs` runs both services and compares every answer; `smoke.mjs` tests the installed app. |
-| `src/` | React UI: `shell/` (explorer, panels, dialogs), `editors/` (document, board, ERD, file, history). |
+| `src/` | React UI: `shell/` (explorer, panels, dialogs), `editors/` (document, board, ERD, file, history), `code/` (Code panel, pack dialog), `review/`. |
 | `src/library/` | The Library. `lessons/` has one file per example, and `lessons/index.mjs` says how to add one. |
 | `tests/` | Service tests, platform tests (shells, file-name rules, file watching) and the first-start browser check that CI runs on all three systems. |
 | `docs/archive/phase-0-tauri/` | Notes from the earlier Tauri prototype, kept for reference. |

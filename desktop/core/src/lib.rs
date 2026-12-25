@@ -2,8 +2,12 @@
 //! (Node). `desktop/conformance.mjs` runs both and compares every answer, so
 //! change the two together.
 
+pub mod code;
 pub mod frontmatter;
 pub mod guide;
+pub mod impact;
+pub mod pack;
+pub mod pins;
 pub mod review;
 pub mod schemas;
 pub mod server;

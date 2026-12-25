@@ -69,6 +69,7 @@ const COLLECTIONS = {
   board: [{ key: "nodes", what: "shape" }, { key: "edges", what: "connection" }],
   erd: [{ key: "entities", what: "table" }, { key: "fields", of: "entities", what: "field" }, { key: "indexes", of: "entities", what: "index" }, { key: "relationships", what: "relationship" }],
   links: [{ key: "links", what: "link" }],
+  pins: [{ key: "files", what: "pinned file" }],
 };
 /** Keys that are not a change of their own. */
 const FIXED = new Set(["id", "type", "formatVersion"]);
@@ -122,6 +123,7 @@ function namer(versions, itemTitle) {
       case "fields": return `${table(owner)}.${el.name}`;
       case "indexes": return `${el.name || "index"} on ${table(owner)} (${list(el.fields).map((f) => field(owner, f)).join(", ")})`;
       case "relationships": return `${end(el.from)} → ${end(el.to)}${el.name ? `: ${el.name}` : ""}`;
+      case "files": return el.path;
       default: return `${itemTitle(el.from) ?? el.from} ${String(el.type).replaceAll("_", " ")} ${itemTitle(el.to) ?? el.to}`;
     }
   };
@@ -172,7 +174,7 @@ function jsonPieces(file, base, draft, live, itemTitle) {
       if (!keys.length) continue;
       const own = mine.get(el.id);
       const moved = keys.filter((k) => ["x", "y"].includes(k)), sized = keys.filter((k) => ["width", "height"].includes(k));
-      const details = keys.filter((k) => !moved.includes(k) && !sized.includes(k)).map((k) => ({ key: k, before: show(k, from[k]), after: show(k, el[k]) }));
+      const details = l.key === "files" ? [{ key: "checked", after: keys.includes("path") ? `still fits, now at ${el.path}` : "still fits the code as it is now" }] : keys.filter((k) => !moved.includes(k) && !sized.includes(k)).map((k) => ({ key: k, before: show(k, from[k]), after: show(k, el[k]) }));
       if (moved.length) details.push({ key: "position", after: "moved" });
       if (sized.length) details.push({ key: "size", after: "resized" });
       const clash = own ? keys.some((k) => !same(own[k], from[k]) && !same(own[k], el[k])) : true;
@@ -249,7 +251,7 @@ export function buildReview(changes, titleOf = () => null) {
   const itemTitle = (id) => titles.get(id) ?? titleOf(id);
   const files = changes.map((c) => {
     const file = { ...c, mode: "whole", pieces: [] };
-    const piece = (p) => { const whole = { path: c.path, needs: [], details: [], conflict: null, what: { board: "board", erd: "ERD", doc: "document" }[c.type] ?? "file", label: c.title, ...p }; file.pieces.push({ ...whole, id: `${c.path}#${p.slot}` }); };
+    const piece = (p) => { const whole = { path: c.path, needs: [], details: [], conflict: null, what: { board: "board", erd: "ERD", doc: "document", pins: "pinned code" }[c.type] ?? "file", label: c.title, ...p }; file.pieces.push({ ...whole, id: `${c.path}#${p.slot}` }); };
     if (c.change === "moved") piece({ slot: "move", change: "moved", what: "path", label: `${c.from} → ${c.path}` });
     if (c.change === "added") {
       piece({ slot: "file", change: "added", item: c.id, conflict: c.liveRev === null ? null : "You made a file with this name too. Keeping this one replaces yours.", mentions: mentions(c.draft) });
