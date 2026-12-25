@@ -20,7 +20,7 @@ export function newId(prefix) {
   return `${prefix}-${(raw + "00000000").slice(0, 8)}`;
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Rename, with patience on Windows. There a rename fails with EPERM, EACCES or

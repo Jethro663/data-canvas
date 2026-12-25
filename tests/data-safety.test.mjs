@@ -65,6 +65,15 @@ test("a document another program deletes goes to the trash, a moved one does not
   assert.match((await ws.readItem(gone.id)).content, /precious/);
 });
 
+test("a file that is missing only while it is being replaced stays known", async () => {
+  const doc = await ws.createItem({ type: "doc", title: "Blink" });
+  await fs.rename(file(doc.path), file("away.tmp"));
+  const looking = ws.onFsChange(doc.path);
+  await fs.rename(file("away.tmp"), file(doc.path));
+  await looking;
+  assert.equal(ws.resolve(doc.id).path, doc.path);
+});
+
 test("a change builds on what another program saved a moment ago", async () => {
   await put("boards/x.board.json", board([]));
   await ws.scan();
