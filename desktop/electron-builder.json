@@ -1,0 +1,24 @@
+{
+  "appId": "io.github.jethro663.data-canvas",
+  "productName": "Data Canvas",
+  "copyright": "MIT License",
+  "electronVersion": "45.8.2",
+  "npmRebuild": false,
+  "directories": { "output": "desktop/out", "buildResources": "desktop" },
+  "files": ["dist/**", "server/**", "bin/**", "desktop/main.mjs", "desktop/cli-wrapper.mjs", "desktop/icon.png", "package.json", "LICENSE", "!node_modules/**"],
+  "extraMetadata": { "main": "desktop/main.mjs", "desktopName": "data-canvas.desktop", "homepage": "https://github.com/Jethro663/data-canvas" },
+  "artifactName": "data-canvas-${version}-${os}-${arch}.${ext}",
+  "icon": "desktop/icon.png",
+  "linux": {
+    "target": ["AppImage", "deb"],
+    "executableName": "data-canvas",
+    "syncDesktopName": true,
+    "category": "Development",
+    "synopsis": "Local design documents, system diagrams and ERDs",
+    "maintainer": "Jethro663 <Jethro663@users.noreply.github.com>"
+  },
+  "win": { "target": ["nsis", "zip"] },
+  "nsis": { "oneClick": true, "perMachine": false },
+  "mac": { "target": ["dmg", "zip"], "category": "public.app-category.developer-tools", "identity": "-", "hardenedRuntime": false },
+  "publish": null
+}

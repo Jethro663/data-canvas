@@ -1,0 +1,15 @@
+{
+  "name": "j-d-c-desktop",
+  "private": true,
+  "description": "Build tools for the packaged J-D-C desktop app. Kept apart from the root package so start.sh and start.bat never download Electron.",
+  "type": "module",
+  "scripts": {
+    "start": "electron main.mjs",
+    "dist": "electron-builder --projectDir .. --config desktop/electron-builder.json",
+    "smoke": "node smoke.mjs"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  }
+}

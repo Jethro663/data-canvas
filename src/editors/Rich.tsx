@@ -25,6 +25,7 @@ import { TaskList } from '@tiptap/extension-task-list'
 import { TaskItem } from '@tiptap/extension-task-item'
 import Image from '@tiptap/extension-image'
 import { Icon } from '../icons'
+import { useApp } from '../state'
 import { api, fileUrl } from '../api'
 import { resolveRel } from '../markdown'
 
@@ -91,6 +92,7 @@ export function Rich({ body, docPath, resetKey, onChange, onSave, toast }: { bod
 
 function RichToolbar({ editor, docPath, urls, toast }: { editor: TEditor; docPath: string; urls: Map<string, string>; toast: (t: string, k?: 'error' | 'info') => void }) {
   const fileInput = useRef<HTMLInputElement>(null)
+  const { ask } = useApp()
   const c = () => editor.chain().focus()
   const B = ({ icon, on, run, title, disabled }: { icon: string; on?: boolean; run: () => void; title: string; disabled?: boolean }) => (
     <button className={`tb${on ? ' on' : ''}`} title={title} aria-label={title} aria-pressed={on} disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={run}><Icon name={icon} /></button>
@@ -125,11 +127,12 @@ function RichToolbar({ editor, docPath, urls, toast }: { editor: TEditor; docPat
       <B icon="italic" title="Italic (Ctrl+I)" on={editor.isActive('italic')} run={() => c().toggleItalic().run()} />
       <B icon="strike" title="Strikethrough" on={editor.isActive('strike')} run={() => c().toggleStrike().run()} />
       <B icon="inlineCode" title="Inline code" on={editor.isActive('code')} run={() => c().toggleCode().run()} />
-      <B icon="link" title="Link" on={editor.isActive('link')} run={() => {
+      <B icon="link" title="Link" on={editor.isActive('link')} run={async () => {
+        // The app's own dialog: window.prompt does nothing in the desktop app.
         const prev = editor.getAttributes('link').href as string | undefined
-        const href = window.prompt('Link address (URL or relative path to a workspace file)', prev ?? '')
+        const href = await ask({ title: prev ? 'Change link' : 'Add link', message: 'URL or relative path to a workspace file', input: true, value: prev, ok: 'Apply', alt: prev ? 'Remove link' : undefined })
         if (href === null) return
-        if (!href) c().unsetLink().run(); else c().extendMarkRange('link').setLink({ href }).run()
+        if (prev && href === 'alt') c().extendMarkRange('link').unsetLink().run(); else c().extendMarkRange('link').setLink({ href }).run()
       }} />
       <span className="sep" />
       <B icon="list" title="Bulleted list" on={editor.isActive('bulletList')} run={() => c().toggleBulletList().run()} />
