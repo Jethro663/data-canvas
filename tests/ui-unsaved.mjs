@@ -256,9 +256,13 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await open("sign-in-system.board.json");
     await text().waitFor();
     expect((await text().innerText()).includes("oops"), "the broken text");
+    // Copy the good text from a box of our own, then paste it like a person does.
+    await page.evaluate((s) => { const box = document.body.appendChild(document.createElement("textarea")); box.id = "copy-me"; box.value = s; box.select(); }, good);
+    await page.keyboard.press(`${MOD}+c`);
+    await page.evaluate(() => document.getElementById("copy-me").remove());
     await text().click();
     await page.keyboard.press(`${MOD}+a`);
-    await page.evaluate((s) => { const d = new DataTransfer(); d.setData("text/plain", s); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); }, good);
+    await page.keyboard.press(`${MOD}+v`);
     await save();
     await until(async () => (await read("boards/sign-in-system.board.json")) === good, "the repaired file");
     await page.locator(".react-flow__node").first().waitFor();
