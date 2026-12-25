@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { addressesFor, buildPage } from "../src/export/page.mjs";
-import { boardDiagram, boardText, erdDiagram, erdText } from "../src/export/diagrams.mjs";
+import { boardDiagram, boardText, erdDiagram, erdText, openSides } from "../src/export/diagrams.mjs";
 
 const EVIL = '"><script>alert(1)</script>';
 const none = () => null;
@@ -40,6 +40,13 @@ test("text from files is escaped everywhere and only the file's own script can r
   assert.equal(count(html, "</script"), 1);
   assert.match(html, /default-src 'none'; img-src data:;[^"]*script-src 'nonce-abc'/);
   assert.equal(count(html, "<article id="), 7); // overview, traceability, graph and four items
+});
+
+test("the board editor gets the same sides for a line without chosen sides", () => {
+  const nodes = [{ id: "a", kind: "box", x: 0, y: 0 }, { id: "g", kind: "group", x: 400, y: 0 }, { id: "b", kind: "box", x: 0, y: 0, parent: "g" }];
+  const at = openSides(nodes, [{ id: "open", from: "a", to: "b" }, { id: "half", from: "a", to: "b", fromHandle: "b" }, { id: "set", from: "a", to: "b", fromHandle: "t", toHandle: "t" }, { id: "loose", from: "a", to: "gone" }]);
+  assert.deepEqual([...at.keys()], ["open", "half"]);
+  assert.deepEqual([at.get("open").from, at.get("open").to, at.get("half").from], ["r", "l", "b"]);
 });
 
 test("a line without chosen sides goes around other shapes; a chosen side is kept", () => {

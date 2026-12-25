@@ -23,16 +23,17 @@
  */
 import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
-  ReactFlow, ReactFlowProvider, Background, Controls, MiniMap, Handle, Position, NodeResizer, MarkerType, ConnectionMode,
+  ReactFlow, ReactFlowProvider, Background, Controls, Handle, Position, NodeResizer, MarkerType, ConnectionMode,
   useNodesState, useEdgesState, useReactFlow, type Node, type Edge, type NodeProps, type Connection, type NodeChangeset, type EdgeChangeset,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { api } from '../api'
 import { useApp, type Tab } from '../state'
 import { useItem } from '../useItem'
-import { ConflictBanner, DeletedBanner } from './Conflict'
-import { useUndo, useDebounced, exportDiagram, download } from './flowShared'
+import { CannotEdit, ConflictBanner, DeletedBanner } from './Conflict'
+import { FIT, Overview, useUndo, useDebounced, exportDiagram, download } from './flowShared'
 import { Icon } from '../icons'
+import { openSides } from '../export/diagrams.mjs'
 import { BOARD_TEMPLATES } from '../templates'
 import { copySelection, parseClipboard, pasteNodes, payloadBounds, type BoardClipboard } from './boardClipboard.mjs'
 import { letterOf } from '../keys'
@@ -104,13 +105,15 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
   const app = useApp()
   const rf = useReactFlow<RFNode, RFEdge>()
   const dirtyRef = useRef(false)
-  const { item, incoming, deleted, version, save, acceptIncoming, keepMine, error } = useItem(tab.path, () => dirtyRef.current)
+  const { item, incoming, deleted, version, save, recreate, acceptIncoming, keepMine, error } = useItem(tab.path, () => dirtyRef.current)
   const [nodes, setNodes, onNodesChangeBase] = useNodesState<RFNode>([])
   const [edges, setEdges, onEdgesChangeBase] = useEdgesState<RFEdge>([])
   const [meta, setMeta] = useState<BoardMeta>({} as BoardMeta)
+  /** Connections to a shape that isn't in the file. They can't be drawn, but saving must not drop them. */
+  const [loose, setLoose] = useState<BEdge[]>([])
   const [sel, setSel] = useState<{ nodes: string[]; edges: string[] }>({ nodes: [], edges: [] })
   const [snap, setSnap] = useState(true)
-  const changed = useRef(false)
+  const [changes, setChanges] = useState(0)
   const lastSnap = useRef<Board | null>(null)
   const undo = useUndo<Board>()
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -127,20 +130,22 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
       if (n.parentId) out.parent = n.parentId; else delete out.parent
       return out
     }),
-    edges: edges.map((e) => {
+    edges: [...edges.map((e) => {
       const out: BEdge = { ...(e.data?.raw ?? {}), id: e.id, from: e.source, to: e.target } as BEdge
       if (e.sourceHandle) out.fromHandle = e.sourceHandle; else delete out.fromHandle
       if (e.targetHandle) out.toHandle = e.targetHandle; else delete out.toHandle
       return out
-    }),
-  } as Board), [meta, nodes, edges])
+    }), ...loose],
+  } as Board), [meta, nodes, edges, loose])
 
   const applyData = useCallback((d: Board) => {
     const { nodes: ns = [], edges: es = [], ...rest } = d
     const ids = new Set(ns.map((n) => n.id))
     setMeta(rest as BoardMeta)
     setNodes(orderByParent(ns).map((n) => toRFNode(n, ids)))
-    setEdges(es.filter((e) => ids.has(e.from) && ids.has(e.to)).map(toRFEdge))
+    const drawn = (e: BEdge) => ids.has(e.from) && ids.has(e.to)
+    setEdges(es.filter(drawn).map(toRFEdge))
+    setLoose(es.filter((e) => !drawn(e)))
   }, [setNodes, setEdges])
 
   // (Re)load from disk.
@@ -149,44 +154,46 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
     applyData(item.data as Board)
     lastSnap.current = item.data as Board
     dirtyRef.current = false
-    app.setDirty(tab.key, false)
+    app.setDirty(tab.uid, false)
     // Frame the diagram once, after the first load (later reloads keep the user's viewport).
-    if (!fitted.current) { fitted.current = true; setTimeout(() => rf.fitView({ padding: 0.12, maxZoom: 1.2 }), 80) }
+    if (!fitted.current) { fitted.current = true; setTimeout(() => rf.fitView(FIT), 80) }
   }, [version]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const doSave = useCallback(async () => {
-    if (!dirtyRef.current) return
+    if (!dirtyRef.current) return true
     const data = toData(), saving = lastSnap.current
     try {
       await save((rev) => api.update(tab.path, { ifRevision: rev, data }))
       // Every edit and undo replaces lastSnap, so the same object means nothing changed during the save.
       // (Comparing the JSON fails after undo to the version read from disk: its keys may be in another order.)
-      if (lastSnap.current === saving) { dirtyRef.current = false; app.setDirty(tab.key, false) }
+      if (lastSnap.current === saving) { dirtyRef.current = false; app.setDirty(tab.uid, false) }
     } catch (e) { app.toast(`Save failed: ${(e as Error).message}`, 'error') }
-  }, [toData, save, tab.path, tab.key, app])
+    return !dirtyRef.current
+  }, [toData, save, tab.path, tab.uid, app])
   const saver = useDebounced(doSave, 600)
-  useEffect(() => { app.registerSaver(tab.key, async () => saver.flush()); return () => app.registerSaver(tab.key, null) }, [app, tab.key, saver])
+  const { registerSaver } = app
+  useEffect(() => { registerSaver(tab.uid, saver.now); return () => registerSaver(tab.uid, null) }, [registerSaver, tab.uid, saver])
 
   // Record a structural change: undo snapshot + autosave.
-  const commit = useCallback(() => { changed.current = true }, [])
+  // It is a state, not a ref, so that the effect below never runs with the drawing from before the change.
+  const commit = useCallback(() => setChanges((n) => n + 1), [])
   useEffect(() => {
-    if (!changed.current) return
-    changed.current = false
+    if (!changes) return
     const data = toData()
     if (lastSnap.current && JSON.stringify(lastSnap.current) === JSON.stringify(data)) return
     if (lastSnap.current) undo.push(lastSnap.current)
     lastSnap.current = data
     dirtyRef.current = true
-    app.setDirty(tab.key, true)
+    app.setDirty(tab.uid, true)
     if (!incoming) saver.schedule()
-  }) // runs after every render; cheap unless a change was flagged
+  }, [changes]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const restore = (d: Board | null) => {
     if (!d) return
     applyData(d)
     lastSnap.current = d
     dirtyRef.current = true
-    app.setDirty(tab.key, true)
+    app.setDirty(tab.uid, true)
     saver.schedule()
   }
 
@@ -282,6 +289,12 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
     }
   }, [rf, addNode, app])
 
+  /** A connection without a chosen side is drawn from the side that suits the shapes now. The file stays as it is. */
+  const drawnEdges = useMemo(() => {
+    const at = openSides(nodes.map((n) => ({ id: n.id, kind: n.data.raw.kind, parent: n.parentId, x: n.position.x, y: n.position.y, width: n.width, height: n.height })), edges.map((e) => ({ id: e.id, from: e.source, to: e.target, fromHandle: e.sourceHandle, toHandle: e.targetHandle })))
+    return at.size ? edges.map((e) => { const s = at.get(e.id); return s ? { ...e, sourceHandle: s.from, targetHandle: s.to } : e }) : edges
+  }, [nodes, edges])
+
   const selectedNodes = nodes.filter((n) => sel.nodes.includes(n.id))
   const selectedEdge = edges.find((e) => sel.edges.includes(e.id))
 
@@ -330,13 +343,13 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
     setNodes((cur) => [...cur, ...orderByParent(ns).map((n) => toRFNode(n, ids))])
     setEdges((cur) => [...cur, ...es.map(toRFEdge)])
     commit()
-    setTimeout(() => rf.fitView({ duration: 300 }), 50)
+    setTimeout(() => rf.fitView({ ...FIT, duration: 300 }), 50)
   }
 
-  // ---- copy / paste (clipboard events reach this board when focus is inside it)
+  // ---- copy / paste, when the focus is inside this board
   const readOnly = !!item?.errors.length
-  const onCopyOrCut = (e: React.ClipboardEvent, cut: boolean) => {
-    if (isTyping(e.target) || !sel.nodes.length) return
+  const onCopyOrCut = (e: ClipboardEvent, cut: boolean) => {
+    if (!e.clipboardData || !sel.nodes.length) return
     const clip = copySelection(toData(), sel.nodes)
     if (!clip) return
     e.preventDefault()
@@ -349,8 +362,8 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
     else app.toast(`Copied ${what}.`, 'info')
   }
 
-  const onPaste = (e: React.ClipboardEvent) => {
-    if (isTyping(e.target) || readOnly) return
+  const onPaste = (e: ClipboardEvent) => {
+    if (!e.clipboardData || readOnly) return
     const text = e.clipboardData.getData('text/plain')
     const clip = parseClipboard(text) as BoardClipboard<BNode, BEdge> | null
     if (!clip) {
@@ -438,13 +451,25 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
     } catch (e) { app.toast(`Export failed: ${(e as Error).message}`, 'error') }
   }
 
+  // Firefox sends these events to the page and not to the element with the focus, so listen on the window.
+  const rootRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const onClipboard = (e: ClipboardEvent) => {
+      const at = document.activeElement
+      if (e.defaultPrevented || !rootRef.current?.contains(at) || isTyping(at) || isTyping(e.target)) return
+      if (e.type === 'paste') onPaste(e); else onCopyOrCut(e, e.type === 'cut')
+    }
+    const kinds = ['copy', 'cut', 'paste'] as const
+    for (const k of kinds) window.addEventListener(k, onClipboard)
+    return () => { for (const k of kinds) window.removeEventListener(k, onClipboard) }
+  })
+
   const onKeyDown = (e: React.KeyboardEvent) => {
     const mod = e.ctrlKey || e.metaKey
     if ((e.target as HTMLElement).closest('input,textarea,select')) return
     if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); restore(undo.undo(toData())) }
     else if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); restore(undo.redo(toData())) }
     else if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicate() }
-    else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); saver.flush() }
     else if (mod && e.key.toLowerCase() === 'g') { e.preventDefault(); groupSelection() }
     else if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); selectAll() }
     else if (e.altKey && letterOf(e) === 'o') { e.preventDefault(); toggleList(true) }
@@ -459,11 +484,12 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
 
   if (error && !item) return <div className="empty">Could not open {tab.path}: {error}</div>
   if (!item) return <div className="empty">Loading…</div>
+  if (item.binary) return <CannotEdit size={item.size} />
 
   return (
     <BoardCtx.Provider value={ctx}>
-      <div className="board-root" tabIndex={-1} onKeyDown={onKeyDown} onCopy={(e) => onCopyOrCut(e, false)} onCut={(e) => onCopyOrCut(e, true)} onPaste={onPaste}>
-        {deleted && <DeletedBanner onRecreate={() => api.writeFile(tab.path, JSON.stringify(toData(), null, 2) + '\n')} />}
+      <div className="board-root" ref={rootRef} tabIndex={-1} onKeyDown={onKeyDown}>
+        {deleted && <DeletedBanner onRecreate={() => { const saving = lastSnap.current; recreate(JSON.stringify(toData(), null, 2) + '\n').then(() => { if (lastSnap.current === saving) { dirtyRef.current = false; app.setDirty(tab.uid, false) } }).catch((e) => app.toast(`Save failed: ${e.message}`, 'error')) }} />}
         {incoming && <ConflictBanner mine={JSON.stringify(toData(), null, 2)} theirs={JSON.stringify(incoming.data, null, 2)} onTheirs={acceptIncoming} onMine={() => { keepMine(); saver.schedule() }} />}
         {item.errors.length > 0 && <div className="banner err">This board file has errors and is shown read-only until fixed: {item.errors.join('; ')}</div>}
         <div className="toolbar">
@@ -505,7 +531,7 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
           <div className="canvas" ref={wrapRef} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' }} onDrop={onDrop}>
             <ReactFlow<RFNode, RFEdge>
               id={flowId}
-              nodes={nodes} edges={edges} nodeTypes={nodeTypes}
+              nodes={nodes} edges={drawnEdges} nodeTypes={nodeTypes}
               onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect}
               onNodeDragStop={onNodeDragStop}
               onSelectionChange={onSelectionChange}
@@ -516,8 +542,8 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
               defaultEdgeOptions={EDGE_DEFAULTS} proOptions={PRO}
             >
               <Background gap={20} />
-              <Controls />
-              <MiniMap pannable zoomable />
+              <Controls fitViewOptions={FIT} />
+              <Overview />
             </ReactFlow>
           </div>
           <aside className="inspector" aria-label="Inspector">

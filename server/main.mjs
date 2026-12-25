@@ -231,17 +231,23 @@ async function handleApi(req, res, url) {
   if (!ws) throw new JdcError("WORKSPACE_NOT_OPEN", "No workspace is open.");
 
   if (p.startsWith("/api/review")) return send(res, 200, await handleReview(p, method, url, actor, ["POST"].includes(method) ? await readBody(req) : {}));
+  // Changes to the open workspace wait for each other (`held.run`). Two that read
+  // the same version of a file at once would otherwise both save, and one be lost.
+  const held = review;
   if (p === "/api/workspace/init" && method === "POST") {
     const body = await readBody(req);
-    await ws.init({ name: body.name, agentsGuide: agentsGuide({ name: body.name || ws.summary().name, cliCommand }) });
+    await held.run(() => ws.init({ name: body.name, agentsGuide: agentsGuide({ name: body.name || ws.summary().name, cliCommand }) }));
     return send(res, 200, ws.summary());
   }
 
   // While review is on, an agent reads and changes its draft instead of the real files.
   const body = ["POST", "PUT"].includes(method) ? await readBody(req) : {};
-  if (p.startsWith("/api/timeline") && method === "POST") return send(res, 201, await handleTimeline(p, actor, body));
-  if (actor !== "agent" || !state.agentReview) return handleWorkspace(ws, { p, method, url, actor, body, answer: (status, value, headers) => send(res, status, value, headers) });
-  const live = ws, held = review; // the person may open another folder while this waits its turn
+  if (p.startsWith("/api/timeline") && method === "POST") return send(res, 201, await held.run(() => handleTimeline(p, actor, body)));
+  const live = ws; // the person may open another folder while this waits its turn
+  if (actor !== "agent" || !state.agentReview) {
+    const handle = () => handleWorkspace(live, { p, method, url, actor, body, answer: (status, value, headers) => send(res, status, value, headers) });
+    return method === "GET" ? handle() : held.run(handle);
+  }
   await held.run(async () => {
     const write = method !== "GET";
     const target = await held.workspaceFor(write);

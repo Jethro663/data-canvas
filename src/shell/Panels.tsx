@@ -128,11 +128,21 @@ export function Explorer() {
       return
     }
     // Files dragged in from the desktop are copied into the folder.
+    const taken = (path: string) => [...app.entries.keys()].find((k) => k.toLowerCase() === path.toLowerCase())
     for (const file of Array.from(e.dataTransfer.files)) {
-      const buf = new Uint8Array(await file.arrayBuffer())
+      let target = dir ? `${dir}/${file.name}` : file.name
+      if (taken(target)) {
+        const answer = await app.ask({ title: `Replace ${file.name}?`, message: 'A file with this name is already there. If you replace it, the old one stays in its history.', ok: 'Replace', alt: 'Keep both' })
+        if (answer === null) continue
+        const dot = target.indexOf('.', target.lastIndexOf('/') + 2), at = dot < 0 ? target.length : dot, name = target
+        for (let n = 2; answer === 'alt' && taken(target); n++) target = `${name.slice(0, at)} ${n}${name.slice(at)}`
+      }
+      const data = await file.arrayBuffer().catch(() => null)
+      if (!data) { app.toast(`Could not read ${file.name}. Folders cannot be dropped here.`, 'error'); continue }
+      const buf = new Uint8Array(data)
       let bin = ''
       for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000))
-      await api.writeBinary(dir ? `${dir}/${file.name}` : file.name, btoa(bin)).catch((x) => app.toast(x.message, 'error'))
+      await api.writeBinary(target, btoa(bin)).catch((x) => app.toast(x.message, 'error'))
     }
   }
 
@@ -187,7 +197,7 @@ export function Explorer() {
         onDragOver={(e) => e.preventDefault()} onDrop={(e) => onDrop(e, '')}>
         {tree.children.map((c) => row(c, 0))}
         {!tree.children.length && <div className="empty"><p>This folder is empty.</p><button className="btn" onClick={() => app.newItem('doc', 'docs')}>New document</button></div>}
-        {app.status.workspace?.truncated && <div className="empty">Only the first 20,000 files are listed.</div>}
+        {app.status.workspace?.truncated && <div className="empty">This folder is very large. Of the files that are not documents, boards or ERDs, only 20,000 are listed.</div>}
         <div style={{ height: 40 }} onContextMenu={(e) => { e.preventDefault(); setMenu({ at: { x: e.clientX, y: e.clientY }, items: dirMenu('') }) }} />
       </div>
       {menu && <ContextMenu at={menu.at} items={menu.items} onClose={() => setMenu(null)} />}

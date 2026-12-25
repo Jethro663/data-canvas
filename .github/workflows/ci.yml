@@ -44,7 +44,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, browsers: chrome }
+          - { os: ubuntu-latest, browsers: "chrome,firefox" }
           - { os: windows-latest, browsers: "msedge,chrome" }
           - { os: macos-latest, browsers: "chrome,webkit" } # webkit is the engine in Safari
     runs-on: ${{ matrix.os }}
@@ -63,9 +63,14 @@ jobs:
         run: |
           mkdir -p "$JDC_PLAYWRIGHT"
           npm install --prefix "$JDC_PLAYWRIGHT" --no-audit --no-fund playwright-core@1.66.1
-          case "$JDC_BROWSERS" in *webkit*) node "$JDC_PLAYWRIGHT/node_modules/playwright-core/cli.js" install webkit ;; esac
+          for name in webkit firefox; do
+            case "$JDC_BROWSERS" in *$name*) node "$JDC_PLAYWRIGHT/node_modules/playwright-core/cli.js" install $name ;; esac
+          done
       - name: Start the app and use it
         run: node tests/ui-smoke.mjs
+      - name: Try to lose unsaved changes
+        if: ${{ !cancelled() }} # also when the step before failed, so one run shows all problems
+        run: node tests/ui-unsaved.mjs
       - uses: actions/upload-artifact@v7
         if: always()
         with:

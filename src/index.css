@@ -525,3 +525,31 @@ kbd { background: var(--soft); border-radius: 8px; padding: 2px 7px; font-size: 
 .trace-body ul { list-style: none; margin: 0; padding: 0; }
 .trace-body li { display: flex; gap: 8px; flex-wrap: wrap; padding: 4px 0; }
 .trace-body p { max-width: 80ch; }
+
+/* ---------- phones ----------
+ * One thing at a time: the side panel covers the editor, the dock and the
+ * toolbars scroll sideways, and a canvas has its inspector below it. The menu
+ * is left out, because the command list (the round button beside it) has it all. */
+@media (max-width: 700px) {
+  .app { grid-template-rows: 52px minmax(0, 1fr) 64px; }
+  .titlebar .menu { display: none; }
+  .main, .main.no-side { grid-template-columns: minmax(0, 1fr); padding: 0 6px; }
+  .sidebar, .editor-area { grid-area: 1 / 1; }
+  .sidebar { z-index: 10; }
+  .sidebar .resizer { display: none; }
+  .editor-area { flex-direction: column; }
+  .activitybar { left: 6px; right: 6px; bottom: 7px; transform: none; overflow-x: auto; scrollbar-width: none; }
+  .activitybar button { flex-shrink: 0; }
+  .statusbar .item:not(.alert) { display: none; }
+  .statusbar { position: fixed; bottom: 60px; left: 0; right: 0; z-index: 21; display: block; pointer-events: none; }
+  .breadcrumbs, .toolbar, .props { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .breadcrumbs > *, .toolbar > *, .props > * { flex-shrink: 0; }
+  .md-split { flex-direction: column; }
+  .md-split > .outline { display: none; }
+  .canvas-wrap { flex-direction: column; }
+  .canvas-wrap .inspector, .canvas-wrap .objlist { width: auto; max-height: 36%; }
+  .toasts { left: 8px; right: 8px; } .toast { width: auto; max-width: none; }
+  .history { flex-direction: column; }
+  .history .toolbar { flex-wrap: wrap; }
+  .history .versions { width: auto; max-height: 30%; }
+}

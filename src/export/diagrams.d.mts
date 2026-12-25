@@ -4,6 +4,7 @@ import type { Graph } from '../api'
 type Mark = (slot: string) => { cls: string; piece: string } | null
 export function esc(s: unknown): string
 export function boardDiagram(board: any, item: (id: string) => { title: string; href: string } | null, mark?: Mark): string
+export function openSides(nodes: any[], edges: any[]): Map<string, { from: string; to: string }>
 export function boardText(board: any): string
 export function erdDiagram(erd: any, mark?: Mark): string
 export function erdText(erd: any): string

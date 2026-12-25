@@ -26,9 +26,9 @@
  */
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { Workspace, itemTypeOf } from "./workspace.mjs";
+import { Workspace, itemTypeOf, textOf } from "./workspace.mjs";
 import { addEntry } from "./timeline.mjs";
-import { atomicWrite, newId, JdcError } from "./util.mjs";
+import { atomicWrite, newId, replaceFile, JdcError } from "./util.mjs";
 
 /** Added to each answer to a held change, so an agent knows even if its AGENTS.md is older than this feature. */
 export const HELD = "Held for review: the person sees this change and decides. Your own jdc commands already show it. When everything is ready, run: jdc review submit --title \"...\" --why \"...\" --decisions \"...\" --risks \"...\" --wait";
@@ -96,23 +96,23 @@ export class Review {
   async take(rel) {
     const live = this.live.index.get(rel);
     const target = path.join(this.draft.root, rel), base = path.join(this.dir, "base", rel);
-    await fs.rm(target, { force: true });
     this.draft.removeFromIndex(rel);
     if (!live) {
+      await fs.rm(target, { force: true });
       await fs.rm(base, { force: true });
       delete this.state.base[rel];
     } else {
-      await fs.mkdir(path.dirname(target), { recursive: true });
       const bytes = this.live.cache.get(rel);
+      // Each file is replaced in one step. A crash that left it missing or half
+      // written would look as if the agent had deleted or changed it.
       if (bytes) {
-        await fs.mkdir(path.dirname(base), { recursive: true });
-        await fs.writeFile(target, bytes);
-        await fs.writeFile(base, bytes);
+        await replaceFile(target, (tmp) => fs.writeFile(tmp, bytes));
+        await replaceFile(base, (tmp) => fs.writeFile(tmp, bytes));
       } else {
         // Images and other large files: a link costs no space. Saves replace
         // files instead of writing into them, so the original stays as it is.
         const real = path.join(this.live.root, rel);
-        await fs.link(real, target).catch(() => fs.copyFile(real, target));
+        await replaceFile(target, (tmp) => fs.link(real, tmp).catch(() => fs.copyFile(real, tmp)));
       }
       const copy = await this.draft.indexFile(rel);
       for (let d = path.posix.dirname(rel); d !== "."; d = path.posix.dirname(d)) this.draft.dirs.add(d);
@@ -172,7 +172,7 @@ export class Review {
     if (this.draft) await this.sync();
     const changes = this.changes();
     if (full) {
-      const text = (ws, rel) => ws.cache.get(rel)?.toString("utf8") ?? null;
+      const text = (ws, rel) => textOf(ws.cache.get(rel));
       for (const c of changes) {
         const old = c.from ?? c.path;
         c.base = this.state.base[old] ? await fs.readFile(path.join(this.dir, "base", old), "utf8").catch(() => null) : null;

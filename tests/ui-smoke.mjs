@@ -10,7 +10,7 @@
  * It is not part of `npm test`, because it needs Playwright and a browser:
  *   JDC_PLAYWRIGHT  folder holding node_modules/playwright-core (or playwright)
  *   JDC_BROWSERS    comma list of chrome, msedge (installed browsers), chromium,
- *                   webkit (Playwright's own copies). Default: chromium
+ *                   webkit, firefox (Playwright's own copies). Default: chromium
  *   JDC_SHOTS       folder for screenshots. Default: a temporary folder
  */
 import { spawn, spawnSync } from "node:child_process";
@@ -108,7 +108,7 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await openFile("Sign-in system");
     await page.locator(".react-flow__node").first().waitFor();
     await shot("board");
-    await page.locator(".react-flow__pane").click({ position: { x: 5, y: 5 } });
+    await page.locator(".react-flow__pane").click({ position: { x: 20, y: 20 } }); // not the corner itself: it is round, and Firefox does not count what is cut off
     await page.keyboard.press(`${MOD}+a`);
     await page.keyboard.press(`${MOD}+c`);
     await page.keyboard.press(`${MOD}+v`);
