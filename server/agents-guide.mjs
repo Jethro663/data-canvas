@@ -49,7 +49,7 @@ ${cliCommand} item get <id-or-path>                 # content, data, revision ("
 ${cliCommand} search "password reset" [--type doc]
 ${cliCommand} item create --type doc --title "Login flow" [--kind requirement] [--content-file body.md]
 ${cliCommand} item create --type board --title "Auth system"
-${cliCommand} item update <id> --if-revision <rev> --content-file new.md      # whole Markdown file
+${cliCommand} item update <id> --if-revision <rev> --content-file new.md      # new Markdown; without frontmatter, the old one stays
 ${cliCommand} item meta <id> --status approved --tags auth,login               # frontmatter only
 ${cliCommand} item patch <id> --if-revision <rev> --ops '[{"op":"add","collection":"nodes","value":{"kind":"service","label":"API","x":200,"y":80}}]'
 ${cliCommand} item delete <id> --if-revision <rev>                             # goes to .jdc/trash

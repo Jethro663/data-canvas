@@ -34,6 +34,7 @@
     { "re": "(authorization[\"']?[ \\t]*[:,][ \\t]*[\"'`]?(?:bearer|basic)[ \\t]+)([0-9A-Za-z+/=._~-]{8,})()", "i": true },
     { "re": "([a-z][0-9a-z+.-]*://[^ \\t:/@\"'`<>]*:)([^ \\t/@\"'`<>{}$]+)(@)", "i": true }
   ],
+  "secretAssignExcept": { "re": "tokens?[-_]?(?:budget|count|limit|size|usage|estimate)s?[\"'`]?[ \\t]*(?:=>|:=|=|:)", "i": true },
   "secretBare": { "re": "^([ \\t]*(?:-[ \\t]+)?(?:export[ \\t]+|set[ \\t]+)?[\"']?[0-9A-Za-z_.-]*(?:password|passwd|passphrase|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|app[-_]?key)[0-9A-Za-z_-]*[\"']?[ \\t]*[=:][ \\t]*)([^ \\t\"'`{}$<>()\\[\\]|&*!][^ \\t\"'`]{5,})()", "i": true },
   "secretBareExt": [".md", ".markdown", ".txt", ".yaml", ".yml", ".toml", ".ini", ".sh", ".bat", ".ps1", ".properties", ".conf", ""],
   "tests": [
@@ -67,6 +68,17 @@
     ],
     ".sh": [{ "re": "^(?:function[ \\t]+)?([0-9A-Za-z_-]+)[ \\t]*\\(\\)" }]
   },
+  "byName": {
+    ".cs": {
+      "type": "^[ \\t]*(?:(?:public|private|protected|internal|static|abstract|sealed|partial|readonly|ref|file|unsafe|new)[ \\t]+)*(?:class|interface|enum|struct|record[ \\t]+class|record[ \\t]+struct|record)[ \\t]+([0-9A-Za-z_]+)",
+      "space": "^\ufeff?[ \\t]*namespace[ \\t]+([0-9A-Za-z_.]+)",
+      "use": "^\ufeff?[ \\t]*(?:global[ \\t]+)?using[ \\t]+(?:static[ \\t]+)?([0-9A-Za-z_.]+)[ \\t]*;"
+    },
+    ".java .kt": {
+      "type": "^[ \\t]*(?:(?:public|private|protected|internal|static|abstract|sealed|final|open|data|inner|value)[ \\t]+)*(?:class|interface|enum[ \\t]+class|enum|record|object)[ \\t]+([0-9A-Za-z_]+)",
+      "space": "^\ufeff?package[ \\t]+([0-9A-Za-z_.]+)"
+    }
+  },
   "notSymbols": ["if", "for", "while", "switch", "catch", "function", "return", "else", "do", "try", "with"],
   "routes": [
     { "re": "(?:app|router|server|api|routes?)\\.(get|post|put|delete|patch|all|route)\\([ \\t]*[\"'`]([^\"'`]+)[\"'`]", "i": true },
@@ -93,5 +105,5 @@
     ".dart": [{ "re": "^[ \\t]*import[ \\t]+[\"']([^\"']+)[\"']" }],
     ".c .h .cc .cpp .hpp": [{ "re": "^[ \\t]*#[ \\t]*include[ \\t]+\"([^\"]+)\"" }]
   },
-  "stopWords": ["the", "and", "for", "with", "from", "into", "that", "this", "its", "are", "not", "all", "any", "new", "use", "via", "per", "how", "why", "what", "when", "can", "should", "must", "will", "requirement", "requirements", "document", "documents", "doc", "docs", "note", "notes", "plan", "plans", "test", "tests", "spec", "design", "decision", "system", "diagram", "board", "erd", "model", "overview", "draft", "app", "src", "lib", "index", "main", "server", "client", "api", "data", "type", "types", "name", "item", "items", "value", "string", "true", "false", "null", "none", "json", "http", "https", "get", "post", "put", "delete", "patch"]
+  "stopWords": ["async", "await", "const", "enum", "func", "import", "interface", "private", "public", "return", "static", "struct", "trait", "void", "the", "and", "for", "with", "from", "into", "that", "this", "its", "are", "not", "all", "any", "new", "use", "via", "per", "how", "why", "what", "when", "can", "should", "must", "will", "requirement", "requirements", "document", "documents", "doc", "docs", "note", "notes", "plan", "plans", "test", "tests", "spec", "design", "decision", "system", "diagram", "board", "erd", "model", "overview", "draft", "app", "src", "lib", "index", "main", "server", "client", "api", "data", "type", "types", "name", "item", "items", "value", "string", "true", "false", "null", "none", "json", "http", "https", "get", "post", "put", "delete", "patch"]
 }

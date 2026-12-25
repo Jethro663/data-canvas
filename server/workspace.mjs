@@ -750,7 +750,7 @@ export class Workspace {
    * where it cannot help or the limit is reached; `cut` counts the latter.
    */
   codeForScan() {
-    const code = this.codeFiles(), finder = new ImportFinder(code.map((f) => f.path));
+    const code = this.codeFiles(), finder = new ImportFinder(code);
     let left = MAX_SCAN_BYTES, cut = 0;
     const files = code.map(({ path: rel, text }) => {
       const useful = !NO_SCAN_TEXT.test(rel) || SCAN_ANYWAY.test(rel), size = this.index.get(rel).size;
@@ -905,9 +905,36 @@ export class Workspace {
     await fs.rm(source, { recursive: true, force: true });
   }
 
-  async saveHistory(rel, bytes, actor) {
-    const dir = path.join(this.root, ".jdc", "history", historyKey(rel));
+  /**
+   * New text for a document from an agent, which often sends only the body. A
+   * text without frontmatter keeps the old one, and a frontmatter without the id
+   * gets it back: links, pins and the timeline find a document by its id.
+   */
+  keepId(entry, text) {
+    const old = this.cache.get(entry.path)?.toString("utf8") ?? "", { fm, body } = splitFrontmatter(old);
+    if (fm === null) return text;
+    const given = splitFrontmatter(text).fm;
+    if (given === null) return old.slice(0, old.length - body.length) + stripBom(text);
+    const id = parseFrontmatter(fm).id, now = parseFrontmatter(given).id;
+    if (!id || id === now) return text;
+    if (now) throw new JdcError("INVALID_INPUT", `The id of "${entry.path}" is "${id}" and cannot become "${now}", because links and pins use it.`);
+    return setFrontmatterKeys(text, { id });
+  }
+
+  /**
+   * Make a folder inside .jdc. It holds old versions, deleted files and copies of
+   * the whole project, so the first time it gets a .gitignore that keeps them
+   * out of Git. A person who wants them there can empty that file.
+   */
+  async ownFolder(...parts) {
+    const dir = path.join(this.root, ".jdc", ...parts);
     await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(this.root, ".jdc", ".gitignore"), "*\n", { flag: "wx" }).catch(() => {}); // it is there already
+    return dir;
+  }
+
+  async saveHistory(rel, bytes, actor) {
+    const dir = await this.ownFolder("history", historyKey(rel));
     const stamp = new Date().toISOString().replace(/[:.]/g, "-"), ext = path.extname(rel);
     // In one step, so that a full disk or a crash leaves no half version that could be restored later.
     await replaceFile(path.join(dir, `${stamp}__${revisionOf(bytes)}__${actor}${ext && ext.length <= 20 ? ext : ".txt"}`), (tmp) => fs.writeFile(tmp, bytes));
@@ -979,6 +1006,7 @@ export class Workspace {
     if (entry.type === "doc" || entry.type === "file") {
       let text = content != null ? String(content) : textOf(await fs.readFile(path.join(this.root, entry.path)));
       if (text === null) throw new JdcError("INVALID_FILE", `"${entry.path}" is not UTF-8 text, so changing it here would damage it.`);
+      if (content != null && entry.type === "doc" && actor !== "ui") text = this.keepId(entry, text);
       if (meta && entry.type === "doc" && actor !== "ui") checkDocMeta(meta);
       if (meta && entry.type === "doc") text = setFrontmatterKeys(text, meta);
       bytes = Buffer.from(text);
@@ -1131,8 +1159,7 @@ export class Workspace {
    * that the Trash panel does not know. Returns its name in the trash.
    */
   async toTrash(rel, id, actor, put) {
-    const trash = path.join(this.root, ".jdc", "trash");
-    await fs.mkdir(trash, { recursive: true });
+    const trash = await this.ownFolder("trash");
     const deletedAt = new Date().toISOString(), stamp = deletedAt.replace(/[:.]/g, "-");
     const base = shortName(path.posix.basename(rel), MAX_NAME);
     const note = JSON.stringify({ originalPath: rel, id, deletedAt, actor }, null, 2) + "\n";

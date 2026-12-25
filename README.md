@@ -133,7 +133,7 @@ my-project/
   boards/*.board.json   system design boards
   models/*.erd.json     ERDs
   assets/               images used by documents and exported diagrams
-  .jdc/history/         previous versions (safe to delete to save space)
+  .jdc/history/         previous versions (safe to delete to save space); .jdc/.gitignore keeps all of .jdc out of Git
   .jdc/trash/           deleted files, restorable from the Trash panel
   timeline/             one Markdown file per timeline entry; the app adds to it and never rewrites it
   .jdc/review/          an agent's changes that wait for your review, and your last decision
@@ -178,7 +178,7 @@ An agent can also edit the files directly. The app notices and records those cha
 - **Stale.** An item is stale when a pinned file changed or is gone. Read the item, correct it if needed, then press **Still right** (`jdc pin check`). Nobody types a status, so nobody can forget to.
 - **Pack.** Three modes: *build*, *fix* and *review*; the last two include the code of the tests. First comes the item, then pinned code, linked items, and code found by the item's words and API routes. A file that is too long becomes an outline of what it defines. What did not fit is listed.
 - **Secrets.** Files such as `.env` and private keys never go into a pack, and values that look like passwords, keys or tokens become `[removed]`. No filter knows every secret, so read a pack before you send it to anyone.
-- **Limits.** Imports and definitions are found with patterns (`server/code-rules.json`), not a compiler. They cover the common languages and can miss code that is loaded by a computed name. Files over 400 KB and what `.gitignore` names are left out. Token counts are estimates.
+- **Limits.** Imports and definitions are found with patterns (`server/code-rules.json`), not a compiler. They cover the common languages and can miss code that is loaded by a computed name. In C#, Java and Kotlin a file counts as using the files whose types it names, so calls of C# extension methods are missed. Files over 400 KB and what `.gitignore` names are left out. Token counts are estimates.
 
 ### Code scan
 

@@ -29,6 +29,9 @@ const CODE_EXT = new Set(RULES.codeExt);
 const SKIP = all(RULES.skip), TESTS = all(RULES.tests), NOT_TESTS = regex(RULES.notTests);
 const SECRET_NAMES = all(RULES.secretNames), SECRET_EXCEPT = regex(RULES.secretNamesExcept);
 const SECRET_VALUES = all(RULES.secretValues, "g"), SECRET_ASSIGN = all(RULES.secretAssign, "g"), SECRET_BARE = regex(RULES.secretBare, "g"), BARE_EXT = new Set(RULES.secretBareExt);
+const NOT_SECRET = regex(RULES.secretAssignExcept);
+/** Languages where a file uses another by naming its type, without an import line: extension -> { group, type, space, use }. */
+const BY_NAME = new Map(Object.entries(RULES.byName).flatMap(([exts, r]) => { const rule = { group: exts, type: regex(r.type), space: regex(r.space), use: r.use ? regex(r.use) : null }; return exts.split(" ").map((e) => [e, rule]); }));
 const SYMBOLS = byExt(RULES.symbols), IMPORTS = byExt(RULES.imports), ROUTES = all(RULES.routes, "g");
 const NOT_SYMBOLS = new Set(RULES.notSymbols), STOP_WORDS = new Set(RULES.stopWords);
 
@@ -58,7 +61,7 @@ const looksRandom = (v) => /[A-Z]/.test(v) && /[a-z]/.test(v) && (v.match(/[0-9]
 export function redact(rel, text) {
   let count = 0, inKey = false;
   const hide = () => { count++; return HIDDEN; };
-  const value = (whole, before, v, after) => (isReference(v) ? whole : before + hide() + after);
+  const value = (whole, before, v, after) => (isReference(v) || NOT_SECRET.test(before) ? whole : before + hide() + after);
   const bare = BARE_EXT.has(extOf(rel));
   const out = [];
   for (let line of text.split("\n")) {
@@ -132,10 +135,34 @@ function rustPaths(spec) {
   return [...out, part].map((p) => p.trim()).filter(Boolean).flatMap((p) => rustPaths(before + p));
 }
 
-/** Finds which files of the workspace a file imports. `files` lists every path. */
+/** The first namespace a file declares, or "". */
+const spaceOf = (rule, text) => { for (const line of linesOf(text)) { const m = rule.space.exec(line); if (m) return m[1]; } return ""; };
+
+/**
+ * Finds which files of the workspace a file imports. Takes every code file as { path, text }.
+ *
+ * C# names a namespace and not a file, and Java and Kotlin need no import inside
+ * a package. There, a file uses the files that declare the types it names, when
+ * it can see their namespace. This misses extension methods, which are called
+ * without naming their class, and counts a type that is only named in a text.
+ */
 export class ImportFinder {
-  constructor(files) {
+  constructor(code) {
+    const files = code.map((f) => f.path);
     this.files = new Set(files);
+    this.types = new Map(); // "<language> <type>" -> [{ path, space }]
+    this.everywhere = new Set(); // namespaces of "global using" lines
+    for (const f of code) {
+      const rule = BY_NAME.get(extOf(f.path));
+      if (!rule) continue;
+      const space = spaceOf(rule, f.text), own = new Set();
+      for (const line of linesOf(f.text)) {
+        const type = rule.type.exec(line)?.[1];
+        if (type) own.add(type);
+        if (/^[ \t]*global[ \t]/.test(line)) { const used = rule.use?.exec(line)?.[1]; if (used) this.everywhere.add(used); }
+      }
+      for (const type of own) { const key = `${rule.group} ${type}`; this.types.set(key, [...(this.types.get(key) ?? []), { path: f.path, space }]); }
+    }
     this.tails = new Map(); // last path part without extension, lower case -> paths
     this.folders = new Map(); // folder -> Go files in it
     for (const f of files) {
@@ -163,7 +190,26 @@ export class ImportFinder {
   importsOf(rel, text) {
     const found = new Set();
     eachMatch(IMPORTS.get(extOf(rel)), text, (m) => { for (const f of this.resolve(rel, m[1].trim())) if (f !== rel) found.add(f); });
+    const rule = BY_NAME.get(extOf(rel));
+    if (rule) for (const f of this.named(rule, text)) if (f !== rel) found.add(f);
     return [...found];
+  }
+
+  /** Files that declare a type this text names and can see, in the order of the names. */
+  named(rule, text) {
+    const own = spaceOf(rule, text), uses = new Set(this.everywhere), seen = new Set(), out = [];
+    if (rule.use) for (const line of linesOf(text)) { const used = rule.use.exec(line)?.[1]; if (used) uses.add(used); }
+    // C# also sees the namespaces around its own: Shop.Data sees Shop.
+    const sees = (space, name) => space === own || (rule.use !== null && (space === "" || own.startsWith(`${space}.`) || uses.has(space) || text.includes(`${space}.${name}`)));
+    for (const line of linesOf(text)) {
+      if (/^[ \t]*(\*|\/\*)/.test(line)) continue; // inside a comment
+      for (const [name] of line.replace(/\/\/.*/, "").matchAll(/[0-9A-Za-z_]+/g)) {
+        if (seen.has(name)) continue;
+        seen.add(name);
+        for (const t of this.types.get(`${rule.group} ${name}`) ?? []) if (sees(t.space, name)) out.push(t.path);
+      }
+    }
+    return out;
   }
 
   resolve(rel, spec) {

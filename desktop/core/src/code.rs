@@ -9,7 +9,7 @@ use regex::{Captures, Regex, RegexBuilder};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 struct Rules {
     code_ext: HashSet<String>,
@@ -20,13 +20,23 @@ struct Rules {
     secret_except: Regex,
     secret_values: Vec<Regex>,
     secret_assign: Vec<Regex>,
+    not_secret: Regex,
     secret_bare: Regex,
     bare_ext: HashSet<String>,
     symbols: HashMap<String, Vec<Regex>>,
     imports: HashMap<String, Vec<Regex>>,
+    by_name: HashMap<String, Arc<ByName>>,
     routes: Vec<Regex>,
     not_symbols: HashSet<String>,
     stop_words: HashSet<String>,
+}
+
+/// A language where a file uses another by naming its type, without an import line.
+struct ByName {
+    group: String,
+    type_: Regex,
+    space: Regex,
+    use_: Option<Regex>,
 }
 
 static RULES: LazyLock<Rules> = LazyLock::new(|| {
@@ -38,9 +48,15 @@ static RULES: LazyLock<Rules> = LazyLock::new(|| {
         let groups = rules[key].as_object().into_iter().flatten();
         groups.flat_map(|(exts, r)| exts.split(' ').map(|e| (e.to_string(), all(r))).collect::<Vec<_>>()).collect()
     };
+    let by_name = rules["byName"].as_object().into_iter().flatten().flat_map(|(exts, r)| {
+        let rule = Arc::new(ByName { group: exts.clone(), type_: one(&r["type"]), space: one(&r["space"]), use_: r.get("use").map(one) });
+        exts.split(' ').map(move |e| (e.to_string(), rule.clone())).collect::<Vec<_>>()
+    });
     Rules {
+        by_name: by_name.collect(),
         code_ext: words("codeExt"), skip: all(&rules["skip"]), tests: all(&rules["tests"]), not_tests: one(&rules["notTests"]),
         secret_names: all(&rules["secretNames"]), secret_except: one(&rules["secretNamesExcept"]), secret_values: all(&rules["secretValues"]), secret_assign: all(&rules["secretAssign"]),
+        not_secret: one(&rules["secretAssignExcept"]),
         secret_bare: one(&rules["secretBare"]), bare_ext: words("secretBareExt"), symbols: by_ext("symbols"), imports: by_ext("imports"), routes: all(&rules["routes"]),
         not_symbols: words("notSymbols"), stop_words: words("stopWords"),
     }
@@ -127,7 +143,7 @@ pub fn redact(rel: &str, text: &str) -> (String, usize) {
         for r in RULES.secret_assign.iter().chain(bare.then_some(&RULES.secret_bare)) {
             line = r
                 .replace_all(&line, |m: &Captures| {
-                    if is_reference(&m[2]) {
+                    if is_reference(&m[2]) || RULES.not_secret.is_match(&m[1]) {
                         return m[0].to_string();
                     }
                     count += 1;
@@ -260,13 +276,27 @@ fn rust_paths(spec: &str) -> Vec<String> {
     parts.iter().map(|p| p.trim()).filter(|p| !p.is_empty()).flat_map(|p| rust_paths(&format!("{before}{p}"))).collect()
 }
 
-/// Finds which files of the workspace a file imports.
+/// The first namespace a file declares, or "".
+fn space_of<'t>(rule: &ByName, text: &'t str) -> &'t str {
+    lines_of(text).find_map(|l| rule.space.captures(l)).map_or("", |m| m.get(1).map_or("", |g| g.as_str()))
+}
+
+fn first_group<'t>(rule: &Regex, line: &'t str) -> Option<&'t str> {
+    rule.captures(line)?.get(1).map(|g| g.as_str())
+}
+
+/// Finds which files of the workspace a file imports. C#, Java and Kotlin files
+/// use the files that declare the types they name (see `server/code.mjs`).
 pub struct ImportFinder<'a> {
     files: IndexSet<&'a str>,
     /// Last path part without extension, lower case, and the paths that have it.
     tails: HashMap<String, Vec<&'a str>>,
     /// Folders and the Go files in them.
     folders: IndexMap<&'a str, Vec<&'a str>>,
+    /// Language and type name, and the files that declare it with their namespace.
+    types: HashMap<(&'static str, String), Vec<(&'a str, String)>>,
+    /// Namespaces of "global using" lines.
+    everywhere: HashSet<String>,
 }
 
 fn stem_of(rel: &str) -> &str {
@@ -275,8 +305,23 @@ fn stem_of(rel: &str) -> &str {
 }
 
 impl<'a> ImportFinder<'a> {
-    pub fn new(files: impl Iterator<Item = &'a str>) -> Self {
-        let mut finder = ImportFinder { files: files.collect(), tails: HashMap::new(), folders: IndexMap::new() };
+    /// Takes every code file: path and text.
+    pub fn new<T: AsRef<str>>(code: &[(&'a str, T)]) -> Self {
+        let mut finder = ImportFinder { files: code.iter().map(|(p, _)| *p).collect(), tails: HashMap::new(), folders: IndexMap::new(), types: HashMap::new(), everywhere: HashSet::new() };
+        for (path, text) in code {
+            let Some(rule) = RULES.by_name.get(&ext_of(path)) else { continue };
+            let text = text.as_ref();
+            let (space, mut own) = (space_of(rule, text), IndexSet::new());
+            for line in lines_of(text) {
+                own.extend(first_group(&rule.type_, line));
+                if line.trim_start_matches([' ', '\t']).strip_prefix("global").is_some_and(|r| r.starts_with([' ', '\t'])) {
+                    finder.everywhere.extend(rule.use_.as_ref().and_then(|u| first_group(u, line)).map(String::from));
+                }
+            }
+            for name in own {
+                finder.types.entry((rule.group.as_str(), name.into())).or_default().push((path, space.into()));
+            }
+        }
         for f in &finder.files {
             finder.tails.entry(stem_of(f).to_lowercase()).or_default().push(f);
             if f.ends_with(".go") && !is_test(f) {
@@ -309,7 +354,34 @@ impl<'a> ImportFinder<'a> {
     pub fn imports_of(&self, rel: &str, text: &str) -> IndexSet<&'a str> {
         let mut found = IndexSet::new();
         each_match(RULES.imports.get(&ext_of(rel)), text, |m, _, _| found.extend(self.resolve(rel, m[1].trim()).into_iter().filter(|f| *f != rel)));
+        if let Some(rule) = RULES.by_name.get(&ext_of(rel)) {
+            found.extend(self.named(rule, text).into_iter().filter(|f| *f != rel));
+        }
         found
+    }
+
+    /// Files that declare a type this text names and can see, in the order of the names.
+    fn named(&self, rule: &'static ByName, text: &str) -> Vec<&'a str> {
+        static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new("[0-9A-Za-z_]+").unwrap());
+        let own = space_of(rule, text);
+        let uses: HashSet<&str> = lines_of(text).filter_map(|l| first_group(rule.use_.as_ref()?, l)).chain(self.everywhere.iter().map(String::as_str)).collect();
+        // C# also sees the namespaces around its own: Shop.Data sees Shop.
+        let sees = |space: &str, name: &str| {
+            let around = || space.is_empty() || own.strip_prefix(space).is_some_and(|r| r.starts_with('.')) || uses.contains(space) || text.contains(&format!("{space}.{name}"));
+            space == own || (rule.use_.is_some() && around())
+        };
+        let (mut seen, mut out) = (HashSet::new(), Vec::new());
+        for line in lines_of(text) {
+            let start = line.trim_start_matches([' ', '\t']);
+            if start.starts_with('*') || start.starts_with("/*") {
+                continue; // inside a comment
+            }
+            for name in NAME.find_iter(line.split("//").next().unwrap_or("")).map(|m| m.as_str()).filter(|n| seen.insert(*n)) {
+                let files = self.types.get(&(rule.group.as_str(), name.to_string())).into_iter().flatten();
+                out.extend(files.filter(|(_, space)| sees(space, name)).map(|(path, _)| *path));
+            }
+        }
+        out
     }
 
     fn near(&self, base: &str, spec: &str) -> Vec<&'a str> {
@@ -509,10 +581,19 @@ mod tests {
 
     #[test]
     fn follows_imports() {
-        let finder = ImportFinder::new(["core/src/lib.rs", "core/src/a.rs", "core/src/b/mod.rs", "core/src/bin/x.rs"].into_iter());
+        let finder = ImportFinder::new(&["core/src/lib.rs", "core/src/a.rs", "core/src/b/mod.rs", "core/src/bin/x.rs"].map(|p| (p, "")));
         let of = |rel: &str, text: &str| finder.imports_of(rel, text).into_iter().collect::<Vec<_>>();
         assert_eq!(of("core/src/lib.rs", "use crate::{a::Thing, b::{self, c}};"), ["core/src/a.rs", "core/src/b/mod.rs"]);
         assert_eq!(of("core/src/bin/x.rs", "use my_core::a::Thing;"), ["core/src/a.rs"]);
+    }
+
+    #[test]
+    fn follows_types_where_no_file_is_imported() {
+        let code = [("Core/User.cs", "namespace Shop.Core;\npublic record User(int Id);\n"), ("Core/Store.cs", "namespace Shop.Core;\nclass Store { User Find() => null; }\n"), ("Other/User.cs", "namespace Other;\nclass User {}\n"), ("App.cs", "using Shop.Core;\n// Store\nclass App { User u; }\n")];
+        let finder = ImportFinder::new(&code);
+        let of = |i: usize| finder.imports_of(code[i].0, code[i].1).into_iter().collect::<Vec<_>>();
+        assert_eq!(of(1), ["Core/User.cs"]);
+        assert_eq!(of(3), ["Core/User.cs"]);
     }
 
     #[test]
