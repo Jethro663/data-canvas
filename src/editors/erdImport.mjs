@@ -25,7 +25,7 @@
  *     the diagram shows; its name is not kept
  *   - everything left out is named in `messages`
  */
-import { layoutErd } from "./erdLayout.mjs";
+import { bottomOf, layoutErd } from "./erdLayout.mjs";
 
 // ---------------------------------------------------------------- reading text
 
@@ -497,7 +497,7 @@ export function mysqlToErd(sql, { existing = [], newId = randomId, keepSerial = 
   const relationships = tables.flatMap((t) => applyForeignKeys(t, all, ctx));
   if (ctx.checks) messages.push(`${ctx.checks} CHECK ${ctx.checks === 1 ? "rule was" : "rules were"} left out. ERDs have no place for them.`);
 
-  const top = existing.length ? Math.max(...existing.map((e) => (e.y ?? 0) + e.fields.length * 22 + 120)) : 0;
+  const top = bottomOf(existing);
   const left = existing.length ? Math.min(...existing.map((e) => e.x ?? 0)) : 0;
   const positions = layoutErd(tables, relationships);
   const entities = tables.map(({ id, name, description, fields, indexes }) => {

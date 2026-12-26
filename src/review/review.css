@@ -61,9 +61,7 @@
 .rv-dia .jn, .rv-dia .ent { position: absolute; }
 .rv-dia .jn { overflow: hidden; }
 .rv-dia .jn .open { display: none; }
-.rv-dia .ent .ehead { height: 28px; padding: 0 12px; line-height: 27px; font-size: 14px; white-space: nowrap; }
-.rv-dia .ent .frow { height: 22px; min-height: 0; padding: 0 10px 0 4px; font-size: 12.5px; white-space: nowrap; }
-.rv-dia .ent .efoot { padding: 3px 10px; font-size: 11px; line-height: 16px; }
+.rv-dia .ent .ehead { display: block; }
 
 /* What is under review stands out; the rest steps back. */
 .rv-dia [data-piece] { cursor: pointer; }
