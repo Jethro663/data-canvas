@@ -573,6 +573,11 @@
               "minLength": 1,
               "description": "The function, class or block this pin is about, such as loginUser or Account.login. Without it, the whole file."
             },
+            "box": {
+              "type": "string",
+              "minLength": 1,
+              "description": "In the pins of a board: the id of the shape this code belongs to. Without it, the board as a whole."
+            },
             "match": {
               "enum": ["text"],
               "description": "Set when part is a piece of the first line of the block and not a name."

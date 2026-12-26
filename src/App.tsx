@@ -14,7 +14,7 @@
  *     "jdc:colours" (dark until then).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api, connectEvents, holdWrites, initToken, onEvent, type Entry, type Problem, type ReviewInfo, type Status, type Tree } from './api'
+import { api, buildGoesOn, connectEvents, holdWrites, initToken, onEvent, type Build, type Entry, type Problem, type ReviewInfo, type Status, type Tree } from './api'
 import { Ctx, pendingAnchor, useApp, type AppCtx, type AskOptions, type Group, type Tab, type Toast } from './state'
 import { Icon, fileIcon, folderIcon } from './icons'
 import { WindowBar, WindowButtons } from './shell/WindowBar'
@@ -29,6 +29,7 @@ import { ErdEditor } from './editors/ErdEditor'
 import { FileEditor, HistoryView } from './editors/Other'
 import { CodePanel, StaleBanner } from './code/CodePanel'
 import { PackDialog } from './code/PackDialog'
+import { BuildDialog, type BuildAsk } from './code/BuildDialog'
 import { GraphView } from './editors/GraphView'
 import { TraceView } from './editors/TraceView'
 import { ReviewView } from './review/ReviewView'
@@ -116,6 +117,9 @@ export default function App() {
   const [importing, setImporting] = useState(false)
   const [movingOver, setMovingOver] = useState(false)
   const [packing, setPacking] = useState<string | null>(null)
+  /** "Build this": the box asked about, or 'now' to look at the build itself. */
+  const [building, setBuilding] = useState<BuildAsk | 'now' | null>(null)
+  const [build, setBuild] = useState<Build | null>(null)
   const [toasts, setToasts] = useState<Toast[]>([])
   const savers = useRef(new Map<string, () => Promise<boolean>>())
   /** The same as `dirty`, but right away and not one render later. */
@@ -250,6 +254,28 @@ export default function App() {
         else if (now && now.id !== proposalNow.current?.id) toast('An agent is preparing changes. They wait for you.', 'agent', open)
         setProposal(now)
       }, 200)
+    })
+    return () => { off(); if (timer) clearTimeout(timer) }
+  }, [toast])
+
+  // A build: follow it, and say when it ended without anything new in Review (that has its own message).
+  const buildNow = useRef(build)
+  const buildShown = useRef(false)
+  useEffect(() => { buildNow.current = build }, [build])
+  useEffect(() => { buildShown.current = building !== null }, [building])
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const off = onEvent((e) => {
+      if (!['build', 'hello', 'workspace'].includes(e.type) || timer) return
+      timer = setTimeout(async () => {
+        timer = null
+        const last = buildNow.current
+        const now = await api.build().catch(() => last)
+        setBuild(now)
+        if (!now?.result || !buildGoesOn(last) || buildShown.current || now.result.review) return
+        const how = { done: 'is built', failed: 'could not be built', stopped: 'was stopped' }[now.state as 'done']
+        toast(`"${now.label}" ${how}.`, now.state === 'failed' ? 'error' : 'agent', { label: 'Show', run: () => setBuilding('now') })
+      }, 150)
     })
     return () => { off(); if (timer) clearTimeout(timer) }
   }, [toast])
@@ -484,11 +510,12 @@ export default function App() {
   useEffect(() => onEvent(async (e) => {
     if (e.type === 'download') toast(e.ok ? `Saved ${e.path ?? 'to your Downloads folder'}` : 'The download failed.', e.ok ? 'info' : 'error')
     if (e.type !== 'close-request' && e.type !== 'open-request') return
-    if (e.type === 'close-request') { await commitField(); if (dirtyNow.current.size) api.window({ close: false }).catch(() => {}) }
+    if (e.type === 'close-request') { await commitField(); if (dirtyNow.current.size || buildGoesOn(buildNow.current)) api.window({ close: false }).catch(() => {}) }
     if (windowAsking.current) return // the question is already on screen
     windowAsking.current = true
     try {
       if (e.type === 'close-request') {
+        if (buildGoesOn(buildNow.current) && !(await ask({ title: 'Stop the build and close?', message: `${buildNow.current!.agent} is still building "${buildNow.current!.label}". Closing the app stops it. The files it wrote stay.`, ok: 'Stop and close', danger: true }))) return
         if (await askSave('Close Data Canvas?', 'Save and close')) await api.window({ close: true })
       } else if (e.path && (dirtyNow.current.size ? await askSave(`Open ${e.path}?`, 'Save and open') : await ask({ title: 'Open this folder?', message: e.path, ok: 'Open' }))) {
         await openFolder(e.path, {}, true)
@@ -532,7 +559,7 @@ export default function App() {
   if (bootError) return <div className="welcome"><h1>J-D-C</h1><p className="sev-error">Cannot reach the local J-D-C service: {bootError}</p><p>Start it with <code>start.sh</code> (Linux/macOS) or <code>start.bat</code> (Windows) and reload this page.</p></div>
   if (!status) return <div className="app"><WindowBar><span className="center" /><WindowButtons /></WindowBar><div className="welcome"><p className="muted">Starting…</p></div></div>
 
-  const ctx: AppCtx = { status, tree, entries, byId, groups, focused, dirty, theme, openPath, closeTab, setDirty, registerSaver, toast, ask, refresh, runCommand: (id) => commands.find((c) => c.id === id)?.run(), newItem, makePack: setPacking, scan }
+  const ctx: AppCtx = { status, tree, entries, byId, groups, focused, dirty, theme, openPath, closeTab, setDirty, registerSaver, toast, ask, refresh, runCommand: (id) => commands.find((c) => c.id === id)?.run(), newItem, makePack: setPacking, buildBox: (what) => setBuilding(buildGoesOn(build) ? 'now' : what), openReview, showCode: () => setPanel('code'), scan }
   const ws = status.workspace
   const errorCount = problems.filter((p) => p.severity === 'error').length
   // A stale item whose differences the scan lists is one thing to look at, not two.
@@ -737,6 +764,7 @@ export default function App() {
             {ws && !ws.watching && <span className="item" title={ws.watchError ?? ''}>Polling for file changes</span>}
           </div>
           <div className="end">
+            {ws && build && build.folder === ws.root && <button className={`item${buildGoesOn(build) ? ' live' : ''}`} title="Show the build" onClick={() => setBuilding('now')}><Icon name="build" />{buildGoesOn(build) ? `Building ${build.label}` : build.state === 'done' ? `Built ${build.label}` : build.state === 'failed' ? 'Build failed' : 'Build stopped'}</button>}
             {dirty.size > 0 && <button className="item live" title="Save all" onClick={saveAll}><Icon name="save" />{dirty.size} unsaved</button>}
             {activeEntry && <span className="item type">{activeEntry.type === 'doc' ? 'Markdown' : activeEntry.type === 'board' ? 'Board' : activeEntry.type === 'erd' ? 'ERD' : activeEntry.type === 'timeline' ? 'Timeline entry' : 'File'}{activeEntry.status ? ` · ${activeEntry.status}` : ''}</span>}
             {activeEntry && <span className="item mono rev" title="Revision (content hash) used to detect conflicting changes">rev {activeEntry.rev?.slice(0, 7)}</span>}
@@ -751,6 +779,7 @@ export default function App() {
       {importing && ws && <ImportSqlDialog titled onImport={importErd} onClose={() => setImporting(false)} />}
       {movingOver && ws && <MoveOverDialog save={async () => { await saveAll(); return !dirtyNow.current.size }} onClose={() => setMovingOver(false)} />}
       {packing && ws && <PackDialog path={packing} onClose={() => setPacking(null)} />}
+      {building && ws && <BuildDialog ask={building === 'now' ? null : building} build={build} onStarted={(b) => { setBuild(b); setBuilding('now') }} onClose={() => setBuilding(null)} />}
       {picker && <FolderPicker start={ws?.root} onClose={() => setPicker(false)} onOpen={openFolder} />}
       {/* Last, because the other dialogs ask questions too. */}
       {asking && <AskDialog opts={asking.opts} onDone={(v) => { asking.resolve(v); setAsking(null) }} />}

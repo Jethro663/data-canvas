@@ -29,7 +29,7 @@ import {
   useNodesState, useEdgesState, useReactFlow, type Node, type Edge, type NodeProps, type EdgeProps, type Connection, type NodeChangeset, type EdgeChangeset,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { api } from '../api'
+import { api, type PinnedCode } from '../api'
 import { useApp, type Tab } from '../state'
 import { useItem } from '../useItem'
 import { CannotEdit, ConflictBanner, DeletedBanner } from './Conflict'
@@ -61,6 +61,8 @@ export const KINDS: { kind: string; label: string; w: number; h: number }[] = [
 ]
 const SIZE = Object.fromEntries(KINDS.map((k) => [k.kind, k]))
 const CONTAINERS = new Set(['group', 'boundary'])
+/** Words on the board, not things to build. */
+const NOT_BUILT = new Set(['note', 'text'])
 const COLORS = ['', '#3794ff', '#89d185', '#cca700', '#f14c4c', '#b180d7', '#4ec9b0', '#ce9178']
 const COLOR_NAMES: Record<string, string> = { '': 'Default', '#3794ff': 'Blue', '#89d185': 'Green', '#cca700': 'Yellow', '#f14c4c': 'Red', '#b180d7': 'Purple', '#4ec9b0': 'Teal', '#ce9178': 'Orange' }
 const sides = [['t', Position.Top], ['r', Position.Right], ['b', Position.Bottom], ['l', Position.Left]] as const
@@ -503,6 +505,11 @@ function BoardInner({ tab, active }: { tab: Tab; active: boolean }) {
     } catch (e) { app.toast(`Export failed: ${(e as Error).message}`, 'error') }
   }
 
+  /** The agent reads the saved file, so the drawing is saved first. */
+  const buildThis = async (n: BNode) => {
+    if (await saver.now()) app.buildBox({ board: tab.path, box: n.id, label: n.label || (n.ref && app.byId.get(n.ref)?.title) || n.kind })
+  }
+
   const menuFor = (spot: Spot, items: Shared): MenuItem[] => {
     const at = rf.screenToFlowPosition(spot.screen)
     const addShape: MenuItem = { label: 'Add shape', icon: 'plus', disabled: readOnly, items: KINDS.map((k) => ({ label: k.label, icon: k.kind, run: () => addNode(k.kind, at) })) }
@@ -523,6 +530,7 @@ function BoardInner({ tab, active }: { tab: Tab; active: boolean }) {
       return [
         ...(ref ? [{ label: 'Open linked item', icon: 'doc', run: () => ctx.openRef(ref) }, 'sep'] as MenuItem[] : []),
         ...(one && holds ? [addShape, 'sep'] as MenuItem[] : []),
+        ...(one && !holds && !NOT_BUILT.has(one.data.raw.kind) ? [{ label: 'Build this…', icon: 'build', disabled: readOnly, run: () => void buildThis(one.data.raw) }, 'sep'] as MenuItem[] : []),
         ...(one ? [items.rename] : []),
         items.cut, items.copy, ...(one && holds ? [items.paste(spot.screen)] : []), items.duplicate,
         'sep',
@@ -581,7 +589,18 @@ function BoardInner({ tab, active }: { tab: Tab; active: boolean }) {
   }, [])
   const nodeTypes = useMemo(() => ({ jnode: BoardNode }), [])
   const edgeTypes = useMemo(() => ({ way: BoardLine }), [])
-  const ctx = useMemo(() => ({ updateNode, setEditing, openRef: (id: string) => { const t = app.byId.get(id); if (t) app.openPath(t.path); else app.toast(`Linked item ${id} not found.`, 'error') }, titleOf: (id: string) => app.byId.get(id)?.title }), [updateNode, setEditing, app])
+  // Which boxes have code of their own.
+  const [pinned, setPinned] = useState<Map<string, PinnedCode[]>>(new Map())
+  useEffect(() => {
+    let current = true
+    api.pins(tab.path).then((p) => {
+      const of = new Map<string, PinnedCode[]>()
+      for (const f of p.files) if (f.box) of.set(f.box, [...(of.get(f.box) ?? []), f])
+      if (current) setPinned(of)
+    }).catch(() => {})
+    return () => { current = false }
+  }, [tab.path, app.tree])
+  const ctx = useMemo(() => ({ codeOf: (id: string) => pinned.get(id), showCode: app.showCode, updateNode, setEditing, openRef: (id: string) => { const t = app.byId.get(id); if (t) app.openPath(t.path); else app.toast(`Linked item ${id} not found.`, 'error') }, titleOf: (id: string) => app.byId.get(id)?.title }), [updateNode, setEditing, app, pinned])
 
   if (error && !item) return <div className="empty">Could not open {tab.path}: {error}</div>
   if (!item) return <div className="empty">Loading…</div>
@@ -679,11 +698,12 @@ function BoardInner({ tab, active }: { tab: Tab; active: boolean }) {
 }
 
 // ---------------------------------------------------------------- node rendering
-const BoardCtx = createContext<{ updateNode: (id: string, p: Partial<BNode>) => void; setEditing: (id: string, e: boolean) => void; openRef: (id: string) => void; titleOf: (id: string) => string | undefined }>(null as never)
+const BoardCtx = createContext<{ codeOf: (id: string) => PinnedCode[] | undefined; showCode: () => void; updateNode: (id: string, p: Partial<BNode>) => void; setEditing: (id: string, e: boolean) => void; openRef: (id: string) => void; titleOf: (id: string) => string | undefined }>(null as never)
 
 const BoardNode = memo(function BoardNode({ id, data, selected }: NodeProps<RFNode>) {
   const ctx = useContext(BoardCtx)
   const n = data.raw
+  const code = ctx.codeOf(id), stale = code?.some((f) => f.state !== 'ok')
   const [draft, setDraft] = useState(n.label ?? '')
   useEffect(() => setDraft(n.label ?? ''), [n.label, data.editing])
   const plain = ['note', 'text', 'group', 'boundary', 'doc'].includes(n.kind)
@@ -701,6 +721,7 @@ const BoardNode = memo(function BoardNode({ id, data, selected }: NodeProps<RFNo
         {n.text && <div className="txt">{n.text}</div>}
         {n.ref && <button className="open nodrag" onClick={() => ctx.openRef(n.ref!)}>Open {ctx.titleOf(n.ref) ? `“${ctx.titleOf(n.ref)}”` : n.ref} →</button>}
       </div>
+      {code && <button className={`code-badge nodrag${stale ? ' stale' : ''}`} title={`Its code${stale ? ', changed since it was last checked' : ''}:\n${code.map((f) => f.path).join('\n')}`} aria-label={`Show the ${code.length} pinned code file${code.length > 1 ? 's' : ''} of ${n.label || 'this box'}`} onClick={ctx.showCode}><Icon name="code" />{code.length}</button>}
       {sides.map(([sid, pos]) => <Handle key={sid} id={sid} type="source" position={pos} />)}
     </>
   )

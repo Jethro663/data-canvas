@@ -300,7 +300,7 @@ fn tools() -> Vec<Value> {
         })),
         tool("unlink_items", "Remove a link", false, "Remove a link between two items.", &["link"], json!({ "link": words("Id of the link, from the links in read_item.") })),
         tool("pin_code", "Pin code to an item", false, "Say which code belongs to an item, or that a stale item still fits its code. Pin the few files that explain it best.", &["item"], json!({
-            "item": item(), "add": texts("Code to pin: the path of a file, or one function, class or block of it as \"src/auth.ts @ loginUser\", \"src/auth.ts @ Account.login\" or a piece of its first line. Prefer the part when the item is about only that part of a larger file."),
+            "item": item(), "box": words("For a board: the id of the shape the code belongs to. Leave it out for the board as a whole."), "add": texts("Code to pin: the path of a file, or one function, class or block of it as \"src/auth.ts @ loginUser\", \"src/auth.ts @ Account.login\" or a piece of its first line. Prefer the part when the item is about only that part of a larger file."),
             "remove": texts("Pinned code to take off, written the same way."),
             "move": { "type": "object", "properties": { "from": words("The pinned code as it is written now."), "to": words("Where it is now.") }, "required": ["from", "to"], "description": "For a pin with the state lost, such as after a rename: say where its code went. Also narrows a pinned file to a part of it." },
             "still_fits": { "type": "boolean", "description": "true: you read the item and it is right for the code as it is now. Clears the stale mark. Never confirm it unread." },
@@ -395,7 +395,7 @@ fn call_tool(name: &str, args: &Value, client: &Value, gone: &dyn Fn() -> bool) 
         "link_items" => app.post("/api/links", args).map(held),
         "unlink_items" => app.call("DELETE", &format!("/api/links/{}", encode(text(args, "link"))), None).map(held),
         "pin_code" => {
-            let mut body = json!({ "item": args["item"], "add": list(args, "add"), "remove": list(args, "remove") });
+            let mut body = json!({ "item": args["item"], "box": args["box"], "add": list(args, "add"), "remove": list(args, "remove") });
             if args["move"].is_object() {
                 body["move"] = args["move"].clone();
             }

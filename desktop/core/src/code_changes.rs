@@ -85,7 +85,7 @@ fn git(root: &Path, args: &[&str], input: Vec<u8>) -> Option<Vec<u8>> {
 
 /// Is this folder, or one around it, a Git project? Checked first, because on a
 /// Mac without developer tools running `git` opens a window that offers them.
-fn in_git(root: &Path) -> bool {
+pub fn in_git(root: &Path) -> bool {
     root.ancestors().any(|dir| dir.join(".git").exists())
 }
 
@@ -188,6 +188,13 @@ fn shown(rel: &str, bytes: Vec<u8>) -> std::result::Result<String, &'static str>
         return Err("large");
     }
     String::from_utf8(bytes).map_err(|_| "binary")
+}
+
+/// Code files with their revisions, and without those that Git ignores, such as what a build makes.
+pub fn code_revisions(ws: &Workspace) -> BTreeMap<String, String> {
+    let files: Vec<&str> = ws.files().filter(|rel| is_code_side(rel)).collect();
+    let skip = if in_git(ws.root()) { ignored(ws.root(), &files) } else { BTreeSet::new() };
+    files.into_iter().filter(|rel| !skip.contains(*rel)).filter_map(|rel| Some((rel.to_string(), ws.rev(rel)?.to_string()))).collect()
 }
 
 impl Cache {

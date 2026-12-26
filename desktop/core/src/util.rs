@@ -39,7 +39,7 @@ pub fn http_status(code: &str) -> u16 {
     match code {
         "PERMISSION_DENIED" | "ACCESS_DISABLED" => 403,
         "NOT_FOUND" => 404,
-        "REVISION_CONFLICT" | "ALREADY_EXISTS" | "BROKEN_REFERENCE" => 409,
+        "REVISION_CONFLICT" | "ALREADY_EXISTS" | "BROKEN_REFERENCE" | "NOT_NOW" => 409,
         "WORKSPACE_NOT_OPEN" => 412,
         "INVALID_FILE" | "UNSUPPORTED_VERSION" => 422,
         "IO_ERROR" => 500,

@@ -89,10 +89,34 @@ impl Review {
     /// Call this for each request of an agent, before its answer. Agents look at the
     /// canvas first and change code after that, so the first look is the start.
     pub fn heard_agent(&mut self, live: &Workspace) {
-        if self.draft.is_none() && self.heard.is_none_or(|at| at.elapsed() > PAUSE) {
-            self.start = Start::now(live, &mut self.cache);
+        if self.heard.is_none_or(|at| at.elapsed() > PAUSE) {
+            self.begin(live);
         }
         self.heard = Some(Instant::now());
+    }
+
+    /// An agent starts now: what is in the code already is not its work. While
+    /// changes are held, the start stays where it was, because they are one proposal.
+    pub fn begin(&mut self, live: &Workspace) {
+        if self.draft.is_none() {
+            self.start = Start::now(live, &mut self.cache);
+            self.heard = Some(Instant::now());
+        }
+    }
+
+    /// "working", "ready" or "sent_back", None while nothing is held.
+    pub fn status(&self) -> Option<&str> {
+        some_text(&self.state, "status")
+    }
+
+    /// What the person wrote when they sent the proposal back: the note, and what they did not want.
+    pub fn sent_back_note(&self) -> Option<String> {
+        if self.status() != Some("sent_back") {
+            return None;
+        }
+        let rows = list(&self.decision, "rejected").iter().map(|r| format!("- {}{}", text(r, "label"), some_text(r, "note").map_or(String::new(), |n| format!(": {n}"))));
+        let lines: Vec<String> = some_text(&self.decision, "note").map(String::from).into_iter().chain(rows).collect();
+        Some(lines.join("\n")).filter(|t| !t.is_empty())
     }
 
     /// The workspace an agent's request works on.

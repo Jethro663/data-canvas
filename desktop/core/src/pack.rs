@@ -16,6 +16,9 @@
 //! Nothing from a file that holds secrets gets in, and values that look like
 //! secrets are replaced (see `code.rs`).
 //!
+//! For "Build this" (`build.rs`) a pack is about one box of a board: then the pins of
+//! that box count as pinned, and code is searched by the words of the box only.
+//!
 //! Modes change the task text, and whether test code comes along:
 //!   build   make what the item describes; tests are listed by name
 //!   fix     find and repair a fault; tests are included
@@ -126,7 +129,7 @@ struct Search {
     routes: Vec<String>,
 }
 
-fn search_for(ws: &Workspace, item: &Entry, linked: &[&Entry]) -> Search {
+fn search_for(ws: &Workspace, item: &Entry, linked: &[&Entry], shape: Option<&Value>) -> Search {
     static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`([^`\n]{2,60})`").unwrap());
     static ROUTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m)(?:^|[ `"'(])(/[0-9A-Za-z_-]+(?:/[0-9A-Za-z_-]+)*)"#).unwrap());
     let mut words: IndexMap<String, usize> = IndexMap::new();
@@ -137,16 +140,21 @@ fn search_for(ws: &Workspace, item: &Entry, linked: &[&Entry]) -> Search {
             *best = weight.max(*best);
         }
     };
-    add(&item.title, 3);
-    for t in &item.tags {
-        add(&plain(t), 2);
+    if let Some(shape) = shape {
+        add(text(shape, "label"), 3);
+        add(text(shape, "text"), 2);
+    } else {
+        add(&item.title, 3);
+        for t in &item.tags {
+            add(&plain(t), 2);
+        }
     }
     for (i, e) in std::iter::once(&item).chain(linked).enumerate() {
         let data = e.data().unwrap_or_default();
         for en in list(&data, "entities") {
             add(text(en, "name"), 2);
         }
-        if i == 0 {
+        if i == 0 && shape.is_none() {
             for n in list(&data, "nodes").iter().filter(|n| text(n, "kind") != "note") {
                 add(text(n, "label"), 1);
             }
@@ -339,10 +347,11 @@ impl Pack<'_> {
     }
 }
 
-pub fn build(ws: &Workspace, given: &str, budget: Option<&str>, mode: &str) -> Result<Value> {
+pub fn build(ws: &Workspace, given: &str, budget: Option<&str>, mode: &str, shape: Option<&Value>) -> Result<Value> {
     let Some((_, task)) = TASKS.iter().find(|(m, _)| *m == mode) else {
         return Err(err("INVALID_INPUT", format!("mode must be {} (got \"{mode}\").", TASKS.map(|(m, _)| m).join(", "))));
     };
+    let task = if shape.is_some() { "Build the box named above, and only that box. The rest of this board is here so that your part fits in. Read the pinned code before you add anything, and use what already exists." } else { task };
     let budget = parse_budget(budget)?;
     let item = ws.find_item(given)?;
     if !is_item(item.kind_of_file) {
@@ -363,6 +372,11 @@ pub fn build(ws: &Workspace, given: &str, budget: Option<&str>, mode: &str) -> R
 
     let mut pins = pins_of(ws, &own);
     pins.sort_by_key(|p| p.part.is_some()); // a file that is pinned whole needs no parts
+    if let Some(shape) = shape {
+        let (own, other): (Vec<Pin>, Vec<Pin>) = pins.into_iter().partition(|p| p.box_id.as_deref().is_none_or(|b| b == text(shape, "id")));
+        pack.left_out.extend(other.iter().map(|p| (label(&p.path, p.part.as_deref()), "pinned to another box of this board")));
+        pins = own;
+    }
     for p in &pins {
         let Some(place) = p.place() else {
             pack.left_out.push((label(&p.path, p.part.as_deref()), "pinned, but the file does not exist"));
@@ -438,7 +452,7 @@ pub fn build(ws: &Workspace, given: &str, budget: Option<&str>, mode: &str) -> R
     // Of a file with a pinned part the rest was left out on purpose.
     // Settings and data files match words by accident; only pins bring those in.
     let pool: Vec<(&str, &str)> = files.iter().copied().filter(|(p, _)| !is_test(p) && !pack.done.contains(*p) && !pinned(p) && !matches!(ext_name(p).to_lowercase().as_str(), ".json" | ".yaml" | ".yml" | ".toml" | ".html")).collect();
-    for (rel, why) in matching_code(&pool, &search_for(ws, item, &linked_entries), &near) {
+    for (rel, why) in matching_code(&pool, &search_for(ws, item, &linked_entries, shape), &near) {
         pack.code("Matching code", rel, &why, room / 4);
     }
     for (k, why) in &mentioned {

@@ -15,6 +15,7 @@
 import { createContext, useContext } from 'react'
 import type { Entry, Status, Tree } from './api'
 import type { CodeScan } from './scan/useScan'
+import type { BuildAsk } from './code/BuildDialog'
 
 export interface Tab { uid: string; key: string; path: string; view: 'item' | 'history' | 'graph' | 'trace' | 'review' | 'timeline' | 'library' | 'scan' | 'welcome' | 'agents-guide'; deleted?: boolean }
 export interface Group { id: string; tabs: Tab[]; active: string | null }
@@ -44,6 +45,11 @@ export interface AppCtx {
   scan: CodeScan
   /** Open the dialog that makes a pack of this item. */
   makePack: (path: string) => void
+  /** Open the dialog that lets an agent build one box of a board. */
+  buildBox: (ask: BuildAsk) => void
+  openReview: () => void
+  /** Open the panel with the pinned code. */
+  showCode: () => void
   newItem: (type: 'doc' | 'board' | 'erd', dir?: string, opts?: { kind?: string; title?: string; content?: string }) => Promise<void>
 }
 

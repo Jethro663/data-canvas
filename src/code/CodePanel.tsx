@@ -47,7 +47,7 @@ export function CodePanel() {
   // What was typed belongs to one item.
   const find = typed.path === shown ? typed.text : ''
   const setFind = (text: string) => setTyped({ path: shown ?? '', text })
-  const change = (body: { add?: string[]; remove?: string[]; check?: true | string[]; move?: { from: string; to: string } }) =>
+  const change = (body: { box?: string; add?: string[]; remove?: string[]; check?: true | string[]; move?: { from: string; to: string } }) =>
     api.changePins({ item: shown!, ...body }).then((pins) => { setFound((f) => (f?.path === shown ? { ...f, pins } : f)); setFind(''); setNarrowing('') }).catch((e) => app.toast((e as Error).message, 'error'))
 
   if (!shown) return <StaleList />
@@ -71,16 +71,16 @@ export function CodePanel() {
           <div className="section-head">Pinned code ({files.length})</div>
           {now && !files.length && <div className="empty">Pin the files that build this item, or only the functions. When one of them changes, the item is marked, so its text does not go out of date unseen.</div>}
           {files.map((f) => {
-            const place = placeOf(f), choosing = f.state === 'lost' || narrowing === place
+            const place = placeOf(f), key = `${place} ${f.box ?? ''}`, choosing = f.state === 'lost' || narrowing === key
             return (
-              <div key={place}>
-                <div className={`tree-row${f.part ? ' two' : ''}`} title={`${place}\n${STATES[f.state].about}${f.now ? `\nNow: ${placeOf({ path: f.now, part: f.partNow ?? f.part })}` : ''}`} onClick={() => open(f)}>
+              <div key={key}>
+                <div className={`tree-row${f.part || f.box ? ' two' : ''}`} title={`${place}\n${f.box ? `Of the box "${f.boxLabel ?? 'deleted'}"\n` : ''}${STATES[f.state].about}${f.now ? `\nNow: ${placeOf({ path: f.now, part: f.partNow ?? f.part })}` : ''}`} onClick={() => open(f)}>
                   <PinName pin={f} />
                   <span className={`chip${f.state === 'ok' ? '' : ' stale'}`}>{STATES[f.state].label}</span>
-                  {!f.part && f.state !== 'missing' && <button className={`icon-btn${choosing ? ' on' : ''}`} title="Pin only a part of this file" aria-label={`Pin only a part of ${f.path}`} aria-expanded={choosing} onClick={(e) => { e.stopPropagation(); setNarrowing(choosing ? '' : place) }}><Icon name="codeBlock" /></button>}
-                  <button className="icon-btn" title="Remove this pin" aria-label={`Remove the pin of ${place}`} onClick={(e) => { e.stopPropagation(); change({ remove: [place] }) }}><Icon name="close" /></button>
+                  {!f.part && f.state !== 'missing' && <button className={`icon-btn${choosing ? ' on' : ''}`} title="Pin only a part of this file" aria-label={`Pin only a part of ${f.path}`} aria-expanded={choosing} onClick={(e) => { e.stopPropagation(); setNarrowing(choosing ? '' : key) }}><Icon name="codeBlock" /></button>}
+                  <button className="icon-btn" title="Remove this pin" aria-label={`Remove the pin of ${place}`} onClick={(e) => { e.stopPropagation(); change({ box: f.box, remove: [place] }) }}><Icon name="close" /></button>
                 </div>
-                {choosing && <PartPicker pin={f} path={f.now ?? f.path} onPick={(part) => change({ move: { from: place, to: `${f.now ?? f.path} @ ${part}` } })} />}
+                {choosing && <PartPicker pin={f} path={f.now ?? f.path} onPick={(part) => change({ box: f.box, move: { from: place, to: `${f.now ?? f.path} @ ${part}` } })} />}
               </div>
             )
           })}
@@ -96,12 +96,13 @@ export function CodePanel() {
   )
 }
 
-/** A pinned file, or a pinned part with its file below it. */
+/** A pinned file or part. Below it: the file of a part, and the box that the pin is for. */
 function PinName({ pin }: { pin: PinnedCode }) {
   const path = pin.now ?? pin.path
-  if (!pin.part) return <FileName path={path} />
-  const ic = fileIcon(path, 'file')
-  return <><span className="ficon" style={{ color: ic.color }}><Icon name={ic.name} /></span><span className="name">{pin.partNow ?? pin.part}<small className="muted">{path.split('/').pop()}{pin.lines && `, lines ${pin.lines[0]} to ${pin.lines[1]}`}</small></span></>
+  if (!pin.part && !pin.box) return <FileName path={path} />
+  const ic = fileIcon(path, 'file'), file = path.split('/').pop()
+  const about = [pin.part && file, pin.lines && `lines ${pin.lines[0]} to ${pin.lines[1]}`, pin.box && (pin.boxLabel === undefined ? 'its box was deleted' : `for ${pin.boxLabel || 'a box without a name'}`)].filter(Boolean).join(', ')
+  return <><span className="ficon" style={{ color: ic.color }}><Icon name={ic.name} /></span><span className="name">{pin.partNow ?? pin.part ?? file}<small className="muted">{about}</small></span></>
 }
 
 /**

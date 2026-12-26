@@ -80,7 +80,7 @@ class Service {
     // The sample's files go in the top folder, as in projects from before jdc/: those must keep working. The new layout is in layout.test.mjs.
     fs.cpSync(path.join(REPO, "examples/sample-design/jdc"), this.ws, { recursive: true, filter: (p) => !/[\\/]\.jdc$|AGENTS\.md$/.test(p) });
     for (const [rel, body] of Object.entries(EXTRA)) { const f = path.join(this.ws, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body); }
-    this.env = { ...process.env, CLAUDECODE: "", JDC_RUNTIME_DIR: path.join(this.dir, "run"), JDC_STATE_DIR: path.join(this.dir, "state") };
+    this.env = { ...process.env, CLAUDECODE: "", JDC_RUNTIME_DIR: path.join(this.dir, "run"), JDC_STATE_DIR: path.join(this.dir, "state"), JDC_CLAUDE: path.join(this.dir, "none"), JDC_CODEX: path.join(this.dir, "none") };
     this.child = spawn(SERVICE, [this.ws, "--no-open", "--port", "5310"], { env: this.env, stdio: ["ignore", "pipe", "inherit"] });
     this.ready = new Promise((resolve, reject) => { let out = ""; this.child.stdout.on("data", (d) => { out += d; if (out.includes("Press Ctrl+C")) resolve(); }); this.child.on("exit", () => reject(new Error(`The service stopped: ${out}`))); });
   }
@@ -467,6 +467,17 @@ try {
   await pin({ item: "doc-list", move: { from: `${inPart} @ ${first.slice(0, 9)}`, to: inPart } });
   await send({ route: "/api/pack?item=doc-list" });
   await pin({ item: "doc-list", remove: [inPart, `${inPart} @ ${first.match(/^class (\w+)/)[1]}`] });
+
+  // Pins on one box, and "Build this" (tests/build.test.mjs starts builds).
+  for (const body of [{ item: "board-odd", box: "r", add: ["Makefile"] }, { item: "board-odd", add: ["Makefile"] }, { item: "board-odd", box: "nope", add: ["Makefile"] }, { item: "doc-list", box: "r", add: ["Makefile"] }, { item: "board-odd", box: "r", remove: ["Makefile"] }]) await pin(body);
+  for (const as of ["ui", "agent"]) {
+    await send({ as, route: "/api/build" });
+    await send({ as, method: "POST", route: "/api/build/plan", body: { board: "board-odd", box: "r" } }, (r) => { if (r.value.agents) { r.value.tokens = typeof r.value.tokens; r.value.prompt = typeof r.value.prompt; r.value.plan = typeof r.value.plan; } return r; });
+    await post("/api/build/plan", { board: "board-odd", box: "nope" }, { as });
+    await post("/api/build/plan", { board: "doc-list", box: "r" }, { as });
+    await post("/api/build/start", { plan: "nope", agent: "claude" }, { as });
+    await post("/api/build/stop", {}, { as });
+  }
 
   // A new workspace, with the AGENTS.md the service writes.
   s.saved.fresh = path.join(s.dir, "Fresh one");

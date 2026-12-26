@@ -315,6 +315,29 @@ button, .tree-row, .tab, .palette li, .input, .btn, .chip { transition: backgrou
 .pack .line .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .pack .line small { display: block; }
 .pack .chip { background: var(--bg); }
+.build dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 12px 0; }
+.build dt { color: var(--muted); }
+.build dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.build dd.mono { font-size: 12px; line-height: 1.6; }
+.build .notice { display: flex; gap: 9px; align-items: flex-start; padding: 9px 12px; margin: 10px 0; border-radius: 6px; background: color-mix(in srgb, var(--warn) 13%, var(--bg)); }
+.build .notice > svg { color: var(--warn); flex-shrink: 0; margin-top: 1px; }
+.build .notice span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.build .notice .btn { flex-shrink: 0; }
+.build label.tick { display: flex; gap: 8px; align-items: flex-start; color: var(--text); }
+.build .row .btn { display: inline-flex; align-items: center; gap: 6px; }
+.build p { margin-top: 8px; }
+.build textarea { resize: vertical; }
+.build details { margin-top: 12px; }
+.build summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.build .said { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 22vh; overflow: auto; }
+.build .made { overflow-wrap: anywhere; }
+.build .line.link { border: 0; background: none; color: var(--accent); cursor: pointer; text-align: left; padding: 3px 0; overflow-wrap: anywhere; }
+.build .line.link:hover { text-decoration: underline; }
+.build .steps { padding: 10px 14px; font-size: 13px; }
+.build .step { display: flex; gap: 8px; padding: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.build .step > svg { flex-shrink: 0; margin-top: 3px; color: var(--muted); }
+.build .step.do { color: var(--muted); }
+.build .step.no, .build .step.no > svg, .build .step.error > svg { color: var(--warn); }
 .dialog .row { display: flex; gap: 8px; margin-top: 18px; justify-content: flex-end; flex-wrap: wrap; }
 .dialog label { display: block; margin: 10px 0 4px; color: var(--muted); font-size: 13px; }
 .folder-list { height: 260px; overflow: auto; margin-top: 10px; background: var(--soft); border-radius: 6px; padding: 6px; }
@@ -456,6 +479,10 @@ button, .tree-row, .tab, .palette li, .input, .btn, .chip { transition: backgrou
 .jn .kind svg { width: 14px; height: 14px; color: color-mix(in srgb, var(--kc) 85%, var(--node-text)); }
 .jn .lbl { font-weight: 600; white-space: pre-wrap; word-break: break-word; line-height: 1.25; }
 .jn .txt { font-size: 11.5px; opacity: .9; white-space: pre-wrap; margin-top: 2px; }
+.code-badge { position: absolute; right: 6px; bottom: -9px; z-index: 1; display: flex; align-items: center; gap: 3px; padding: 0 7px; height: 18px; border: 1px solid var(--border); border-radius: 99px; background: var(--widget); color: var(--muted); font-size: 11px; font-weight: 600; cursor: pointer; }
+.code-badge svg { width: 13px; height: 13px; }
+.code-badge:hover { color: var(--text-strong); }
+.code-badge.stale { color: var(--warn); border-color: var(--warn); }
 .jn textarea { width: 100%; background: transparent; border: 0; color: inherit; text-align: inherit; resize: none; outline: none; font: inherit; font-weight: 600; }
 .jn.k-client { --kc: var(--k-client); }
 .jn.k-service { --kc: var(--k-service); }
