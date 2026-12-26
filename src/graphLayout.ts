@@ -7,12 +7,21 @@
  * same picture) because items start on a circle in path order, not at random
  * spots, so the view does not jump around between reloads.
  *
+ * Cards are four times wider than tall, so the finished picture is pressed
+ * flatter (FLAT) and cards that then overlap are pushed apart. That fits about
+ * twice as many readable cards in a window.
+ *
  * Items with no links at all are left out of the simulation and lined up in a
  * grid under the graph, so they are easy to spot and do not crowd it.
  *
  * Settings someone may change:
  *   NODE_W / NODE_H  the size the view draws an item card at (keep in step with .gnode in index.css).
  *   SPACING          the preferred distance between linked items, in pixels.
+ *   FLAT             how much of its height the picture keeps, 0 to 1.
+ *   GAP_X / GAP_Y    the least empty space between two cards, in pixels.
+ *   FEW              up to this many linked items there is space to spare: they are
+ *                    not pressed flat and stand FEW_SPACING apart, so the names
+ *                    on the arrows stay readable.
  *   ITERATIONS       more steps give a calmer layout but cost time; the cost
  *                    grows with the square of the item count, so there are
  *                    fewer in larger workspaces.
@@ -23,7 +32,12 @@
 
 export const NODE_W = 190
 export const NODE_H = 48
-const SPACING = 200
+const SPACING = 145
+const FLAT = 0.6
+const FEW = 25
+const FEW_SPACING = 200
+const GAP_X = 24
+const GAP_Y = 20
 const ITERATIONS = 320
 export const MANY = 1000
 
@@ -46,11 +60,12 @@ export function layoutGraph(keys: string[], edges: [string, string][], previous:
   for (const [a, b] of edges) { const i = index.get(a), j = index.get(b); if (i !== undefined && j !== undefined && i !== j) pairs.push([i, j]) }
 
   const n = active.length
+  const flat = n > FEW && n <= MANY ? FLAT : 1 // above MANY the spiral is already wide
   const pos: XY[] = active.map((k, i) => {
     const p = previous.get(k)
-    if (p) return { x: p.x + NODE_W / 2, y: p.y + NODE_H / 2 }
+    if (p) return { x: p.x + NODE_W / 2, y: (p.y + NODE_H / 2) / flat }
     const angle = (2 * Math.PI * i) / Math.max(1, n)
-    const r = SPACING * Math.max(1, Math.sqrt(n) * 0.8)
+    const r = (n > FEW ? SPACING : FEW_SPACING) * Math.max(1, Math.sqrt(n) * 0.8)
     return { x: Math.cos(angle) * r, y: Math.sin(angle) * r }
   })
   const pinned = active.map((k) => previous.has(k))
@@ -73,9 +88,9 @@ export function layoutGraph(keys: string[], edges: [string, string][], previous:
       if (!pinned[i]) pos[i] = { x: Math.cos(angle) * r * 1.6, y: Math.sin(angle) * r }
     }
   } else if (n > 1 && !allPinned) {
-    const k = SPACING
+    const k = n > FEW ? SPACING : FEW_SPACING
     const steps = Math.max(60, Math.min(ITERATIONS, Math.floor(4_000_000 / (n * n))))
-    let temp = SPACING * 2
+    let temp = k * 2
     const cool = temp / steps
     const disp: XY[] = pos.map(() => ({ x: 0, y: 0 }))
     for (let s = 0; s < steps; s++) {
@@ -110,6 +125,8 @@ export function layoutGraph(keys: string[], edges: [string, string][], previous:
       temp = Math.max(2, temp - cool)
     }
   }
+  for (const p of pos) p.y *= flat
+  if (n > FEW && n <= MANY && !allPinned) separate(pos, pinned)
 
   const out = new Map<string, XY>()
   let maxY = -Infinity, minX = Infinity
@@ -125,7 +142,34 @@ export function layoutGraph(keys: string[], edges: [string, string][], previous:
   const top = Number.isFinite(maxY) ? maxY + NODE_H + 90 : 0
   const left = Number.isFinite(minX) ? minX : 0
   loose.forEach((key, i) => {
-    out.set(key, previous.get(key) ?? { x: left + (i % cols) * (NODE_W + 30), y: top + Math.floor(i / cols) * (NODE_H + 30) })
+    out.set(key, previous.get(key) ?? { x: left + (i % cols) * (NODE_W + GAP_X), y: top + Math.floor(i / cols) * (NODE_H + GAP_Y) })
   })
   return out
+}
+
+/** Push cards that overlap apart, the shorter way out. Cards that already had a place stay there. */
+function separate(pos: XY[], pinned: boolean[]) {
+  // Too many cards for the space they take: spread them all first, or pushing pairs apart never ends.
+  const xs = pos.map((p) => p.x), ys = pos.map((p) => p.y)
+  const room = (Math.max(...xs) - Math.min(...xs)) * (Math.max(...ys) - Math.min(...ys))
+  const grow = Math.sqrt((pos.length * (NODE_W + GAP_X) * (NODE_H + GAP_Y) * 2.2) / Math.max(1, room))
+  if (grow > 1 && !pinned.some(Boolean)) for (const p of pos) { p.x *= grow; p.y *= grow }
+  for (let pass = 0; pass < 80; pass++) {
+    let moved = false
+    for (let i = 0; i < pos.length; i++) {
+      for (let j = i + 1; j < pos.length; j++) {
+        if (pinned[i] && pinned[j]) continue
+        const dx = pos[j].x - pos[i].x, dy = pos[j].y - pos[i].y
+        const overX = NODE_W + GAP_X - Math.abs(dx), overY = NODE_H + GAP_Y - Math.abs(dy)
+        if (overX <= 0.5 || overY <= 0.5) continue
+        moved = true
+        const axis = overX < overY ? 'x' : 'y'
+        const push = axis === 'x' ? (dx < 0 ? -overX : overX) : (dy < 0 ? -overY : overY)
+        const share = pinned[i] ? 0 : pinned[j] ? 1 : 0.5
+        pos[i][axis] -= push * share
+        pos[j][axis] += push * (1 - share)
+      }
+    }
+    if (!moved) return
+  }
 }
