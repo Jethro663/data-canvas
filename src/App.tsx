@@ -740,7 +740,7 @@ export default function App() {
             {dirty.size > 0 && <button className="item live" title="Save all" onClick={saveAll}><Icon name="save" />{dirty.size} unsaved</button>}
             {activeEntry && <span className="item type">{activeEntry.type === 'doc' ? 'Markdown' : activeEntry.type === 'board' ? 'Board' : activeEntry.type === 'erd' ? 'ERD' : activeEntry.type === 'timeline' ? 'Timeline entry' : 'File'}{activeEntry.status ? ` · ${activeEntry.status}` : ''}</span>}
             {activeEntry && <span className="item mono rev" title="Revision (content hash) used to detect conflicting changes">rev {activeEntry.rev?.slice(0, 7)}</span>}
-            {ws && <button className={`item${status.agentAccess ? ' live' : ''}`} title="Agents can use the jdc CLI while this is on. Click to toggle." onClick={() => api.setAccess(!status.agentAccess).then(refresh)}><Icon name="robot" />Agents {status.agentAccess ? 'on' : 'off'}</button>}
+            {ws && <button className={`item${status.agentAccess ? ' live' : ''}`} title="Agents can use the jdc CLI and the MCP tools while this is on. Click to toggle." onClick={() => api.setAccess(!status.agentAccess).then(refresh)}><Icon name="robot" />Agents {status.agentAccess ? 'on' : 'off'}</button>}
             <span className="item version">J-D-C {status.version}</span>
           </div>
         </footer>

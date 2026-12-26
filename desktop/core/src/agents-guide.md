@@ -56,6 +56,9 @@ shows your change, or holds it for review (see below). Every command prints JSON
 {{jdc}} timeline --limit 5                                          # what changed lately, and why
 ```
 {{windows}}
+If you have the Data Canvas MCP tools (`project_status`, `read_item`, `edit_diagram`,
+`submit_work` and others), use them instead of the commands. The rules below are the same.
+
 Patch ops for boards and ERDs: `set` {key, value}; `add` {collection, value};
 `update` {collection, id, set}; `remove` {collection, id}. Collections:
 `nodes`, `edges`, `entities`, `relationships`, `entities/<entityId>/fields`,

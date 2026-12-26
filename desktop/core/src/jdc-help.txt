@@ -45,6 +45,8 @@ jdc — work with the running J-D-C app (all output is JSON)
   jdc timeline [--item <id|path>] [--limit N]  what changed and why, newest first (default 10 entries)
   jdc timeline add --title T [--message M] [--why W] [--decisions D] [--risks R] [--items a,b] [--agent NAME]
                                                write an entry yourself; only while review is off
+  jdc mcp                                      the same access as tools, for a program that speaks MCP; it starts this itself:
+                                               claude mcp add --scope user data-canvas -- <path to jdc> mcp
 
 Use "-" as a file name to read from stdin. Patch ops:
   {"op":"set","key":"title","value":"..."}
