@@ -22,3 +22,27 @@ export function lineDiff(a, b) {
   for (let i = endX; i < x.length; i++) out.push({ t: "same", s: x[i] });
   return out;
 }
+
+/**
+ * A diff as code tools show it: runs of changed lines with a few unchanged ones
+ * around them, and line numbers of the old (`a`) and new (`b`) text. A missing
+ * text (null) is a file that did not exist. Line ends do not count, because Git
+ * may change them. Returns { hunks: [[{ t, s, a, b }]], added, removed }.
+ */
+export function codeDiff(old, now, around = 3) {
+  const text = (s) => (s ?? "").replaceAll("\r\n", "\n").replace(/\n$/, "");
+  let a = 0, b = 0;
+  // An empty text has one empty line for lineDiff, and that is not in the file.
+  const all = (s, t) => text(s).split("\n").map((s) => ({ t, s }));
+  const diff = !old && !now ? [] : !old ? all(now, "add") : !now ? all(old, "del") : lineDiff(text(old), text(now));
+  const lines = diff.map((d) => ({ ...d, a: d.t === "add" ? null : ++a, b: d.t === "del" ? null : ++b }));
+  const hunks = [];
+  let last = -Infinity; // the last line shown
+  lines.forEach((d, i) => {
+    if (d.t === "same") return;
+    const from = Math.max(0, i - around);
+    if (from > last + 1) hunks.push([]);
+    for (let j = Math.max(from, last + 1); j <= Math.min(lines.length - 1, i + around); j++) { hunks.at(-1).push(lines[j]); last = j; }
+  });
+  return { hunks, added: lines.filter((d) => d.t === "add").length, removed: lines.filter((d) => d.t === "del").length };
+}

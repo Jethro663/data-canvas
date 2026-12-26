@@ -243,10 +243,11 @@ Review is on by default. What an agent changes with `jdc` goes to a draft, and y
 - **Keep or reject each piece.** A piece is one shape, one line on a board, one field, one table, one link or one passage of text. What a shape says and where it stands are two pieces, so you can keep the new text and reject the move. Pieces that need each other move together: reject a table and the relationship to it goes too.
 - **Overlaps.** When your choices would put one shape or table on top of another, Review says which ones before you apply.
 - **Apply** writes what you kept, through the same history as every other save. What you rejected is dropped.
+- **Code shows beside the canvas.** In a Git project, Review also lists the code files that changed since the agent started, with their changed lines, under the item they are pinned to. Files without a pin come below. The agent has already written these files, so there is no Keep or Reject: a file *looks fine* or *needs work*, and your note goes to the agent. The app never undoes code, because your own work can be in the same file. What you had changed before the agent started is listed apart.
 - **Send back** writes nothing. The agent reads your note and the reasons you gave, corrects its draft and submits again.
 - **You keep working meanwhile.** Your own edits to the same file are merged. If you both changed the same thing, that piece is marked and starts as rejected, so your version stays unless you say otherwise.
 
-The **Review changes first** switch is in the Agents panel. Two limits: an agent that edits the files directly goes around the review (the app tells you and keeps the old version in History), and there is one draft at a time, so two agents working at once end up in the same proposal.
+The **Review changes first** switch is in the Agents panel. Some limits: an agent that edits the design files directly goes around the review (the app tells you and keeps the old version in History), there is one draft at a time, so two agents working at once end up in the same proposal, and code you edit yourself while the agent works is listed with its code.
 
 ## ▓▓ DEVELOP ▓▓
 

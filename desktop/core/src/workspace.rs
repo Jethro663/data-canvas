@@ -114,7 +114,7 @@ fn is_text_path(rel: &str) -> bool {
     TEXT_EXT.contains(&ext_name(rel).to_lowercase().as_str()) || TEXT_NAME.is_match(rel)
 }
 
-fn is_ignored(rel: &str) -> bool {
+pub fn is_ignored(rel: &str) -> bool {
     rel.split('/').any(|p| IGNORED_DIRS.contains(&p)) || TMP_FILE.is_match(rel)
 }
 

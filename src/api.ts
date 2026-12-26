@@ -56,9 +56,16 @@ export interface ReviewChange {
   draftRev: string | null; liveRev: string | null
   binary?: boolean; base?: string | null; draft?: string | null; live?: string | null
 }
+/** A code file that changed since the agent started (desktop/core/src/code_changes.rs explains each part). */
+export interface CodeChange {
+  path: string; from: string | null; change: 'added' | 'modified' | 'deleted' | 'moved'; rev: string | null
+  early: boolean; mixed: boolean; items: string[]
+  base: string | null; now: string | null; hidden: 'secret' | 'binary' | 'large' | 'many' | null
+}
+export interface CodeChanges { state: 'ok' | 'no_git' | 'no_commit' | 'failed'; moved: boolean; cut: number; files: CodeChange[] }
 export interface ReviewInfo {
   enabled: boolean
-  proposal: { id: string; by?: 'scan'; status: 'working' | 'ready' | 'sent_back'; title: string | null; message: string | null; why?: string; decisions?: string; risks?: string; agent?: string; startedAt: string; updatedAt: string; changes: ReviewChange[] } | null
+  proposal: { id: string; by?: 'scan'; status: 'working' | 'ready' | 'sent_back'; title: string | null; message: string | null; why?: string; decisions?: string; risks?: string; agent?: string; startedAt: string; updatedAt: string; changes: ReviewChange[]; code?: CodeChanges | null } | null
   decision: { action: 'finished' | 'sent_back'; at: string; title: string | null; note: string | null; kept: string[]; rejected: { label: string; path: string; note?: string }[] } | null
 }
 /** What GET /api/timeline returns (desktop/core/src/timeline.rs). `items` are ids; some may be deleted by now. */

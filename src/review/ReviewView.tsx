@@ -9,11 +9,14 @@
  * it was built from; if anything changed meanwhile, the service writes nothing
  * and this tab loads the new state.
  *
+ * Code files the agent changed show next to the canvas change they are pinned to
+ * (CodeChanges.tsx). They are already written; the person can only say what needs work.
+ *
  * Choices and notes are kept per proposal in localStorage ("jdc:review:<id>"),
  * so closing the tab, or a new round after sending back, does not lose them.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api, onEvent, type ReviewInfo } from '../api'
+import { api, onEvent, type CodeChange, type CodeChanges, type ReviewInfo } from '../api'
 import { useApp, type Toast } from '../state'
 import { TIMELINE_PATH } from '../graphNav'
 import { Icon, fileIcon } from '../icons'
@@ -21,6 +24,7 @@ import { renderMarkdown } from '../markdown'
 import { boardDiagram, erdDiagram } from '../export/diagrams.mjs'
 import { splitFrontmatter } from '../frontmatter.mjs'
 import { buildReview, decide, defaults, outcome, overlaps, overlay, type Piece, type ReviewFile } from './pieces.mjs'
+import { CodeRows, needsWork, type CodeMarks } from './CodeChanges'
 import './review.css'
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
@@ -30,8 +34,8 @@ const sentence = (p: Piece) => `${WORD[p.change]} ${p.what}: ${p.label}`
 /** How a piece is remembered as seen. One that turned into a conflict since counts as new, so the person's own version wins again. */
 const seen = (p: Piece) => (p.conflict ? `${p.id}!` : p.id)
 
-interface Saved { rejected: string[]; known: string[]; notes: Record<string, string> }
-const load = (id: string): Saved => { try { return { rejected: [], known: [], notes: {}, ...JSON.parse(localStorage.getItem(`jdc:review:${id}`) || '{}') } } catch { return { rejected: [], known: [], notes: {} } } }
+interface Saved { rejected: string[]; known: string[]; notes: Record<string, string>; code: CodeMarks }
+const load = (id: string): Saved => { try { return { rejected: [], known: [], notes: {}, code: {}, ...JSON.parse(localStorage.getItem(`jdc:review:${id}`) || '{}') } } catch { return { rejected: [], known: [], notes: {}, code: {} } } }
 
 export function ReviewView() {
   const app = useApp()
@@ -39,6 +43,7 @@ export function ReviewView() {
   const [error, setError] = useState<string | null>(null)
   const [rejected, setRejected] = useState<Set<string>>(new Set())
   const [notes, setNotes] = useState<Record<string, string>>({})
+  const [marks, setMarks] = useState<CodeMarks>({})
   const [focus, setFocus] = useState<string | null>(null)
   const [reply, setReply] = useState<string | null>(null) // text of the note while sending back
   const [busy, setBusy] = useState(false)
@@ -48,6 +53,8 @@ export function ReviewView() {
   const review = useMemo(() => buildReview(info?.proposal?.changes ?? [], (id) => byId.current.get(id)?.title ?? null), [info])
   const { files, pieces } = review
   const proposal = info?.proposal
+  const code = proposal?.code
+  const beside = useMemo(() => placeCode(files, code), [files, code])
 
   const refresh = useCallback(async () => {
     try {
@@ -61,6 +68,7 @@ export function ReviewView() {
         for (const id of [...no]) no = decide(all, no, id, false)
         setRejected(no)
         setNotes(saved.notes)
+        setMarks(saved.code)
       }
       setInfo(next)
       setError(null)
@@ -73,16 +81,23 @@ export function ReviewView() {
     return () => { off(); if (t) clearTimeout(t) }
   }, [refresh])
 
-  const remember = (no: Set<string>, said: Record<string, string>) => {
+  const remember = (no: Set<string>, said: Record<string, string>, code = marks) => {
     setRejected(no)
     setNotes(said)
-    if (proposal) localStorage.setItem(`jdc:review:${proposal.id}`, JSON.stringify({ rejected: [...no], known: pieces.map(seen), notes: said }))
+    setMarks(code)
+    if (proposal) localStorage.setItem(`jdc:review:${proposal.id}`, JSON.stringify({ rejected: [...no], known: pieces.map(seen), notes: said, code }))
   }
+  const mark = (path: string, m: CodeMarks[string] | null) => { const { [path]: _, ...rest } = marks; remember(rejected, notes, m ? { ...rest, [path]: m } : rest) }
   const choose = (list: Piece[], keep: boolean) => { let no = rejected; for (const p of list) no = decide(pieces, no, p.id, keep); remember(no, notes) }
 
+  const toFix = (code?.files ?? []).filter((f) => needsWork(f, marks))
+  const written = (code?.files ?? []).filter((f) => !f.early).length
   const summary = () => ({
     kept: pieces.filter((p) => !rejected.has(p.id)).map(sentence),
-    rejected: pieces.filter((p) => rejected.has(p.id)).map((p) => ({ label: sentence(p), path: p.path, ...(notes[p.id]?.trim() ? { note: notes[p.id].trim() } : {}) })),
+    rejected: [
+      ...pieces.filter((p) => rejected.has(p.id)).map((p) => ({ label: sentence(p), path: p.path, ...(notes[p.id]?.trim() ? { note: notes[p.id].trim() } : {}) })),
+      ...toFix.map((f) => ({ label: `Code needs work: ${f.path}`, path: f.path, ...(marks[f.path].note.trim() ? { note: marks[f.path].note.trim() } : {}) })),
+    ],
   })
   const covering = useMemo(() => files.map((file) => ({ file, pairs: overlaps(file, rejected) })).filter((c) => c.pairs.length), [files, rejected])
   const keeping = pieces.filter((p) => !rejected.has(p.id)).length
@@ -94,7 +109,7 @@ export function ReviewView() {
     setBusy(false)
   }
   const apply = async () => {
-    if (!keeping && (await app.ask({ title: `Reject all ${plural(pieces.length, 'change')}?`, message: 'Your files stay as they are. ' + (proposal?.by === 'scan' ? 'The draft is dropped. You can scan again at any time.' : 'The agent\'s work is dropped and cannot be brought back. To ask for something different, use "Send back" instead.'), ok: 'Reject all', danger: true })) === null) return
+    if (!keeping && (await app.ask({ title: `Reject all ${plural(pieces.length, 'change')}?`, message: 'Your files stay as they are. ' + (written ? `That includes ${plural(written, 'changed code file')}: the app does not undo code. ` : '') + (proposal?.by === 'scan' ? 'The draft is dropped. You can scan again at any time.' : 'The agent\'s work is dropped and cannot be brought back. To ask for something different, use "Send back" instead.'), ok: 'Reject all', danger: true })) === null) return
     // Sentences per file for the timeline. A whole new or deleted file needs none: its title says it.
     const parts = (f: ReviewFile) => (f.mode === 'whole' ? [] : f.pieces.filter((p) => !rejected.has(p.id) && p.slot !== 'move').map(sentence))
     await run(() => api.decideReview({ files: files.map((f) => ({ ...outcome(f, rejected), kept: parts(f) })), ...summary() }), keeping ? `Applied ${plural(keeping, 'change')} and wrote it on the timeline.` : 'Rejected. Nothing was changed.', keeping ? { label: 'Timeline', run: () => app.openPath(TIMELINE_PATH, { view: 'timeline' }) } : undefined)
@@ -123,25 +138,26 @@ export function ReviewView() {
           <h2>{proposal.title || 'Changes from an agent'}</h2>
           {proposal.message && <p>{proposal.message}</p>}
           {(['why', 'decisions', 'risks'] as const).filter((k) => proposal[k]).map((k) => <p key={k} className="rv-reason"><b>{{ why: 'Why', decisions: 'Decisions', risks: 'Risks' }[k]}:</b> {proposal[k]}</p>)}
-          <p className="muted">{plural(pieces.length, 'change')} in {plural(files.length, 'file')}. Your files stay as they are until you apply.{scanned && ' Close this tab to decide later.'}</p>
+          <p className="muted">{plural(pieces.length, 'change')} in {plural(files.length, 'file')}. Your files stay as they are until you apply.{scanned && ' Close this tab to decide later.'}{written > 0 && ` Also ${plural(written, 'code file')}, already changed on disk.`}</p>
           <div role="status">
             {covering.map(({ file, pairs }) => (
               <div key={file.path} className="rv-warn"><Icon name="warning" size={15} />
                 <span>In {file.title}, your choices put {pairs.slice(0, 3).map(({ names: [a, b] }) => `“${a}” and “${b}”`).join(', ')}{pairs.length > 3 && `, and ${plural(pairs.length - 3, 'more pair')},`} on top of each other.</span>
               </div>
             ))}
+            {toFix.length > 0 && <div className="rv-warn"><Icon name="warning" size={15} /><span>{toFix.length === 1 ? `${toFix[0].path} needs` : `${toFix.length} code files need`} work. Send back keeps the canvas changes waiting until the code is right. Apply takes them now and gives the agent only your notes.</span></div>}
           </div>
         </div>
         <div className="rv-actions">
-          {!scanned && <button className="btn secondary" disabled={busy} onClick={() => setReply((r) => (r === null ? '' : null))}>Send back…</button>}
-          <button className={`btn${keeping ? '' : ' danger'}`} disabled={busy} onClick={apply}>{keeping === pieces.length ? `Apply all ${keeping}` : keeping ? `Apply ${keeping} of ${pieces.length}` : 'Reject all'}</button>
+          {!scanned && <button className={`btn${toFix.length ? '' : ' secondary'}`} disabled={busy} onClick={() => setReply((r) => (r === null ? '' : null))}>Send back…</button>}
+          <button className={`btn${!keeping ? ' danger' : toFix.length ? ' secondary' : ''}`} disabled={busy} onClick={apply}>{keeping === pieces.length ? `Apply all ${keeping}` : keeping ? `Apply ${keeping} of ${pieces.length}` : 'Reject all'}</button>
         </div>
       </div>
       {reply !== null && (
         <form className="rv-reply" onSubmit={(e) => { e.preventDefault(); sendBack() }}>
           <label htmlFor="rv-note">What should the agent change?</label>
           <textarea id="rv-note" className="input" rows={3} autoFocus value={reply} onChange={(e) => setReply(e.target.value)} placeholder="No new table, reuse users." />
-          <div className="rv-actions"><span className="muted small grow">Nothing is applied. The agent also sees what you rejected below, with your notes.</span><button type="submit" className="btn" disabled={busy}>Send back</button></div>
+          <div className="rv-actions"><span className="muted small grow">Nothing is applied. The agent also sees what you marked below, with your notes.</span><button type="submit" className="btn" disabled={busy}>Send back</button></div>
         </form>
       )}
       {proposal.status === 'working' && <div className="banner info"><span className="grow">The agent has not said it is finished, so more may come.</span></div>}
@@ -149,11 +165,52 @@ export function ReviewView() {
       <div className="rv-body">
         <svg className="rv-defs" aria-hidden="true"><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" /></marker></defs></svg>
         {files.map((f) => (
-          <FileCard key={f.path} file={f} scanned={scanned} rejected={rejected} focus={focus} notes={notes} pieces={pieces} pairs={covering.find((c) => c.file === f)?.pairs ?? NONE}
+          <FileCard key={f.path} file={f} scanned={scanned} rejected={rejected} focus={focus} notes={notes} pieces={pieces} code={beside.of.get(f)} marks={marks} onMark={mark} pairs={covering.find((c) => c.file === f)?.pairs ?? NONE}
             onSelect={select} onChoose={choose} onNote={(id, text) => remember(rejected, { ...notes, [id]: text })} />
         ))}
+        {code && <OtherCode code={code} files={beside.other} early={beside.early} marks={marks} onMark={mark} />}
       </div>
     </div>
+  )
+}
+
+interface Beside { files: CodeChange[]; above: string[] }
+
+/** Put each code file under the first changed item it is pinned to. `above` names files that an earlier card already shows. */
+function placeCode(files: ReviewFile[], code: CodeChanges | null | undefined) {
+  const of = new Map<ReviewFile, Beside>(), placed = new Set<string>()
+  const fresh = (code?.files ?? []).filter((f) => !f.early)
+  for (const file of files) {
+    const mine = file.id && file.type !== 'pins' ? fresh.filter((f) => f.items.includes(file.id!)) : []
+    if (!mine.length) continue
+    of.set(file, { files: mine.filter((f) => !placed.has(f.path)), above: mine.filter((f) => placed.has(f.path)).map((f) => f.path) })
+    for (const f of mine) placed.add(f.path)
+  }
+  return { of, other: fresh.filter((f) => !placed.has(f.path)), early: (code?.files ?? []).filter((f) => f.early) }
+}
+
+/** Changed code that belongs to none of the changed items, and what there is to say about the comparison. */
+function OtherCode({ code, files, early, marks, onMark }: { code: CodeChanges; files: CodeChange[]; early: CodeChange[]; marks: CodeMarks; onMark: (path: string, mark: CodeMarks[string] | null) => void }) {
+  const why = { ok: '', no_git: 'Code changes show here when the project is in Git.', no_commit: 'Code changes show here after the first Git commit.', failed: 'Code changes cannot be shown: Git did not answer, or the project got its first commit while the agent worked.' }[code.state]
+  if (why) return <p className="muted small rv-codenote">{why}</p>
+  if (!code.files.length) return <p className="muted small rv-codenote">No code files changed.</p>
+  return (
+    <>
+      {files.length > 0 && (
+        <section className="rv-file" aria-label="Other code changes">
+          <header><span className="ficon"><Icon name="code" size={20} /></span><div className="grow"><h3>Other code changes</h3><span className="muted small">Not pinned to anything this proposal changes.</span></div></header>
+          <CodeRows files={files} marks={marks} onMark={onMark} />
+        </section>
+      )}
+      {early.length > 0 && (
+        <details className="rv-file rv-early">
+          <summary>{plural(early.length, 'code file')} already changed before the agent started</summary>
+          <CodeRows files={early} marks={marks} onMark={onMark} />
+        </details>
+      )}
+      {code.moved && <p className="muted small rv-codenote">There are other commits since the agent started. What came with them is listed too.</p>}
+      {code.cut > 0 && <p className="muted small rv-codenote">{plural(code.cut, 'more changed file')} not listed.</p>}
+    </>
   )
 }
 
@@ -178,13 +235,15 @@ const NONE: ReturnType<typeof overlaps> = []
 interface CardProps {
   /** Shapes that would cover each other with the present choices. */
   pairs: ReturnType<typeof overlaps>
+  /** Changed code that is pinned to this item. */
+  code?: Beside; marks: CodeMarks; onMark: (path: string, mark: CodeMarks[string] | null) => void
   file: ReviewFile; scanned: boolean; pieces: Piece[]; rejected: Set<string>; focus: string | null; notes: Record<string, string>
   onSelect: (id: string, from: 'row' | 'drawing') => void
   onChoose: (list: Piece[], keep: boolean) => void
   onNote: (id: string, text: string) => void
 }
 
-function FileCard({ file, scanned, pieces, pairs, rejected, focus, notes, onSelect, onChoose, onNote }: CardProps) {
+function FileCard({ file, scanned, pieces, pairs, code, marks, onMark, rejected, focus, notes, onSelect, onChoose, onNote }: CardProps) {
   const app = useApp()
   const icon = file.type === 'links' ? { name: 'link', color: 'var(--c-graph)' } : fileIcon(file.path, file.type)
   const kept = file.pieces.filter((p) => !rejected.has(p.id)).length
@@ -228,6 +287,13 @@ function FileCard({ file, scanned, pieces, pairs, rejected, focus, notes, onSele
           )
         })}
       </div>
+      {code && (
+        <div className="rv-beside">
+          <h4>Code for this</h4>
+          {code.files.length > 0 && <CodeRows files={code.files} marks={marks} onMark={onMark} />}
+          {code.above.length > 0 && <p className="muted small">{code.files.length > 0 && 'Also '}{code.above.join(', ')}, shown above.</p>}
+        </div>
+      )}
     </section>
   )
 }

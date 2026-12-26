@@ -310,7 +310,7 @@ fn tools() -> Vec<Value> {
             "message": words("A short summary of what you did."), "decisions": words("What you chose over what, one per line."), "risks": words("What could break or is still open, one per line."),
             "items": texts("Ids of the items it is about. Only used while review is off."),
         })),
-        tool("review_status", "Check the review", true, "What is held for review and what the person decided last. After finished, the kept changes are in the project and the rejected ones are gone. After sent_back, read the notes, correct your changes and submit again.", &[], json!({
+        tool("review_status", "Check the review", true, "What is held for review and what the person decided last. After finished, the kept changes are in the project and the rejected ones are gone. After sent_back, read the notes, correct your changes and submit again. A rejected entry \"Code needs work: <path>\" is about a code file that is still as you left it: correct it there.", &[], json!({
             "wait_seconds": { "type": "number", "description": format!("Wait up to this long for the person's decision, at most {MAX_WAIT}. Call again to keep waiting.") },
         })),
     ]

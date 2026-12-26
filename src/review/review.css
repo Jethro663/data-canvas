@@ -25,7 +25,7 @@
 .rv-file > header .muted { overflow-wrap: anywhere; }
 .rv-file .btn.secondary { background: var(--bg); }
 
-.rv-rows { display: grid; gap: 6px; }
+.rv-rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .rv-row { background: var(--bg); border-radius: 6px; padding: 9px 12px; cursor: pointer; }
 .rv-row.focus { box-shadow: 0 0 0 3px var(--focus); }
 .rv-line { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: flex-start; }
@@ -45,6 +45,30 @@
 .rv-diff { margin: 8px 0 0; padding: 8px 0; border-radius: 5px; background: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
 .rv-diff span { padding: 0 12px; }
 .review .seg button:disabled { opacity: .45; cursor: default; }
+
+/* Code the agent changed (CodeChanges.tsx) */
+.rv-beside { margin-top: 12px; }
+.rv-beside h4 { margin: 0 4px 6px; font-size: 14px; color: var(--text-strong); }
+.rv-beside p { margin: 6px 4px 0; }
+.rv-coderow { cursor: default; }
+.rv-toggle { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.rv-toggle:disabled { cursor: default; }
+.rv-toggle:disabled > svg:first-child { visibility: hidden; }
+.rv-toggle b { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+.rv-toggle .ficon { display: grid; }
+.rv-count { font-size: 13px; } .rv-count ins { color: var(--ok); text-decoration: none; } .rv-count del { color: var(--err); text-decoration: none; }
+.rv-code { margin-top: 8px; border-radius: 5px; background: var(--soft); overflow: auto; max-height: 62vh; }
+.rv-code table { border-collapse: collapse; min-width: 100%; font-family: var(--mono); font-size: 13px; line-height: 1.5; }
+.rv-code td { padding: 0 8px; white-space: pre; vertical-align: top; }
+.rv-code .n { text-align: right; color: var(--muted); user-select: none; padding: 0 4px 0 8px; font-size: 12px; }
+.rv-code .m { user-select: none; padding: 0 0 0 6px; }
+.rv-code .s { width: 100%; tab-size: 4; }
+.rv-code .add { background: color-mix(in srgb, var(--ok) 18%, transparent); }
+.rv-code .del { background: color-mix(in srgb, var(--err) 18%, transparent); }
+.rv-code .gap td { color: var(--muted); text-align: center; background: var(--bg); line-height: 1.2; }
+.rv-early > summary { cursor: pointer; color: var(--text); padding: 0 4px; }
+.rv-early[open] > summary { padding-bottom: 10px; }
+.rv-codenote { margin: 0 8px 14px; }
 
 /* A new or removed document, whole */
 .rv-doc.markdown-body { max-width: none; max-height: 380px; overflow: auto; background: var(--bg); border-radius: 6px; padding: 4px 20px 12px; margin: 0 0 8px; font-size: 15px; }

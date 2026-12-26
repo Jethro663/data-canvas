@@ -13,8 +13,11 @@
 //! ones. A file both sides changed is merged by the app
 //! (`src/review/pieces.mjs`), so the merge rules exist once.
 //!
-//! What it cannot do: stop a program that edits the real files directly.
+//! What it cannot do: stop a program that edits the real files directly. Agents
+//! do that with code on purpose, so the review shows those edits beside the
+//! canvas (`code_changes.rs`); `code/` holds what the person had changed before.
 
+use crate::code_changes::{self, Cache, Start};
 use crate::timeline::add_entry;
 use crate::util::*;
 use crate::workspace::{Emit, Workspace, is_item, item_type_of};
@@ -23,6 +26,10 @@ use serde_json::{Map, Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// An agent that was silent for this long starts anew: what changed in the code before then is not its work.
+const PAUSE: Duration = Duration::from_secs(4 * 3600);
 
 /// Added to each answer to a held change, so an agent knows even if its AGENTS.md is older than this feature.
 pub const HELD: &str = "Held for review: the person sees this change and decides. Your own jdc commands already show it. When everything is ready, run: jdc review submit --title \"...\" --why \"...\" --decisions \"...\" --risks \"...\" --wait";
@@ -35,6 +42,11 @@ pub struct Review {
     /// id, status, title, message, startedAt, updatedAt, from submit also why, decisions, risks and agent, and `base`: per file which version the draft started from.
     state: Value,
     decision: Value,
+    /// How the code was when the agent started, None when that is not known.
+    start: Option<Start>,
+    /// Last request of an agent, None when it has not asked for anything since the last decision.
+    heard: Option<Instant>,
+    cache: Cache,
 }
 
 fn read_json(file: &Path) -> Value {
@@ -49,9 +61,10 @@ impl Review {
     /// Also picks up a proposal that was waiting when the app closed.
     pub fn load(live: &Workspace, emit: Emit) -> Result<Review> {
         let dir = live.root().join(".jdc").join("review");
-        let mut review = Review { state: read_json(&dir.join("state.json")), decision: read_json(&dir.join("decision.json")), dir, emit, draft: None };
+        let mut review = Review { state: read_json(&dir.join("state.json")), decision: read_json(&dir.join("decision.json")), dir, emit, draft: None, start: None, heard: None, cache: Cache::default() };
         if review.state["base"].is_object() {
             review.open_draft(live)?;
+            review.start = Start::load(&review.dir.join("code"), &review.state["code"]);
         } else {
             review.state = Value::Null;
         }
@@ -73,6 +86,15 @@ impl Review {
 
     // ----------------------------------------------------------- the draft
 
+    /// Call this for each request of an agent, before its answer. Agents look at the
+    /// canvas first and change code after that, so the first look is the start.
+    pub fn heard_agent(&mut self, live: &Workspace) {
+        if self.draft.is_none() && self.heard.is_none_or(|at| at.elapsed() > PAUSE) {
+            self.start = Start::now(live, &mut self.cache);
+        }
+        self.heard = Some(Instant::now());
+    }
+
     /// The workspace an agent's request works on.
     pub fn workspace_for<'a>(&'a mut self, live: &'a mut Workspace, write: bool) -> Result<&'a mut Workspace> {
         if self.draft.is_none() && write {
@@ -81,6 +103,9 @@ impl Review {
             }
             self.state = json!({ "id": new_id("prop"), "status": "working", "title": null, "message": null, "startedAt": iso_now(), "updatedAt": iso_now(), "base": {} });
             self.open_draft(live)?;
+            if let Some(start) = &self.start {
+                self.state["code"] = start.save(&live.own_folder(Path::new("review").join("code"))?)?;
+            }
             for rel in live.dirs() {
                 self.draft.as_mut().expect("opened above").mkdir(rel)?;
             }
@@ -191,7 +216,7 @@ impl Review {
         out
     }
 
-    /// The proposal and the last decision. `full` adds the base, draft and live text of each file for the review screen.
+    /// The proposal and the last decision. `full` adds the base, draft and live text of each file for the review screen, and the code that changed.
     pub fn describe(&mut self, live: &Workspace, full: bool) -> Result<Map<String, Value>> {
         self.sync(live)?;
         let mut changes = self.changes(live);
@@ -208,12 +233,21 @@ impl Review {
                 c["live"] = json!(now);
             }
         }
+        // The app's own scan writes no code.
+        let code = match &self.draft {
+            Some(draft) if full && !changes.is_empty() && self.state["by"] != "scan" => code_changes::describe(live, draft, self.start.as_ref(), &mut self.cache),
+            _ => Value::Null,
+        };
         let proposal = if changes.is_empty() {
             Value::Null
         } else {
             let mut state = self.state.as_object().expect("a draft has a state").clone();
             state.shift_remove("base");
+            state.shift_remove("code");
             state.insert("changes".into(), json!(changes));
+            if full {
+                state.insert("code".into(), code);
+            }
             Value::Object(state)
         };
         Ok(Map::from_iter([("proposal".into(), proposal), ("decision".into(), self.decision.clone())]))
@@ -360,6 +394,8 @@ impl Review {
             self.draft = None;
             self.state = Value::Null;
             fs::remove_dir_all(&self.dir)?;
+            // The person has seen the code as it is now. What the agent does next counts from here.
+            (self.start, self.heard) = (None, None);
             self.record("finished", &title, body)?;
         } else {
             self.record("finished", &title, body)?;
