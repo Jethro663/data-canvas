@@ -8,9 +8,8 @@
  * crow's-foot ends follow the editors (BoardEditor.tsx, ErdEditor.tsx); the
  * matching styles are in style.mjs.
  *
- * A board connection without a chosen side (agents often leave it out) takes
- * the sides that give the shortest line around the other shapes. The board
- * editor asks `openSides` here for the same sides.
+ * The lines of a board come from boardRoute.mjs, those of an ERD from
+ * erdRoute.mjs. The editors use the same ones.
  *
  * One deliberate difference from the editors: line labels are drawn over the
  * shapes, so none is hidden in a file where nothing can be moved.
@@ -19,7 +18,7 @@
  * a slot such as "nodes/<id>" or "fields/<table>/<id>", it returns the class and
  * piece id to put on that element, or null.
  */
-import { getSmoothStepPath } from "@xyflow/react";
+import { routeBoard } from "../editors/boardRoute.mjs";
 import { footText, placesOf, tableSize } from "../editors/erdLayout.mjs";
 import { routeErd } from "../editors/erdRoute.mjs";
 
@@ -58,27 +57,6 @@ const lineLabel = (text, x, y, m) => { const w = String(text).length * 6.6 + 10;
 
 // ---------------------------------------------------------------- boards
 
-const SIDES = { t: "top", r: "right", b: "bottom", l: "left" };
-const sidePoint = (b, s) => (s === "t" ? [b.x + b.w / 2, b.y] : s === "b" ? [b.x + b.w / 2, b.y + b.h] : s === "l" ? [b.x, b.y + b.h / 2] : [b.x + b.w, b.y + b.h / 2]);
-/** How many of `boxes` a line runs through. The line has only horizontal and vertical parts (its rounded corners are ignored). */
-function crossed(path, boxes) {
-  const p = [...path.matchAll(/(-?[\d.]+)[ ,](-?[\d.]+)/g)].map((m) => [+m[1], +m[2]]);
-  return boxes.filter((b) => p.some(([x, y], i) => { const [u, v] = p[i + 1] ?? [x, y]; return Math.max(x, u) > b.x + 1 && Math.min(x, u) < b.x + b.w - 1 && Math.max(y, v) > b.y + 1 && Math.min(y, v) < b.y + b.h - 1; })).length;
-}
-/** The line from box a to box b. A side the file names is kept; an open side is chosen to avoid `obstacles`, then to be short and straight. */
-function route(a, b, from, to, obstacles) {
-  let best;
-  for (const s of SIDES[from] ? [from] : "rblt") for (const t of SIDES[to] ? [to] : "lrtb") {
-    const [sourceX, sourceY] = sidePoint(a, s), [targetX, targetY] = sidePoint(b, t);
-    const [path, x, y] = getSmoothStepPath({ sourceX, sourceY, sourcePosition: SIDES[s], targetX, targetY, targetPosition: SIDES[t] });
-    // Facing sides (right to left, bottom to top) look calmest, so another pair must save some distance.
-    const facing = "rl lr bt tb".includes(s + t);
-    const cost = crossed(path, obstacles) * 10_000 + Math.abs(sourceX - targetX) + Math.abs(sourceY - targetY) + (facing ? 0 : 60);
-    if (!best || cost < best.cost) best = { path, x, y, cost, from: s, to: t };
-  }
-  return best;
-}
-
 /** Where each shape is on the board, by id. */
 function boxesOf(nodes) {
   const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -90,19 +68,10 @@ function boxesOf(nodes) {
     const base = place(p, seen.add(n.id));
     return { x: base.x + own.x, y: base.y + own.y, depth: base.depth + 1 };
   };
-  return new Map(nodes.map((n) => { const [w, h] = SHAPE_SIZE[n.kind] ?? SHAPE_SIZE.box; return [n.id, { ...place(n), w: num(n.width, w), h: num(n.height, h) }]; }));
+  return new Map(nodes.map((n) => { const [w, h] = SHAPE_SIZE[n.kind] ?? SHAPE_SIZE.box; return [n.id, { ...place(n), w: num(n.width, w), h: num(n.height, h), kind: n.kind }]; }));
 }
-const obstaclesOf = (nodes, boxes) => nodes.filter((n) => !CONTAINERS.has(n.kind)).map((n) => boxes.get(n.id));
-
-/** The sides each connection with an open side leaves from and arrives at, by connection id: { from: "r", to: "l" }. */
-export function openSides(nodes, edges) {
-  const open = edges.filter((e) => !SIDES[e.fromHandle] || !SIDES[e.toHandle]);
-  if (!open.length) return new Map();
-  const boxes = boxesOf(nodes);
-  // The editor asks again on every step of a drag. On a very large board, going around every shape would make that stutter.
-  const obstacles = open.length * nodes.length > 10_000 ? [] : obstaclesOf(nodes, boxes);
-  return new Map(open.filter((e) => boxes.has(e.from) && boxes.has(e.to)).map((e) => [e.id, route(boxes.get(e.from), boxes.get(e.to), e.fromHandle, e.toHandle, obstacles)]));
-}
+/** The way of every connection, by connection id (boardRoute.mjs). The board editor asks here too, so a board looks the same everywhere. */
+export const boardWays = (nodes, edges, { boxes = boxesOf(nodes), dragging = false } = {}) => routeBoard(edges, boxes, nodes.filter((n) => !CONTAINERS.has(n.kind)).map((n) => n.id), dragging);
 
 /**
  * @param {object} board  parsed *.board.json
@@ -112,14 +81,12 @@ export function boardDiagram(board, item, mark = unmarked) {
   const nodes = list(board.nodes);
   if (!nodes.length) return "";
   const boxes = boxesOf(nodes);
-  const obstacles = obstaclesOf(nodes, boxes);
-  const lines = [], labels = [];
-  for (const e of list(board.edges)) {
-    const a = boxes.get(e.from), b = boxes.get(e.to);
-    if (!a || !b) continue;
-    const { path, x: lx, y: ly } = route(a, b, e.fromHandle, e.toHandle, obstacles);
-    lines.push(`<path ${attrs(`ln${e.style === "dashed" ? " dash" : ""}`, mark(`edges/${e.id}`))} d="${path}"${e.arrow === "none" ? "" : ' marker-end="url(#arrow)"'}${e.arrow === "both" ? ' marker-start="url(#arrow)"' : ""}/>`);
-    if (e.label) labels.push(lineLabel(e.label, lx, ly, mark(`edges/${e.id}`)));
+  const lines = [], labels = [], edges = list(board.edges), ways = boardWays(nodes, edges, { boxes });
+  for (const e of edges) {
+    const way = ways.get(e.id);
+    if (!way) continue;
+    lines.push(`<path ${attrs(`ln${e.style === "dashed" ? " dash" : ""}`, mark(`edges/${e.id}`))} d="${way.path}"${e.arrow === "none" ? "" : ' marker-end="url(#arrow)"'}${e.arrow === "both" ? ' marker-start="url(#arrow)"' : ""}/>`);
+    if (e.label) labels.push(lineLabel(e.label, ...way.label, mark(`edges/${e.id}`)));
   }
   const shapes = nodes.map((n) => {
     const box = boxes.get(n.id), under = CONTAINERS.has(n.kind);

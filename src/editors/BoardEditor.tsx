@@ -25,8 +25,8 @@
  */
 import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
-  ReactFlow, ReactFlowProvider, Background, Controls, Handle, Position, NodeResizer, MarkerType, ConnectionMode,
-  useNodesState, useEdgesState, useReactFlow, type Node, type Edge, type NodeProps, type Connection, type NodeChangeset, type EdgeChangeset,
+  ReactFlow, ReactFlowProvider, Background, Controls, Handle, Position, NodeResizer, BaseEdge, MarkerType, ConnectionMode,
+  useNodesState, useEdgesState, useReactFlow, type Node, type Edge, type NodeProps, type EdgeProps, type Connection, type NodeChangeset, type EdgeChangeset,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { api } from '../api'
@@ -35,7 +35,9 @@ import { useItem } from '../useItem'
 import { CannotEdit, ConflictBanner, DeletedBanner } from './Conflict'
 import { FIT, Overview, useUndo, useDebounced, exportDiagram, download } from './flowShared'
 import { Icon } from '../icons'
-import { openSides } from '../export/diagrams.mjs'
+import { boardWays } from '../export/diagrams.mjs'
+import { layoutBoard } from './boardLayout.mjs'
+import type { BoardWay } from './boardRoute.mjs'
 import { BOARD_TEMPLATES } from '../templates'
 import { copySelection, parseClipboard, pasteNodes, payloadBounds, type BoardClipboard } from './boardClipboard.mjs'
 import { useCanvasInput, type Point, type Shared, type Spot } from './canvasInput'
@@ -47,7 +49,7 @@ type BoardMeta = { formatVersion: number; id: string; type: 'board'; title: stri
 type Board = BoardMeta & { nodes: BNode[]; edges: BEdge[] }
 type NData = { raw: BNode; editing?: boolean }
 type RFNode = Node<NData, 'jnode'>
-type RFEdge = Edge<{ raw: BEdge }>
+type RFEdge = Edge<{ raw: BEdge; way?: BoardWay }>
 
 /** Shapes offered in the palette, with their default size. Add a kind here and in desktop/core/src/schemas.json. */
 export const KINDS: { kind: string; label: string; w: number; h: number }[] = [
@@ -67,7 +69,7 @@ const sides = [['t', Position.Top], ['r', Position.Right], ['b', Position.Bottom
 const SNAP: [number, number] = [10, 10]
 const MULTI_KEYS = ['Shift', 'Meta', 'Control']
 const PRO = { hideAttribution: true }
-const EDGE_DEFAULTS = { type: 'smoothstep' }
+const EDGE_DEFAULTS = { type: 'way' }
 
 const newId = (p: string) => `${p}-${Math.random().toString(36).slice(2, 10)}`
 /** How far each repeated paste on the same board moves, so copies don't stack exactly on top of each other. */
@@ -90,7 +92,7 @@ function toRFNode(n: BNode, ids: Set<string>): RFNode {
 function toRFEdge(e: BEdge): RFEdge {
   const marker = { type: MarkerType.ArrowClosed, width: 18, height: 18, color: 'var(--edge)' }
   return {
-    id: e.id, source: e.from, target: e.to, sourceHandle: e.fromHandle ?? null, targetHandle: e.toHandle ?? null, label: e.label, type: 'smoothstep',
+    id: e.id, source: e.from, target: e.to, sourceHandle: e.fromHandle ?? null, targetHandle: e.toHandle ?? null, label: e.label, type: 'way',
     markerEnd: e.arrow === 'none' ? undefined : marker, markerStart: e.arrow === 'both' ? marker : undefined,
     style: e.style === 'dashed' ? { strokeDasharray: '6 4' } : undefined, data: { raw: e },
   }
@@ -291,14 +293,29 @@ function BoardInner({ tab, active }: { tab: Tab; active: boolean }) {
     }
   }, [rf, addNode, app])
 
-  /** A connection without a chosen side is drawn from the side that suits the shapes now. The file stays as it is. */
+  /** The way of each line now (boardRoute.mjs). Only drawn: a side that nobody chose stays open in the file. */
+  const ways = useMemo(() => boardWays(nodes.map((n) => ({ id: n.id, kind: n.data.raw.kind, parent: n.parentId, x: n.position.x, y: n.position.y, width: n.width, height: n.height })), edges.map((e) => ({ id: e.id, from: e.source, to: e.target, label: e.data?.raw.label, fromHandle: e.sourceHandle, toHandle: e.targetHandle })), { dragging: nodes.some((n) => n.dragging) }), [nodes, edges])
+  /** The lines of the shape under the mouse, or of the one selected shape, light up. */
+  const [hovered, setHovered] = useState<string | null>(null)
   const drawnEdges = useMemo(() => {
-    const at = openSides(nodes.map((n) => ({ id: n.id, kind: n.data.raw.kind, parent: n.parentId, x: n.position.x, y: n.position.y, width: n.width, height: n.height })), edges.map((e) => ({ id: e.id, from: e.source, to: e.target, fromHandle: e.sourceHandle, toHandle: e.targetHandle })))
-    return at.size ? edges.map((e) => { const s = at.get(e.id); return s ? { ...e, sourceHandle: s.from, targetHandle: s.to } : e }) : edges
-  }, [nodes, edges])
+    const lit = [hovered, sel.nodes.length === 1 ? sel.nodes[0] : null].filter((id) => id && !CONTAINERS.has(nodes.find((n) => n.id === id)?.data.raw.kind ?? 'group'))
+    return edges.map((e): RFEdge => {
+      const way = ways.get(e.id), near = lit.includes(e.source) || lit.includes(e.target)
+      return way ? { ...e, sourceHandle: way.from, targetHandle: way.to, className: near ? 'near' : undefined, zIndex: near ? 1 : 0, data: { ...e.data!, way } } : e
+    })
+  }, [nodes, edges, ways, hovered, sel.nodes])
 
   const selectedNodes = nodes.filter((n) => sel.nodes.includes(n.id))
   const selectedEdge = edges.find((e) => sel.edges.includes(e.id))
+
+  /** Give every shape a new place. The sides that lines were drawn from suited the old places, so they are left open again. */
+  const autoLayout = () => {
+    const at = layoutBoard(nodes.map((n) => ({ id: n.id, parent: n.parentId, w: n.width ?? SIZE[n.data.raw.kind]?.w ?? 160, h: n.height ?? SIZE[n.data.raw.kind]?.h ?? 70 })), edges.map((e) => ({ from: e.source, to: e.target })))
+    setNodes((ns) => ns.map((n) => { const p = at.get(n.id); return p ? { ...n, position: { x: p.x, y: p.y }, width: p.w, height: p.h } : n }))
+    setEdges((es) => es.map((e) => ({ ...e, sourceHandle: null, targetHandle: null })))
+    commit()
+    setTimeout(() => rf.fitView({ ...FIT, duration: 300 }), 50)
+  }
 
   const groupSelection = () => {
     const chosen = selectedNodes.filter((n) => !n.parentId)
@@ -528,6 +545,7 @@ function BoardInner({ tab, active }: { tab: Tab; active: boolean }) {
       { label: 'Redo', hint: 'Ctrl+Shift+Z', icon: 'redo', disabled: readOnly || !undo.canRedo(), run: () => restore(undo.redo(toData())) },
       items.paste(spot.screen), items.selectAll,
       'sep',
+      { label: 'Arrange shapes', icon: 'layout', disabled: readOnly || !nodes.length, run: autoLayout },
       items.fit,
       { label: 'Snap to grid', icon: snap ? 'check' : undefined, run: () => setSnap(!snap) },
       { label: 'Object list', hint: 'Alt+O', icon: 'list', run: () => toggleList(true) },
@@ -562,6 +580,7 @@ function BoardInner({ tab, active }: { tab: Tab; active: boolean }) {
     setSel((cur) => (cur.nodes.join() === next.nodes.join() && cur.edges.join() === next.edges.join() ? cur : next))
   }, [])
   const nodeTypes = useMemo(() => ({ jnode: BoardNode }), [])
+  const edgeTypes = useMemo(() => ({ way: BoardLine }), [])
   const ctx = useMemo(() => ({ updateNode, setEditing, openRef: (id: string) => { const t = app.byId.get(id); if (t) app.openPath(t.path); else app.toast(`Linked item ${id} not found.`, 'error') }, titleOf: (id: string) => app.byId.get(id)?.title }), [updateNode, setEditing, app])
 
   if (error && !item) return <div className="empty">Could not open {tab.path}: {error}</div>
@@ -587,6 +606,7 @@ function BoardInner({ tab, active }: { tab: Tab; active: boolean }) {
           <button className="tb" title="Align top" onClick={() => align('top')} disabled={selectedNodes.length < 2}><Icon name="alignTop" /></button>
           <button className="tb" title="Center horizontally" onClick={() => align('hcenter')} disabled={selectedNodes.length < 2}><Icon name="alignH" /></button>
           <button className="tb" title="Center vertically" onClick={() => align('vcenter')} disabled={selectedNodes.length < 2}><Icon name="alignV" /></button>
+          <button className="tb" title="Arrange all shapes by their connections" onClick={autoLayout} disabled={readOnly || !nodes.length}><Icon name="layout" /> Arrange</button>
           <span className="sep" />
           <button className={`tb${showList ? ' on' : ''}`} title="Object list (Alt+O): every shape and connection, usable from the keyboard" aria-pressed={showList} onClick={() => toggleList(false)}><Icon name="list" /> Objects</button>
           <label className="check small"><input type="checkbox" checked={snap} onChange={(e) => setSnap(e.target.checked)} /> Snap</label>
@@ -612,9 +632,10 @@ function BoardInner({ tab, active }: { tab: Tab; active: boolean }) {
           <div className="canvas" ref={wrapRef} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' }} onDrop={onDrop}>
             <ReactFlow<RFNode, RFEdge>
               id={flowId}
-              nodes={nodes} edges={drawnEdges} nodeTypes={nodeTypes}
+              nodes={nodes} edges={drawnEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
               onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect}
               onNodeDragStop={onNodeDragStop}
+              onNodeMouseEnter={(_e, n) => setHovered(n.id)} onNodeMouseLeave={() => setHovered(null)}
               onSelectionChange={onSelectionChange}
               connectionMode={ConnectionMode.Loose} snapToGrid={snap} snapGrid={SNAP}
               deleteKeyCode={null} multiSelectionKeyCode={MULTI_KEYS}
@@ -684,6 +705,12 @@ const BoardNode = memo(function BoardNode({ id, data, selected }: NodeProps<RFNo
     </>
   )
 })
+
+/** A connection, drawn the way that boardRoute.mjs found for it. */
+function BoardLine({ id, data, label, markerStart, markerEnd, style }: EdgeProps<RFEdge>) {
+  const way = data?.way
+  return way ? <BaseEdge id={id} path={way.path} label={label} labelX={way.label[0]} labelY={way.label[1]} markerStart={markerStart} markerEnd={markerEnd} style={style} /> : null
+}
 
 function NodeInspector({ node, update, onDelete }: { node: RFNode; update: (id: string, p: Partial<BNode>, extra?: Partial<RFNode>) => void; onDelete: () => void }) {
   const app = useApp()

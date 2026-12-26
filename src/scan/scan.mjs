@@ -25,6 +25,7 @@
  *
  * It runs in the page, so both services share it (as with the MySQL import).
  */
+import { layoutBoard } from "../editors/boardLayout.mjs";
 import { bottomOf, layoutErd } from "../editors/erdLayout.mjs";
 import { setFrontmatterKeys, splitFrontmatter } from "../frontmatter.mjs";
 import { withoutComments } from "./text.mjs";
@@ -250,26 +251,8 @@ function newErd(found, id) {
   return data;
 }
 
-const NODE = { width: 210, height: 84 }, COLUMN = 320, ROW = 124;
-
-/** Places boxes in columns, so that what uses something stands left of it. */
-export function layoutParts(keys, lines) {
-  const next = new Map(keys.map((k) => [k, lines.filter((l) => l.from === k && keys.includes(l.to)).sort((a, b) => b.n - a.n).map((l) => l.to)]));
-  // Walk from the boxes that nothing points at. A line back to a box still being walked closes a circle and does not count.
-  const into = (k) => lines.filter((l) => l.to === k).length, column = new Map(), order = [], open = new Set(), back = new Set();
-  const walk = (k) => { if (column.has(k)) return; open.add(k); column.set(k, 0); for (const n of next.get(k)) if (open.has(n)) back.add(`${k}\n${n}`); else walk(n); open.delete(k); order.unshift(k); };
-  for (const k of [...keys].sort((a, b) => into(a) - into(b) || next.get(b).length - next.get(a).length)) walk(k);
-  for (const k of order) for (const n of next.get(k)) if (!back.has(`${k}\n${n}`)) column.set(n, Math.max(column.get(n), column.get(k) + 1));
-  const columns = [];
-  for (const k of order) (columns[column.get(k)] ??= []).push(k);
-  const used = columns.filter(Boolean), tall = Math.max(...used.map((c) => c.length)), place = new Map();
-  used.forEach((c, x) => {
-    // Beside what points at it, to keep lines short.
-    const wish = (k) => { const ys = lines.filter((l) => l.to === k && place.has(l.from)).map((l) => place.get(l.from).y); return ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : 0; };
-    [...c].sort((a, b) => wish(a) - wish(b)).forEach((k, i) => place.set(k, { x: x * COLUMN, y: Math.round((i + (tall - c.length) / 2) * ROW) }));
-  });
-  return place;
-}
+/** Size of a box, and how far apart boxes stand that are added to a board later. */
+const NODE = { width: 210, height: 84 }, COLUMN = 270;
 
 const partNode = (p, id, place) => {
   const text = [p.inside ? `In ${p.inside}` : "", p.text, p.rest ? "Rest of the folder" : ""].filter(Boolean).join(". ");
@@ -280,11 +263,12 @@ const lineEdge = (l, id, from, to) => ({ id, from, to, ...(l.kind === "imports" 
 function newBoard(found, id, erdId) {
   const newId = idMaker(new Set()), ids = new Map();
   const boxes = [...found.parts.map((p) => ({ key: p.path, p })), ...found.outside.map((o) => ({ key: o.key, o }))];
-  const place = layoutParts(boxes.map((b) => b.key), found.lines);
+  const at = layoutBoard(boxes.map((b) => ({ id: b.key, w: NODE.width, h: NODE.height })), found.lines);
+  const place = (key) => ({ x: at.get(key).x, y: at.get(key).y });
   const nodes = boxes.map(({ key, p, o }) => {
     const nid = newId("n", p ? p.label : o.label);
     ids.set(key, nid);
-    return p ? partNode(p, nid, place.get(key)) : { id: nid, kind: o.kind, label: o.label, code: key, ...(o.kind === "database" && erdId ? { ref: erdId } : {}), ...place.get(key), ...NODE };
+    return p ? partNode(p, nid, place(key)) : { id: nid, kind: o.kind, label: o.label, code: key, ...(o.kind === "database" && erdId ? { ref: erdId } : {}), ...place(key), ...NODE };
   });
   const edges = found.lines.map((l) => lineEdge(l, newId("e", `${ids.get(l.from)}-${ids.get(l.to)}`), ids.get(l.from), ids.get(l.to)));
   return { formatVersion: 1, id, type: "board", title: "Parts of the code", status: "draft", description: "Drafted by a code scan. Each box is a folder. A solid line is an import that is in the code. A dashed line is a guess: one side mentions an address that the other answers.", scan: { hidden: found.hidden }, nodes, edges };
