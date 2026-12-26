@@ -71,7 +71,8 @@ test("keeps the previous version in history on every overwrite", async () => {
   const { ws, done } = await freshWorkspace();
   try {
     const doc = await ws.createItem({ type: "doc", title: "History", content: "# History\n\nv1\n" }, "ui");
-    await ws.updateItem(doc.id, { ifRevision: doc.rev, content: doc.content.replace("v1", "v2") }, "agent");
+    // With the line ends, because the random id of the document can have "v1" in it too.
+    await ws.updateItem(doc.id, { ifRevision: doc.rev, content: doc.content.replace("\nv1\n", "\nv2\n") }, "agent");
     const versions = await ws.history(doc.id);
     assert.equal(versions.length, 1);
   } finally { await done(); }

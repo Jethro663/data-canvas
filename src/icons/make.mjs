@@ -23,7 +23,7 @@ const UI = {
   collapse: 'unfold_less', split: 'splitscreen_right', eye: 'visibility', code: 'code', pen: 'edit', history: 'history', bold: 'format_bold', italic: 'format_italic',
   strike: 'format_strikethrough', inlineCode: 'code', h: 'title', list: 'format_list_bulleted', olist: 'format_list_numbered', task: 'checklist', quote: 'format_quote',
   table: 'table', hr: 'horizontal_rule', undo: 'undo', redo: 'redo', codeBlock: 'code_blocks', download: 'download', upload: 'ios_share', fit: 'fit_screen', layout: 'auto_awesome_mosaic',
-  check: 'check', palette: 'terminal', sun: 'light_mode', moon: 'dark_mode', plug: 'power', copy: 'content_copy', sync: 'sync', save: 'save', more: 'more_vert',
+  check: 'check', palette: 'terminal', sun: 'light_mode', moon: 'dark_mode', plug: 'power', copy: 'content_copy', cut: 'content_cut', paste: 'content_paste', duplicate: 'library_add', ungroup: 'ungroup', swap: 'swap_horiz', sync: 'sync', save: 'save', more: 'more_vert',
   sidebar: 'left_panel_open', sidebarOpen: 'left_panel_close', pack: 'package_2', noteAdd: 'add_notes', pin: 'keep', up: 'arrow_upward', down: 'arrow_downward',
   alignLeft: 'align_horizontal_left', alignTop: 'align_vertical_top', alignH: 'align_horizontal_center', alignV: 'align_vertical_center',
   box: 'rectangle', note: 'sticky_note_2', text: 'title', actor: 'person', client: 'devices', service: 'dns', database: 'database', queue: 'stacks', storage: 'hard_drive',

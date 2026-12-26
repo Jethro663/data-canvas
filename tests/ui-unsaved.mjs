@@ -4,6 +4,8 @@
  * Each step makes unsaved changes, then does something that used to lose them:
  * a slow save, a failed save, a split view, a moved file, another folder, a
  * restarted service. It starts the service directly, so build first.
+ * The steps from "drawing:" on use the keys and right-click menus of the board
+ * and the ERD (src/editors/canvasInput.tsx) and check the files on disk.
  *
  * Usage:  node tests/ui-unsaved.mjs [part of a step's name]
  * Not part of `npm test`, because it needs Playwright and a browser. It reads
@@ -360,6 +362,132 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await t.save();
     await until(async () => (await read("jdc/docs/sign-in-api.md")).includes("and after"), "the next edit in the new place");
     if (process.env.JDC_SHOTS) await page.screenshot({ path: path.join(process.env.JDC_SHOTS, "moved.png") });
+  });
+
+  // ---- drawing: keys and right-click menus
+  const BOARD = "jdc/boards/sign-in-system.board.json", ERD = "jdc/models/identity.erd.json";
+  const shape = (page, id) => page.locator(`.pane:not(.hidden) .react-flow__node[data-id="${id}"]`);
+  /** An empty spot of the drawing in front: the top left corner, a little inwards. */
+  const EMPTY = { x: 25, y: 25 };
+  const ground = (page) => page.locator(".pane:not(.hidden) .react-flow__pane");
+  const item = (page, name) => page.getByRole("menuitem", { name, exact: true });
+  const drawing = (t, file) => async () => JSON.parse(await t.read(file));
+  const picture = async (page, label) => { if (!process.env.JDC_SHOTS) return; await page.waitForTimeout(300); await page.screenshot({ path: path.join(process.env.JDC_SHOTS, `${name}-${label}.png`) }); };
+  /** Open a drawing and wait until it has been framed. */
+  const show = async (t, title, id) => { await t.open(title); await shape(t.page, id).waitFor(); await t.page.waitForTimeout(400); };
+
+  await step("drawing: right click on empty board space adds a shape there, and undo works after a delete", async (t) => {
+    const { page } = t, board = drawing(t, BOARD), before = await board();
+    await show(t, "Sign-in system", "spa");
+    await ground(page).click({ button: "right", position: { x: 60, y: 40 } });
+    await item(page, "Add shape").hover();
+    await item(page, "Queue").waitFor();
+    await picture(page, "menu-board");
+    await item(page, "Queue").click();
+    await until(async () => (await board()).nodes.length === before.nodes.length + 1, "the new shape on disk");
+    const added = (await board()).nodes.at(-1), box = await shape(page, added.id).boundingBox(), pane = await ground(page).boundingBox();
+    expect(added.kind === "queue" && Math.abs(box.x + box.width / 2 - pane.x - 60) < 12 && Math.abs(box.y + box.height / 2 - pane.y - 40) < 12, "a queue where the mouse was");
+    // The focused shape goes away with this, and so does the focus.
+    await shape(page, added.id).click();
+    await page.keyboard.press("Delete");
+    await until(async () => (await board()).nodes.length === before.nodes.length, "the delete on disk");
+    await page.keyboard.press(`${MOD}+z`);
+    await until(async () => (await board()).nodes.length === before.nodes.length + 1, "undo on disk");
+    await page.keyboard.press(`${MOD}+Shift+z`);
+    await until(async () => (await board()).nodes.length === before.nodes.length, "redo on disk");
+  });
+
+  await step("drawing: a copied shape stays in its boundary, and the boundary can be taken apart", async (t) => {
+    const { page } = t, board = drawing(t, BOARD), before = await board();
+    await show(t, "Sign-in system", "db");
+    await shape(page, "db").click();
+    await page.keyboard.press(`${MOD}+c`);
+    await page.keyboard.press(`${MOD}+v`);
+    await until(async () => (await board()).nodes.length === before.nodes.length + 1, "the copy on disk");
+    const copy = (await board()).nodes.at(-1);
+    expect(copy.parent === "server" && copy.x === 290 && copy.y === 70, `the copy in the boundary, got ${JSON.stringify(copy)}`);
+    await page.keyboard.press("ArrowRight");
+    await until(async () => (await board()).nodes.at(-1).x === 300, "the arrow key on disk");
+    await shape(page, "server").click({ position: { x: 12, y: 60 } });
+    await page.keyboard.press(`${MOD}+Shift+g`);
+    await until(async () => (await board()).nodes.every((n) => n.id !== "server"), "the boundary gone");
+    const db = (await board()).nodes.find((n) => n.id === "db");
+    expect(db.parent === undefined && db.x === 710 && db.y === 60, `the database where it was, got ${JSON.stringify(db)}`);
+  });
+
+  await step("drawing: the menu of a shape copies it, and the menu of empty space pastes it at the mouse", async (t) => {
+    const { page } = t, board = drawing(t, BOARD), before = await board();
+    await show(t, "Sign-in system", "google");
+    await shape(page, "google").click({ button: "right" });
+    await item(page, "Copy").click();
+    await ground(page).click({ button: "right", position: EMPTY });
+    await item(page, "Paste").click();
+    await until(async () => (await board()).nodes.length === before.nodes.length + 1, "the pasted shape on disk");
+    const id = (await board()).nodes.at(-1).id, box = await shape(page, id).boundingBox(), pane = await ground(page).boundingBox();
+    expect(Math.abs(box.x - pane.x - EMPTY.x) < 12 && Math.abs(box.y - pane.y - EMPTY.y) < 12, "the copy at the mouse");
+    // The same menu without a mouse: the menu key, then arrows.
+    await page.keyboard.press("Escape");
+    await page.locator(".pane:not(.hidden) .board-root").dispatchEvent("contextmenu");
+    await item(page, "Add shape").waitFor();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await until(async () => (await board()).nodes.at(-1).kind === "service", "a service added with the keyboard");
+  });
+
+  await step("drawing: keys leave a drawing in a hidden tab alone", async (t) => {
+    const { page } = t, board = drawing(t, BOARD), erd = drawing(t, ERD), before = await board();
+    await show(t, "Sign-in system", "google");
+    await shape(page, "google").click();
+    await show(t, "Identity", "roles");
+    await shape(page, "roles").locator(".ehead").click();
+    await page.keyboard.press("Delete");
+    await until(async () => (await erd()).entities.length === 3, "the table deleted on disk");
+    await page.waitForTimeout(1200);
+    expect((await board()).nodes.length === before.nodes.length, "the shape in the hidden tab to stay");
+  });
+
+  await step("drawing: an ERD table is copied, cut, pasted back with its keys, and undone", async (t) => {
+    const { page } = t, erd = drawing(t, ERD), before = await erd();
+    await show(t, "Identity", "roles");
+    await shape(page, "user_roles").locator(".ehead").click();
+    await page.keyboard.press(`${MOD}+c`);
+    await page.keyboard.press(`${MOD}+v`);
+    await until(async () => (await erd()).entities.length === 5, "the copy on disk");
+    let now = await erd();
+    expect(now.entities.at(-1).name === "user_roles_copy" && now.relationships.length === before.relationships.length + 2, "a copy with both foreign keys");
+    await page.keyboard.press(`${MOD}+z`);
+    await until(async () => (await erd()).entities.length === 4, "undo on disk");
+    await shape(page, "roles").locator(".ehead").click();
+    await page.keyboard.press(`${MOD}+x`);
+    await until(async () => (await erd()).entities.length === 3, "the cut on disk");
+    await page.keyboard.press(`${MOD}+v`);
+    await until(async () => (await erd()).entities.length === 4, "the paste on disk");
+    now = await erd();
+    const sorted = (list) => JSON.stringify([...list].sort((a, b) => a.id.localeCompare(b.id)));
+    expect(sorted(now.entities) === sorted(before.entities) && sorted(now.relationships) === sorted(before.relationships), "the same table and relationships as before the cut");
+    await page.keyboard.press(`${MOD}+a`);
+    await page.getByText("4 tables selected").waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByRole("heading", { name: "Model" }).waitFor();
+  });
+
+  await step("drawing: right click on empty ERD space adds a table there, and F2 names it", async (t) => {
+    const { page } = t, erd = drawing(t, ERD);
+    await show(t, "Identity", "roles");
+    await ground(page).click({ button: "right", position: EMPTY });
+    await picture(page, "menu-erd");
+    await item(page, "Add table").click();
+    await page.keyboard.press("F2");
+    await page.locator(".inspector input:focus").waitFor();
+    await page.keyboard.type("teams");
+    await page.keyboard.press("Tab");
+    await until(async () => (await erd()).entities.at(-1).name === "teams", "the named table on disk");
+    const id = (await erd()).entities.at(-1).id;
+    await shape(page, id).click({ button: "right" });
+    await picture(page, "menu-table");
+    await item(page, "Add field").click();
+    await until(async () => (await erd()).entities.at(-1).fields.length === 2, "the new field on disk");
   });
 
   await browser.close();

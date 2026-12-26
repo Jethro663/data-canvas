@@ -307,12 +307,14 @@ button, .tree-row, .tab, .palette li, .input, .btn, .chip { transition: backgrou
 .toast.agent > svg { color: var(--done); }
 .ctxmenu { position: fixed; z-index: 150; background: var(--widget); box-shadow: 0 8px 28px var(--shadow); border: 1px solid var(--border); border-radius: 6px; padding: 4px; min-width: 210px; max-width: min(420px, 94vw); overflow: auto; animation: drop var(--ease); }
 .ctxmenu button { display: flex; align-items: center; width: 100%; text-align: left; background: none; border: 0; border-radius: 4px; padding: 4px 10px 4px 8px; cursor: pointer; gap: 9px; min-height: 26px; transition: none; }
-.ctxmenu button:hover, .ctxmenu button:focus { background: var(--selected); color: var(--on-selected); outline: none; }
+.ctxmenu button:hover:not(:disabled), .ctxmenu button:focus, .ctxmenu button[aria-expanded=true] { background: var(--selected); color: var(--on-selected); outline: none; }
 .ctxmenu button .mi { width: 17px; height: 17px; display: grid; flex-shrink: 0; color: var(--muted); }
 .ctxmenu button .mi svg { width: 17px; height: 17px; }
 .ctxmenu button .ml { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ctxmenu button .mh { color: var(--muted); font-size: 11.5px; padding-left: 14px; }
-.ctxmenu button:is(:hover, :focus) :is(.mi, .mh) { color: inherit; }
+.ctxmenu button .mh svg { width: 15px; height: 15px; display: block; }
+.ctxmenu button:is(:hover, :focus, [aria-expanded=true]):not(:disabled) :is(.mi, .mh) { color: inherit; }
+.ctxmenu button:disabled { opacity: .45; cursor: default; }
 .ctxmenu hr { border: 0; border-top: 1px solid var(--border); margin: 4px 6px; }
 
 /* welcome (also shown on its own, when no folder is open) */

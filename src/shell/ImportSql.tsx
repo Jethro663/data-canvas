@@ -14,14 +14,16 @@ export const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 
 type Props = {
   /** Ask for a title for the new ERD. */
   titled?: boolean
+  /** Code to begin with, such as what was pasted onto the canvas. */
+  start?: string
   /** Tables already in the open ERD. */
   existing?: NonNullable<Parameters<typeof mysqlToErd>[1]>['existing']
   onImport: (d: ErdImport, title: string) => void
   onClose: () => void
 }
 
-export function ImportSqlDialog({ titled, existing, onImport, onClose }: Props) {
-  const [text, setText] = useState('')
+export function ImportSqlDialog({ titled, start = '', existing, onImport, onClose }: Props) {
+  const [text, setText] = useState(start)
   // A chosen file is kept out of the text box: a dump with its rows can be far larger than a text box can handle.
   const [file, setFile] = useState('')
   const [title, setTitle] = useState('')

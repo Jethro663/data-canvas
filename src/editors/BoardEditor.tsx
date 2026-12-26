@@ -10,7 +10,9 @@
  * Editing: drag shapes from the palette (or files from the explorer, which
  * become document cards linked by id), connect nodes from their edge handles,
  * double-click to rename, drag a node into a group/boundary to nest it.
- * Changes autosave; Ctrl+Z / Ctrl+Shift+Z undo and redo.
+ * Changes autosave. The keys and the right-click menus are in canvasInput.tsx;
+ * `menuFor` below says what each menu offers. Only here: Ctrl+G groups,
+ * Ctrl+Shift+G takes a group apart, Alt+O opens the object list.
  *
  * Copy/paste: Ctrl+C / Ctrl+X / Ctrl+V copy, cut and paste the selected
  * shapes (with anything nested in them and the connections between them) as
@@ -36,7 +38,8 @@ import { Icon } from '../icons'
 import { openSides } from '../export/diagrams.mjs'
 import { BOARD_TEMPLATES } from '../templates'
 import { copySelection, parseClipboard, pasteNodes, payloadBounds, type BoardClipboard } from './boardClipboard.mjs'
-import { letterOf } from '../keys'
+import { useCanvasInput, type Point, type Shared, type Spot } from './canvasInput'
+import type { MenuItem } from '../shell/Menu'
 
 type BNode = { id: string; kind: string; label?: string; text?: string; x: number; y: number; width?: number; height?: number; parent?: string; ref?: string; color?: string; [k: string]: unknown }
 type BEdge = { id: string; from: string; to: string; label?: string; style?: 'solid' | 'dashed'; arrow?: 'end' | 'both' | 'none'; fromHandle?: string; toHandle?: string; [k: string]: unknown }
@@ -57,18 +60,16 @@ export const KINDS: { kind: string; label: string; w: number; h: number }[] = [
 const SIZE = Object.fromEntries(KINDS.map((k) => [k.kind, k]))
 const CONTAINERS = new Set(['group', 'boundary'])
 const COLORS = ['', '#3794ff', '#89d185', '#cca700', '#f14c4c', '#b180d7', '#4ec9b0', '#ce9178']
+const COLOR_NAMES: Record<string, string> = { '': 'Default', '#3794ff': 'Blue', '#89d185': 'Green', '#cca700': 'Yellow', '#f14c4c': 'Red', '#b180d7': 'Purple', '#4ec9b0': 'Teal', '#ce9178': 'Orange' }
 const sides = [['t', Position.Top], ['r', Position.Right], ['b', Position.Bottom], ['l', Position.Left]] as const
 
 // Stable props for React Flow: new array/object literals on every render make it update its store in a loop.
 const SNAP: [number, number] = [10, 10]
-const DELETE_KEYS = ['Delete', 'Backspace']
 const MULTI_KEYS = ['Shift', 'Meta', 'Control']
 const PRO = { hideAttribution: true }
 const EDGE_DEFAULTS = { type: 'smoothstep' }
 
 const newId = (p: string) => `${p}-${Math.random().toString(36).slice(2, 10)}`
-/** True when a key or clipboard event comes from a text field, which keeps its normal behaviour. */
-const isTyping = (t: EventTarget | null) => !!(t as HTMLElement | null)?.closest?.('input,textarea,select,[contenteditable="true"]')
 /** How far each repeated paste on the same board moves, so copies don't stack exactly on top of each other. */
 const PASTE_STEP = 30
 /** Longest plain text that pasting turns into a note. */
@@ -99,7 +100,7 @@ export function BoardEditor(props: { tab: Tab; active: boolean }) {
   return <ReactFlowProvider><BoardInner {...props} /></ReactFlowProvider>
 }
 
-function BoardInner({ tab }: { tab: Tab; active: boolean }) {
+function BoardInner({ tab, active }: { tab: Tab; active: boolean }) {
   // Arrowheads and the dotted ground are found by an id with this in it. Shared with a diagram in a hidden tab, they would vanish.
   const flowId = useId()
   const app = useApp()
@@ -117,6 +118,7 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
   const lastSnap = useRef<Board | null>(null)
   const undo = useUndo<Board>()
   const wrapRef = useRef<HTMLDivElement>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
   const fitted = useRef(false)
   const [showList, setShowList] = useState(() => localStorage.getItem(LIST_PREF) === '1')
   const listRef = useRef<HTMLUListElement>(null)
@@ -220,7 +222,7 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
     commit()
   }, [setNodes, commit])
   const updateEdge = useCallback((id: string, patch: Partial<BEdge>) => {
-    setEdges((es) => es.map((e) => (e.id === id ? toRFEdge({ ...(e.data!.raw), ...patch, id: e.id, from: e.source, to: e.target, fromHandle: e.sourceHandle ?? undefined, toHandle: e.targetHandle ?? undefined }) : e)))
+    setEdges((es) => es.map((e) => (e.id === id ? { ...toRFEdge({ ...(e.data!.raw), ...patch, id: e.id, from: e.source, to: e.target, fromHandle: e.sourceHandle ?? undefined, toHandle: e.targetHandle ?? undefined }), selected: e.selected } : e)))
     commit()
   }, [setEdges, commit])
   const setEditing = useCallback((id: string, editing: boolean) => setNodes((ns) => ns.map((n) => (n.id === id ? { ...n, data: { ...n.data, editing } } : n))), [setNodes])
@@ -228,15 +230,15 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
   /** Absolute canvas position of a node (children store positions relative to their parent). */
   const absPos = useCallback((id: string) => rf.getInternalNode(id)?.internals.positionAbsolute ?? { x: 0, y: 0 }, [rf])
 
-  /** Find the innermost container under a point, excluding a node and its descendants. */
-  const containerAt = useCallback((pt: { x: number; y: number }, exclude?: string) => {
+  /** Find the innermost container under a point that is larger than `area`, excluding a node and its descendants. */
+  const containerAt = useCallback((pt: { x: number; y: number }, exclude?: string, area = 0) => {
     const isDesc = (id: string): boolean => { let cur = nodes.find((n) => n.id === id); while (cur?.parentId) { if (cur.parentId === exclude) return true; cur = nodes.find((n) => n.id === cur!.parentId) } return false }
     let best: RFNode | null = null
     for (const n of nodes) {
       if (!CONTAINERS.has(n.data.raw.kind) || n.id === exclude || (exclude && isDesc(n.id))) continue
       const p = absPos(n.id)
       const w = n.width ?? 0, h = n.height ?? 0
-      if (pt.x >= p.x && pt.y >= p.y && pt.x <= p.x + w && pt.y <= p.y + h) if (!best || (w * h < (best.width ?? 0) * (best.height ?? 0))) best = n
+      if (w * h > area && pt.x >= p.x && pt.y >= p.y && pt.x <= p.x + w && pt.y <= p.y + h) if (!best || (w * h < (best.width ?? 0) * (best.height ?? 0))) best = n
     }
     return best
   }, [nodes, absPos])
@@ -325,11 +327,46 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
     commit()
   }
 
-  const duplicate = () => {
-    const ids = new Set(nodes.map((n) => n.id))
-    const copies = selectedNodes.filter((n) => !CONTAINERS.has(n.data.raw.kind)).map((n) => { const raw = { ...n.data.raw, id: newId('n'), x: Math.round(n.position.x + 30), y: Math.round(n.position.y + 30), parent: n.parentId }; ids.add(raw.id); return raw })
-    setNodes((ns) => [...ns.map((n) => ({ ...n, selected: false })), ...copies.map((r) => ({ ...toRFNode(r, ids), selected: true }))])
+  /** Take the selected groups and boundaries apart. What was in them stays where it is. */
+  const ungroupSelection = () => {
+    const gone = new Set(selectedNodes.filter((n) => CONTAINERS.has(n.data.raw.kind)).map((n) => n.id))
+    if (!gone.size) { app.toast('Select a group or boundary to take apart.', 'info'); return }
+    const byId = new Map(nodes.map((n) => [n.id, n]))
+    const kept = nodes.filter((n) => !gone.has(n.id)).map((n) => {
+      if (!n.parentId || !gone.has(n.parentId)) return n
+      let up = n.parentId as string | undefined
+      while (up && gone.has(up)) up = byId.get(up)?.parentId
+      const p = absPos(n.id), at = up ? absPos(up) : { x: 0, y: 0 }
+      return { ...n, parentId: up, position: { x: p.x - at.x, y: p.y - at.y }, selected: true }
+    })
+    const order = orderByParent(kept.map((n) => ({ ...n.data.raw, parent: n.parentId }))).map((x) => x.id)
+    setNodes(order.map((id) => kept.find((n) => n.id === id)!))
+    setEdges((es) => es.filter((e) => !gone.has(e.source) && !gone.has(e.target)))
     commit()
+  }
+
+  /** Add copied shapes, moved by `offset`. One that lands in a group or boundary goes into it, as when you drop it there. */
+  const addCopies = (clip: BoardClipboard<BNode, BEdge>, offset: Point) => {
+    const pasted = pasteNodes(clip, { offset, newId, takenIds: new Set(nodes.map((n) => n.id)) })
+    const top = new Set(pasted.nodes.filter((n) => !n.parent).map((n) => n.id))
+    const placed = pasted.nodes.map((n) => {
+      if (!top.has(n.id)) return n
+      const w = n.width ?? SIZE[n.kind]?.w ?? 160, h = n.height ?? SIZE[n.kind]?.h ?? 70
+      const inside = containerAt({ x: n.x + w / 2, y: n.y + h / 2 }, undefined, w * h)
+      if (!inside) return n
+      const p = absPos(inside.id)
+      return { ...n, parent: inside.id, x: Math.round(n.x - p.x), y: Math.round(n.y - p.y) }
+    })
+    const ids = new Set([...nodes, ...placed].map((n) => n.id))
+    const added = orderByParent(placed).map((n) => ({ ...toRFNode(n, ids), selected: top.has(n.id) }))
+    setNodes((cur) => [...cur.map((n) => ({ ...n, selected: false })), ...added])
+    setEdges((cur) => [...cur.map((x) => ({ ...x, selected: false })), ...pasted.edges.map(toRFEdge)])
+    commit()
+    return pasted.nodes.length
+  }
+  const duplicate = () => {
+    const clip = copySelection(toData(), sel.nodes)
+    if (clip) addCopies(clip, { x: PASTE_STEP, y: PASTE_STEP })
   }
 
   const insertTemplate = (key: string) => {
@@ -346,50 +383,44 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
     setTimeout(() => rf.fitView({ ...FIT, duration: 300 }), 50)
   }
 
-  // ---- copy / paste, when the focus is inside this board
+  // ---- keyboard, clipboard and right click (canvasInput.tsx)
   const readOnly = !!item?.errors.length
-  const onCopyOrCut = (e: ClipboardEvent, cut: boolean) => {
-    if (!e.clipboardData || !sel.nodes.length) return
-    const clip = copySelection(toData(), sel.nodes)
-    if (!clip) return
-    e.preventDefault()
+  const shapes = (n: number) => `${n} shape${n === 1 ? '' : 's'}`
+  const copy = (cut: boolean) => {
+    const clip = sel.nodes.length ? copySelection(toData(), sel.nodes) : null
+    if (!clip) return null
     const text = JSON.stringify(clip, null, 2)
-    e.clipboardData.setData('text/plain', text)
     // After a cut the first paste lands in place; after a copy it is offset.
     pasteCount.current = { text, n: cut ? -1 : 0 }
-    const what = `${clip.nodes.length} shape${clip.nodes.length === 1 ? '' : 's'}`
-    if (cut && !readOnly) { rf.deleteElements({ nodes: sel.nodes.map((id) => ({ id })) }); app.toast(`Cut ${what}.`, 'info') }
-    else app.toast(`Copied ${what}.`, 'info')
+    return { text, what: shapes(clip.nodes.length) }
   }
-
-  const onPaste = (e: ClipboardEvent) => {
-    if (!e.clipboardData || readOnly) return
-    const text = e.clipboardData.getData('text/plain')
+  const paste = (text: string, at?: Point) => {
+    const spot = at && rf.screenToFlowPosition(at)
     const clip = parseClipboard(text) as BoardClipboard<BNode, BEdge> | null
-    if (!clip) {
-      const plain = text.trim()
-      if (plain) { e.preventDefault(); addNode('note', undefined, { label: plain.slice(0, MAX_PASTED_TEXT) }) }
-      return
-    }
-    e.preventDefault()
-    let offset: { x: number; y: number }
-    if (clip.source && clip.source === meta.id) {
+    if (!clip) { addNode('note', spot, { label: text.trim().slice(0, MAX_PASTED_TEXT) }); return }
+    let offset: Point
+    if (!spot && clip.source && clip.source === meta.id) {
       const n = pasteCount.current.text === text ? pasteCount.current.n + 1 : 1
       pasteCount.current = { text, n }
       offset = { x: PASTE_STEP * n, y: PASTE_STEP * n }
     } else {
-      // From another board: centre the pasted shapes in the current view.
+      // At the mouse, or from another board: in the middle of the current view.
       const b = payloadBounds(clip), c = viewCenter()
-      offset = { x: c.x - (b.x + b.width / 2), y: c.y - (b.y + b.height / 2) }
+      offset = spot ? { x: spot.x - b.x, y: spot.y - b.y } : { x: c.x - (b.x + b.width / 2), y: c.y - (b.y + b.height / 2) }
     }
-    const pasted = pasteNodes(clip, { offset, newId, takenIds: new Set(nodes.map((n) => n.id)) })
-    const ids = new Set([...nodes.map((n) => n.id), ...pasted.nodes.map((n) => n.id)])
-    const added = orderByParent(pasted.nodes).map((n) => ({ ...toRFNode(n, ids), selected: !n.parent }))
-    setNodes((cur) => [...cur.map((n) => ({ ...n, selected: false })), ...added])
-    setEdges((cur) => [...cur.map((x) => ({ ...x, selected: false })), ...pasted.edges.map(toRFEdge)])
-    commit()
-    app.toast(`Pasted ${pasted.nodes.length} shape${pasted.nodes.length === 1 ? '' : 's'}.`, 'info')
+    app.toast(`Pasted ${shapes(addCopies(clip, offset))}.`, 'info')
   }
+  const remove = () => { if (sel.nodes.length || sel.edges.length) void rf.deleteElements({ nodes: sel.nodes.map((id) => ({ id })), edges: sel.edges.map((id) => ({ id })) }) }
+  const nudge = (dx: number, dy: number) => {
+    if (!sel.nodes.length) return
+    const step = snap ? SNAP[0] : 5
+    // A shape inside a selected group moves with the group.
+    const carried = (n: RFNode): boolean => { const p = n.parentId && nodes.find((x) => x.id === n.parentId); return !!p && (sel.nodes.includes(p.id) || carried(p)) }
+    setNodes((ns) => ns.map((n) => (sel.nodes.includes(n.id) && !carried(n) ? { ...n, position: { x: n.position.x + dx * step, y: n.position.y + dy * step } } : n)))
+    commit()
+  }
+  /** Go to the first field of the inspector, once it shows what is selected. */
+  const toInspector = () => setTimeout(() => { const f = rootRef.current?.querySelector<HTMLInputElement>('.inspector textarea, .inspector input'); f?.focus(); f?.select() }, 0)
 
   // ---- selection from the object list
   /** Select one shape or connection (or add/remove a shape with `toggle`), and bring a shape into view. */
@@ -404,6 +435,10 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
   const selectAll = () => {
     setNodes((ns) => ns.map((n) => ({ ...n, selected: true })))
     setEdges((es) => es.map((x) => ({ ...x, selected: false })))
+  }
+  const reverse = (edge: RFEdge) => {
+    setEdges((es) => es.map((e) => (e.id === edge.id ? { ...toRFEdge({ ...e.data!.raw, id: e.id, from: e.target, to: e.source, fromHandle: e.targetHandle ?? undefined, toHandle: e.sourceHandle ?? undefined }), selected: e.selected } : e)))
+    commit()
   }
   const connect = (from: string, to: string, label: string) => {
     const raw: BEdge = { id: newId('e'), from, to, ...(label ? { label } : {}) }
@@ -451,29 +486,76 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
     } catch (e) { app.toast(`Export failed: ${(e as Error).message}`, 'error') }
   }
 
-  // Firefox sends these events to the page and not to the element with the focus, so listen on the window.
-  const rootRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const onClipboard = (e: ClipboardEvent) => {
-      const at = document.activeElement
-      if (e.defaultPrevented || !rootRef.current?.contains(at) || isTyping(at) || isTyping(e.target)) return
-      if (e.type === 'paste') onPaste(e); else onCopyOrCut(e, e.type === 'cut')
+  const menuFor = (spot: Spot, items: Shared): MenuItem[] => {
+    const at = rf.screenToFlowPosition(spot.screen)
+    const addShape: MenuItem = { label: 'Add shape', icon: 'plus', disabled: readOnly, items: KINDS.map((k) => ({ label: k.label, icon: k.kind, run: () => addNode(k.kind, at) })) }
+    if (spot.edge && selectedEdge) {
+      const raw = selectedEdge.data!.raw, id = selectedEdge.id
+      return [
+        { label: 'Edit label', hint: 'F2', icon: 'pen', disabled: readOnly, run: toInspector },
+        { label: 'Reverse direction', icon: 'swap', disabled: readOnly, run: () => reverse(selectedEdge) },
+        { label: raw.style === 'dashed' ? 'Make line solid' : 'Make line dashed', icon: 'hr', disabled: readOnly, run: () => updateEdge(id, { style: raw.style === 'dashed' ? 'solid' : 'dashed' }) },
+        'sep', items.remove,
+      ]
     }
-    const kinds = ['copy', 'cut', 'paste'] as const
-    for (const k of kinds) window.addEventListener(k, onClipboard)
-    return () => { for (const k of kinds) window.removeEventListener(k, onClipboard) }
-  })
-
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    const mod = e.ctrlKey || e.metaKey
-    if ((e.target as HTMLElement).closest('input,textarea,select')) return
-    if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); restore(undo.undo(toData())) }
-    else if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); restore(undo.redo(toData())) }
-    else if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicate() }
-    else if (mod && e.key.toLowerCase() === 'g') { e.preventDefault(); groupSelection() }
-    else if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); selectAll() }
-    else if (e.altKey && letterOf(e) === 'o') { e.preventDefault(); toggleList(true) }
+    if ((spot.node || spot.selection) && selectedNodes.length) {
+      const one = selectedNodes.length === 1 ? selectedNodes[0] : null
+      const ref = one?.data.raw.ref
+      const holds = selectedNodes.some((n) => CONTAINERS.has(n.data.raw.kind))
+      const paint = (color: string) => { setNodes((ns) => ns.map((n) => (sel.nodes.includes(n.id) ? { ...n, data: { ...n.data, raw: { ...n.data.raw, color: color || undefined } } } : n))); commit() }
+      return [
+        ...(ref ? [{ label: 'Open linked item', icon: 'doc', run: () => ctx.openRef(ref) }, 'sep'] as MenuItem[] : []),
+        ...(one && holds ? [addShape, 'sep'] as MenuItem[] : []),
+        ...(one ? [items.rename] : []),
+        items.cut, items.copy, ...(one && holds ? [items.paste(spot.screen)] : []), items.duplicate,
+        'sep',
+        { label: 'Colour', icon: 'dot', disabled: readOnly, items: COLORS.map((c) => ({ label: COLOR_NAMES[c], icon: 'dot', color: c || undefined, run: () => paint(c) })) },
+        ...(one ? [{ label: 'Change shape', icon: one.data.raw.kind, disabled: readOnly, items: KINDS.filter((k) => CONTAINERS.has(k.kind) === holds).map((k) => ({ label: k.label, icon: k.kind, run: () => updateNode(one.id, { kind: k.kind }) })) }] : [
+          { label: 'Align', icon: 'alignLeft', disabled: readOnly, items: [
+            { label: 'Left edges', icon: 'alignLeft', run: () => align('left') }, { label: 'Top edges', icon: 'alignTop', run: () => align('top') },
+            { label: 'Center horizontally', icon: 'alignH', run: () => align('hcenter') }, { label: 'Center vertically', icon: 'alignV', run: () => align('vcenter') }] }] as MenuItem[]),
+        { label: 'Group', hint: 'Ctrl+G', icon: 'group', disabled: readOnly, run: groupSelection },
+        ...(holds ? [{ label: 'Ungroup', hint: 'Ctrl+Shift+G', icon: 'ungroup', disabled: readOnly, run: ungroupSelection }] : []),
+        'sep', items.remove,
+      ]
+    }
+    return [
+      addShape,
+      { label: 'Add note', icon: 'note', disabled: readOnly, run: () => addNode('note', at) },
+      { label: 'Insert template', icon: 'layout', disabled: readOnly, items: Object.entries(BOARD_TEMPLATES).filter(([k]) => k !== 'blank').map(([k, t]) => ({ label: t.label, icon: 'board', run: () => insertTemplate(k) })) },
+      'sep',
+      { label: 'Undo', hint: 'Ctrl+Z', icon: 'undo', disabled: readOnly || !undo.canUndo(), run: () => restore(undo.undo(toData())) },
+      { label: 'Redo', hint: 'Ctrl+Shift+Z', icon: 'redo', disabled: readOnly || !undo.canRedo(), run: () => restore(undo.redo(toData())) },
+      items.paste(spot.screen), items.selectAll,
+      'sep',
+      items.fit,
+      { label: 'Snap to grid', icon: snap ? 'check' : undefined, run: () => setSnap(!snap) },
+      { label: 'Object list', hint: 'Alt+O', icon: 'list', run: () => toggleList(true) },
+      { label: 'Export', icon: 'download', disabled: !nodes.length, items: [
+        { label: 'PNG picture', icon: 'image', run: () => doExport('png', false) }, { label: 'SVG picture', icon: 'image', run: () => doExport('svg', false) }, { label: 'Copy as Mermaid', icon: 'code', run: () => doExport('mermaid', false) }] },
+    ]
   }
+
+  const input = useCanvasInput(rootRef, active, {
+    readOnly, copy, paste, remove, duplicate, selectAll, nudge,
+    undo: () => restore(undo.undo(toData())),
+    redo: () => restore(undo.redo(toData())),
+    clear: () => { setNodes((ns) => ns.map((n) => ({ ...n, selected: false }))); setEdges((es) => es.map((x) => ({ ...x, selected: false }))) },
+    rename: () => { if (sel.nodes.length === 1) setEditing(sel.nodes[0], true); else if (!sel.nodes.length && sel.edges.length === 1) toInspector() },
+    fit: () => { void rf.fitView({ ...FIT, duration: 300 }) },
+    more: (e, key, mod) => {
+      if (mod && key === 'g') { if (!readOnly) { if (e.shiftKey) ungroupSelection(); else groupSelection() } }
+      else if (e.altKey && key === 'o') toggleList(true)
+      else return false
+      return true
+    },
+    menu: menuFor,
+    pick: ({ node, edge, selection }) => {
+      if (selection || (node && sel.nodes.includes(node))) return
+      setNodes((ns) => ns.map((n) => ({ ...n, selected: n.id === node })))
+      setEdges((es) => es.map((x) => ({ ...x, selected: !node && x.id === edge })))
+    },
+  })
 
   const onSelectionChange = useCallback(({ nodes: n, edges: e }: { nodes: RFNode[]; edges: RFEdge[] }) => {
     const next = { nodes: n.map((x) => x.id), edges: e.map((x) => x.id) }
@@ -488,7 +570,7 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
 
   return (
     <BoardCtx.Provider value={ctx}>
-      <div className="board-root" ref={rootRef} tabIndex={-1} onKeyDown={onKeyDown}>
+      <div className="board-root" ref={rootRef} tabIndex={-1} onContextMenu={input.onContextMenu}>
         {deleted && <DeletedBanner onRecreate={() => { const saving = lastSnap.current; recreate(JSON.stringify(toData(), null, 2) + '\n').then(() => { if (lastSnap.current === saving) { dirtyRef.current = false; app.setDirty(tab.uid, false) } }).catch((e) => app.toast(`Save failed: ${e.message}`, 'error')) }} />}
         {incoming && <ConflictBanner mine={JSON.stringify(toData(), null, 2)} theirs={JSON.stringify(incoming.data, null, 2)} onTheirs={acceptIncoming} onMine={() => { keepMine(); saver.schedule() }} />}
         {item.errors.length > 0 && <div className="banner err">This board file has errors and is shown read-only until fixed: {item.errors.join('; ')}</div>}
@@ -523,7 +605,7 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
               listRef={listRef} nodes={nodes} edges={edges} sel={sel} readOnly={readOnly} titleOf={ctx.titleOf}
               onSelect={selectObject} onRename={(id, label) => updateNode(id, { label })} onConnect={connect}
               onDelete={(kind, id) => rf.deleteElements(kind === 'node' ? { nodes: [{ id }] } : { edges: [{ id }] })}
-              onEdit={() => (document.querySelector('.inspector textarea, .inspector input') as HTMLElement | null)?.focus()}
+              onEdit={toInspector}
               onClose={() => toggleList(false)}
             />
           )}
@@ -535,7 +617,7 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
               onNodeDragStop={onNodeDragStop}
               onSelectionChange={onSelectionChange}
               connectionMode={ConnectionMode.Loose} snapToGrid={snap} snapGrid={SNAP}
-              deleteKeyCode={DELETE_KEYS} multiSelectionKeyCode={MULTI_KEYS}
+              deleteKeyCode={null} multiSelectionKeyCode={MULTI_KEYS}
               forceColorMode={app.theme} minZoom={0.1} maxZoom={3}
               nodesDraggable={!item.errors.length} nodesConnectable={!item.errors.length}
               defaultEdgeOptions={EDGE_DEFAULTS} proOptions={PRO}
@@ -548,7 +630,7 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
           <aside className="inspector" aria-label="Inspector">
             {selectedNodes.length === 1 ? <NodeInspector node={selectedNodes[0]} update={updateNode} onDelete={() => { rf.deleteElements({ nodes: [{ id: selectedNodes[0].id }] }) }} />
               : selectedNodes.length > 1 ? <div><h4>{selectedNodes.length} nodes selected</h4><div className="hint">Ctrl+C copies them with the connections between them; paste with Ctrl+V here or on another board.</div><div className="actions"><button className="btn secondary small" onClick={groupSelection}>Group</button><button className="btn secondary small" onClick={duplicate}>Duplicate</button><button className="btn danger small" onClick={() => rf.deleteElements({ nodes: selectedNodes.map((n) => ({ id: n.id })) })}>Delete</button></div></div>
-              : selectedEdge ? <EdgeInspector edge={selectedEdge} update={updateEdge} onDelete={() => rf.deleteElements({ edges: [{ id: selectedEdge.id }] })} onReverse={() => { setEdges((es) => es.map((e) => (e.id === selectedEdge.id ? toRFEdge({ ...e.data!.raw, id: e.id, from: e.target, to: e.source, fromHandle: e.targetHandle ?? undefined, toHandle: e.sourceHandle ?? undefined }) : e))); commit() }} />
+              : selectedEdge ? <EdgeInspector edge={selectedEdge} update={updateEdge} onDelete={() => rf.deleteElements({ edges: [{ id: selectedEdge.id }] })} onReverse={() => reverse(selectedEdge)} />
               : (
                 <div>
                   <h4>Board</h4>
@@ -563,12 +645,13 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
                       </button>
                     ))}
                   </div>
-                  <div className="hint">Connect: drag from a node's edge dot to another node. Rename: double-click. Nest: drag a node into a group or boundary. Link a document: drag it from the Explorer onto the canvas. Delete: select and press Delete. Copy, cut and paste: Ctrl+C, Ctrl+X, Ctrl+V (works between boards). Keyboard only: open the object list with Alt+O.</div>
+                  <div className="hint">Connect: drag from a node's edge dot to another node. Rename: double-click. Nest: drag a node into a group or boundary. Link a document: drag it from the Explorer onto the canvas. Delete: select and press Delete. Copy, cut and paste: Ctrl+C, Ctrl+X, Ctrl+V (works between boards). Right-click the canvas, a shape or a line for everything else. Keyboard only: open the object list with Alt+O.</div>
                   {item.problems.length > 0 && <><h4>Problems</h4><div className="problems-list">{item.problems.map((p, i) => <div key={i} className={`sev-${p.severity}`}><Icon name={p.severity} />{p.message}</div>)}</div></>}
                 </div>
               )}
           </aside>
         </div>
+        {input.menu}
       </div>
     </BoardCtx.Provider>
   )

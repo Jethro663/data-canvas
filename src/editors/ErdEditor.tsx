@@ -16,6 +16,10 @@
  * (src/editors/erdSql.mjs),
  * Mermaid erDiagram, PNG/SVG. Problems (dangling keys, duplicate names) come
  * from the service's validation and are listed in the inspector.
+ *
+ * The keys and the right-click menus are in canvasInput.tsx; `menuFor` below
+ * says what each menu offers. Copied tables are JSON text (erdClipboard.mjs), so
+ * they can go to another ERD. Pasting CREATE TABLE code opens the import.
  */
 import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
@@ -35,6 +39,9 @@ import { footText, layoutErd, placesOf, tableSize } from './erdLayout.mjs'
 import { routeErd, type Route } from './erdRoute.mjs'
 import type { ErdImport } from './erdImport.mjs'
 import { ImportSqlDialog, count } from '../shell/ImportSql'
+import { useCanvasInput, type Point, type Shared, type Spot } from './canvasInput'
+import { copyEntities, parseClipboard, pasteEntities, type ErdClipboard } from './erdClipboard.mjs'
+import type { MenuItem } from '../shell/Menu'
 
 type Field = { id: string; name: string; type?: string; nullable?: boolean; pk?: boolean; unique?: boolean; default?: string; references?: { entity: string; field?: string }; note?: string; [k: string]: unknown }
 type Index = { id: string; name?: string; fields: string[]; unique?: boolean; type?: 'index' | 'fulltext'; note?: string; [k: string]: unknown }
@@ -48,7 +55,9 @@ type REdge = Edge<{ rel: Rel; route: Route }, 'rel'>
 
 const TYPES = ['bigint unsigned', 'bigint', 'int', 'smallint', 'tinyint(1)', 'varchar(255)', 'char(36)', 'text', 'longtext', 'boolean', 'date', 'datetime', 'timestamp', 'decimal(10,2)', 'float', 'json', 'uuid', 'enum(...)', 'blob']
 const SNAP: [number, number] = [10, 10]
-const DELETE_KEYS = ['Delete', 'Backspace']
+/** How far a duplicate, and each repeated paste, moves away from the original. */
+const PASTE_STEP = 30
+const COLORS: [string, string][] = [['', 'Default'], ['#3794ff', 'Blue'], ['#89d185', 'Green'], ['#cca700', 'Yellow'], ['#f14c4c', 'Red'], ['#b180d7', 'Purple'], ['#4ec9b0', 'Teal']]
 const PRO = { hideAttribution: true }
 
 const newId = (p: string) => `${p}-${Math.random().toString(36).slice(2, 10)}`
@@ -59,7 +68,7 @@ export function ErdEditor(props: { tab: Tab; active: boolean }) {
 
 const ErdCtx = createContext<{ selectField: (entity: string, field: string) => void }>(null as never)
 
-function ErdInner({ tab }: { tab: Tab; active: boolean }) {
+function ErdInner({ tab, active }: { tab: Tab; active: boolean }) {
   // Arrowheads and the dotted ground are found by an id with this in it. Shared with a diagram in a hidden tab, they would vanish.
   const flowId = useId()
   const app = useApp()
@@ -71,11 +80,15 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
   const [meta, setMeta] = useState<ErdMeta>({} as ErdMeta)
   const [sel, setSel] = useState<{ entity?: string; field?: string; rel?: string }>({})
   const [hovered, setHovered] = useState<string>()
-  const [importing, setImporting] = useState(false)
+  /** The import dialog is open, with this code in it. */
+  const [importing, setImporting] = useState<string | null>(null)
   const [changes, setChanges] = useState(0)
   const lastSnap = useRef<Erd | null>(null)
   const undo = useUndo<Erd>()
   const wrapRef = useRef<HTMLDivElement>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
+  // Which clipboard text was pasted last and how many times, for the paste offset.
+  const pasteCount = useRef<{ text: string; n: number }>({ text: '', n: 0 })
   const fitted = useRef(false)
 
   const entities = useMemo(() => nodes.map((n) => n.data.raw), [nodes])
@@ -149,12 +162,13 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
   }, [setNodes, commit])
   const updateRel = useCallback((id: string, fn: (r: Rel) => Rel) => { setRels((rs) => rs.map((r) => (r.id === id ? fn(r) : r))); commit() }, [commit])
 
-  const addEntity = () => {
-    const c = rf.screenToFlowPosition({ x: (wrapRef.current?.getBoundingClientRect().left ?? 0) + (wrapRef.current?.clientWidth ?? 600) / 2, y: (wrapRef.current?.getBoundingClientRect().top ?? 0) + 120 })
+  /** Add an empty table, with its corner at a point of the canvas, or near the top of what is in view. */
+  const addEntity = (at?: Point) => {
+    const c = at ?? rf.screenToFlowPosition({ x: (wrapRef.current?.getBoundingClientRect().left ?? 0) + (wrapRef.current?.clientWidth ?? 600) / 2, y: (wrapRef.current?.getBoundingClientRect().top ?? 0) + 120 })
     let n = 1
     while (entities.some((e) => e.name === `table_${n}`)) n++
     const e: Entity = { id: newId('ent'), name: `table_${n}`, fields: [{ id: newId('f'), name: 'id', type: 'bigint unsigned', pk: true, nullable: false }] }
-    setNodes((ns) => [...ns.map((x) => ({ ...x, selected: false })), { id: e.id, type: 'entity', position: { x: Math.round(c.x - 105), y: Math.round(c.y) }, data: { raw: e }, selected: true }])
+    setNodes((ns) => [...ns.map((x) => ({ ...x, selected: false })), { id: e.id, type: 'entity', position: { x: Math.round(at ? c.x : c.x - 105), y: Math.round(c.y) }, data: { raw: e }, selected: true }])
     setSel({ entity: e.id })
     commit()
   }
@@ -216,7 +230,7 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
   const addImported = (d: ErdImport) => {
     setNodes((ns) => [...ns.map((n) => ({ ...n, selected: false })), ...d.entities.map((e): ENode => ({ id: e.id, type: 'entity', position: { x: e.x, y: e.y }, data: { raw: e }, selected: true }))])
     setRels((rs) => [...rs, ...d.relationships])
-    setImporting(false)
+    setImporting(null)
     commit()
     app.toast(`Added ${count(d.entities.length, 'table')}. Undo reverses it.`, 'info')
     setTimeout(() => rf.fitView({ ...FIT, duration: 300 }), 80)
@@ -254,14 +268,124 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
     } catch (e) { app.toast(`Export failed: ${(e as Error).message}`, 'error') }
   }
 
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    const mod = e.ctrlKey || e.metaKey
-    if ((e.target as HTMLElement).closest('input,textarea,select')) return
-    if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); restore(undo.undo(toData())) }
-    else if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); restore(undo.redo(toData())) }
-    else if ((e.key === 'Delete' || e.key === 'Backspace') && sel.rel) { e.preventDefault(); deleteRel(sel.rel) }
+  // ---- keyboard, clipboard and right click (canvasInput.tsx)
+  /** Selected tables. The inspector can show one that was chosen from a list and is not selected on the canvas. */
+  const selected = nodes.filter((n) => n.selected).map((n) => n.id)
+  const chosen = selected.length ? selected : sel.entity && entById.has(sel.entity) ? [sel.entity] : []
+  /** Select these tables, or one relationship, on the canvas and in the inspector. */
+  const pick = (ids: string[], rel?: string) => {
+    setNodes((ns) => ns.map((n) => (!!n.selected === ids.includes(n.id) ? n : { ...n, selected: ids.includes(n.id) })))
+    setSel(rel ? { rel } : ids.length === 1 ? { entity: ids[0] } : {})
+  }
+  const addCopies = (clip: ErdClipboard<Entity, Rel>, offset: Point) => {
+    const added = pasteEntities(clip, toData(), { offset, newId })
+    setNodes((ns) => [...ns.map((n) => ({ ...n, selected: false })), ...added.entities.map((e): ENode => ({ id: e.id, type: 'entity', position: { x: e.x ?? 0, y: e.y ?? 0 }, data: { raw: e }, selected: true }))])
+    setRels((rs) => [...rs, ...added.relationships])
+    setSel(added.entities.length === 1 ? { entity: added.entities[0].id } : {})
+    commit()
+    return added
+  }
+  const copy = (cut: boolean) => {
+    const clip = copyEntities(toData(), chosen)
+    if (!clip) return null
+    const text = JSON.stringify(clip, null, 2)
+    // After a cut the first paste lands in place; after a copy it is offset.
+    pasteCount.current = { text, n: cut ? -1 : 0 }
+    return { text, what: count(clip.entities.length, 'table') }
+  }
+  const paste = (text: string, at?: Point) => {
+    const clip = parseClipboard(text) as ErdClipboard<Entity, Rel> | null
+    if (!clip) {
+      if (/\bcreate\s+(temporary\s+)?table\b/i.test(text)) setImporting(text)
+      else app.toast('Only tables copied from an ERD, or CREATE TABLE code, can be pasted here.', 'info')
+      return
+    }
+    const x = Math.min(...clip.entities.map((e) => e.x ?? 0)), y = Math.min(...clip.entities.map((e) => e.y ?? 0))
+    let offset: Point
+    if (!at && clip.source && clip.source === meta.id) {
+      const n = pasteCount.current.text === text ? pasteCount.current.n + 1 : 1
+      pasteCount.current = { text, n }
+      offset = { x: PASTE_STEP * n, y: PASTE_STEP * n }
+    } else {
+      // At the mouse, or from another ERD: near the top left of the current view.
+      const box = wrapRef.current!.getBoundingClientRect()
+      const to = rf.screenToFlowPosition(at ?? { x: box.left + 60, y: box.top + 60 })
+      offset = { x: to.x - x, y: to.y - y }
+    }
+    const added = addCopies(clip, offset)
+    app.toast(`Pasted ${count(added.entities.length, 'table')}.${added.dropped ? ` Left out ${count(added.dropped, 'foreign key')} to tables that are not here; the columns are kept.` : ''}`, 'info')
+  }
+  const duplicate = () => {
+    const clip = copyEntities(toData(), chosen)
+    if (clip) addCopies(clip, { x: PASTE_STEP, y: PASTE_STEP })
+  }
+  const remove = () => {
+    if (chosen.length) { void rf.deleteElements({ nodes: chosen.map((id) => ({ id })) }); setSel({}) }
+    else if (sel.rel) deleteRel(sel.rel)
+  }
+  const selectAll = () => pick(nodes.map((n) => n.id))
+  /** Go to the first field of the inspector (the name), once it shows what is selected. */
+  const toInspector = () => setTimeout(() => { const f = rootRef.current?.querySelector<HTMLInputElement>('.inspector input'); f?.focus(); f?.select() }, 0)
+  const addField = (id: string) => {
+    const f: Field = { id: newId('f'), name: `field_${(entById.get(id)?.fields.length ?? 0) + 1}`, type: 'varchar(255)', nullable: true }
+    updateEntity(id, (e) => ({ ...e, fields: [...e.fields, f] }))
+    setSel({ entity: id, field: f.id })
+  }
+  const fit = () => { void rf.fitView({ ...FIT, duration: 300 }) }
+
+  const menuFor = (spot: Spot, items: Shared): MenuItem[] => {
+    const rel = spot.edge ? rels.find((r) => r.id === sel.rel) : undefined
+    if (rel) {
+      return [
+        { label: 'Edit relationship', hint: 'F2', icon: 'pen', run: toInspector },
+        ...(rel.from.cardinality === 'many' && rel.to.cardinality === 'many' ? [{ label: 'Create join table', icon: 'table', run: () => makeJoin(rel) }] : []),
+        'sep', items.remove,
+      ]
+    }
+    if ((spot.node || spot.selection) && chosen.length) {
+      const one = chosen.length === 1 ? chosen[0] : null
+      const paint = (color: string) => { setNodes((ns) => ns.map((n) => (chosen.includes(n.id) ? { ...n, data: { ...n.data, raw: { ...n.data.raw, color: color || undefined } } } : n))); commit() }
+      return [
+        ...(one ? [{ label: 'Add field', icon: 'plus', run: () => addField(one) }, items.rename, 'sep'] as MenuItem[] : []),
+        items.cut, items.copy, items.duplicate,
+        'sep',
+        { label: 'Colour', icon: 'dot', items: COLORS.map(([c, label]) => ({ label, icon: 'dot', color: c || undefined, run: () => paint(c) })) },
+        'sep', items.remove,
+      ]
+    }
+    return [
+      { label: 'Add table', icon: 'plus', run: () => addEntity(rf.screenToFlowPosition(spot.screen)) },
+      { label: 'Import MySQL…', icon: 'database', run: () => setImporting('') },
+      'sep',
+      { label: 'Undo', hint: 'Ctrl+Z', icon: 'undo', disabled: !undo.canUndo(), run: () => restore(undo.undo(toData())) },
+      { label: 'Redo', hint: 'Ctrl+Shift+Z', icon: 'redo', disabled: !undo.canRedo(), run: () => restore(undo.redo(toData())) },
+      items.paste(spot.screen), items.selectAll,
+      'sep',
+      { label: 'Arrange tables', icon: 'layout', disabled: !nodes.length, run: autoLayout },
+      items.fit,
+      { label: 'Export', icon: 'download', disabled: !nodes.length, items: [
+        { label: 'SQL (MySQL)', icon: 'database', run: () => doExport('sql') }, { label: 'PNG picture', icon: 'image', run: () => doExport('png:download') },
+        { label: 'SVG picture', icon: 'image', run: () => doExport('svg:download') }, { label: 'Copy as Mermaid', icon: 'code', run: () => doExport('mermaid') }] },
+    ]
   }
 
+  const input = useCanvasInput(rootRef, active, {
+    copy, paste, remove, duplicate, selectAll, fit,
+    undo: () => restore(undo.undo(toData())),
+    redo: () => restore(undo.redo(toData())),
+    clear: () => pick([]),
+    rename: () => { if (chosen.length === 1) { pick(chosen); toInspector() } else if (!chosen.length && sel.rel) toInspector() },
+    nudge: (dx, dy) => {
+      if (!chosen.length) return
+      setNodes((ns) => ns.map((n) => (chosen.includes(n.id) ? { ...n, position: { x: n.position.x + dx * SNAP[0], y: n.position.y + dy * SNAP[1] } } : n)))
+      commit()
+    },
+    menu: menuFor,
+    pick: ({ node, edge, selection }) => { if (!selection && !(node && chosen.includes(node))) pick(node ? [node] : [], node ? undefined : edge) },
+  })
+
+  // One table selected in any way, such as by dragging it, is the one the inspector shows.
+  const onSelectionChange = useCallback(({ nodes: ns }: { nodes: ENode[] }) => { if (ns.length === 1) setSel((s) => (s.entity === ns[0].id ? s : { entity: ns[0].id })) }, [])
   const onNodeClick = useCallback((_e: unknown, n: ENode) => setSel((s) => (s.entity === n.id ? s : { entity: n.id })), [])
   const onEdgeClick = useCallback((_e: unknown, ed: REdge) => setSel((s) => (s.rel === ed.id ? s : { rel: ed.id })), [])
   const onNodeMouseEnter = useCallback((_e: unknown, n: ENode) => setHovered(n.id), [])
@@ -282,7 +406,7 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
 
   return (
     <ErdCtx.Provider value={ctx}>
-      <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onKeyDown={onKeyDown}>
+      <div className="board-root" ref={rootRef} tabIndex={-1} onContextMenu={input.onContextMenu}>
         {deleted && <DeletedBanner onRecreate={() => { const saving = lastSnap.current; recreate(JSON.stringify(toData(), null, 2) + '\n').then(() => { if (lastSnap.current === saving) { dirtyRef.current = false; app.setDirty(tab.uid, false) } }).catch((e) => app.toast(`Save failed: ${e.message}`, 'error')) }} />}
         {incoming && <ConflictBanner mine={JSON.stringify(toData(), null, 2)} theirs={JSON.stringify(incoming.data, null, 2)} onTheirs={acceptIncoming} onMine={() => { keepMine(); saver.schedule() }} />}
         {item.errors.length > 0 && <div className="banner err">This ERD file has errors: {item.errors.join('; ')}</div>}
@@ -290,9 +414,9 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
           <button className="tb" title="Undo (Ctrl+Z)" onClick={() => restore(undo.undo(toData()))}><Icon name="undo" /></button>
           <button className="tb" title="Redo (Ctrl+Shift+Z)" onClick={() => restore(undo.redo(toData()))}><Icon name="redo" /></button>
           <span className="sep" />
-          <button className="tb" onClick={addEntity} title="Add entity"><Icon name="plus" /> Entity</button>
+          <button className="tb" onClick={() => addEntity()} title="Add entity"><Icon name="plus" /> Entity</button>
           <button className="tb" onClick={autoLayout} title="Arrange entities by their references"><Icon name="layout" /> Arrange</button>
-          <button className="tb" onClick={() => setImporting(true)} title="Add tables from MySQL code"><Icon name="database" /> Import MySQL</button>
+          <button className="tb" onClick={() => setImporting('')} title="Add tables from MySQL code"><Icon name="database" /> Import MySQL</button>
           <span className="grow" />
           <span className="muted small">{entities.length} entities · {rels.length} relationships · {dirtyRef.current ? 'Saving…' : 'Saved'}</span>
           <select aria-label="Export" value="" onChange={(e) => e.target.value && doExport(e.target.value)}>
@@ -311,8 +435,8 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
               nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
               onNodesChange={onNodesChange} onConnect={onConnect}
               onNodeMouseEnter={onNodeMouseEnter} onNodeMouseLeave={onNodeMouseLeave}
-              onNodeClick={onNodeClick} onEdgeClick={onEdgeClick} onPaneClick={onPaneClick}
-              connectionMode={ConnectionMode.Loose} deleteKeyCode={DELETE_KEYS}
+              onNodeClick={onNodeClick} onEdgeClick={onEdgeClick} onPaneClick={onPaneClick} onSelectionChange={onSelectionChange}
+              connectionMode={ConnectionMode.Loose} deleteKeyCode={null}
               forceColorMode={app.theme} minZoom={0.1} maxZoom={2.5} snapToGrid snapGrid={SNAP}
               proOptions={PRO}
             >
@@ -322,7 +446,8 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
             </ReactFlow>
           </div>
           <aside className="inspector" aria-label="Inspector">
-            {selEntity ? <EntityInspector key={selEntity.id} e={selEntity} all={entities} selField={sel.field} onSelField={(f) => setSel({ entity: selEntity.id, field: f })} update={(fn) => updateEntity(selEntity.id, fn)}
+            {selected.length > 1 ? <div><h4>{selected.length} tables selected</h4><div className="hint">Ctrl+C copies them with their relationships; paste with Ctrl+V here or in another ERD.</div><div className="actions"><button className="btn secondary small" onClick={duplicate}>Duplicate</button><button className="btn danger small" onClick={remove}>Delete</button></div></div>
+              : selEntity ? <EntityInspector key={selEntity.id} e={selEntity} all={entities} selField={sel.field} onSelField={(f) => setSel({ entity: selEntity.id, field: f })} update={(fn) => updateEntity(selEntity.id, fn)}
                 onAddRel={(rel) => { setRels((rs) => (rs.some((r) => r.from.entity === rel.from.entity && r.from.field === rel.from.field) ? rs : [...rs, rel])); commit() }}
                 onDelete={() => { rf.deleteElements({ nodes: [{ id: selEntity.id }] }); setSel({}) }} />
               : selRel ? <RelInspector r={selRel} all={entities} update={(fn) => updateRel(selRel.id, fn)} onDelete={() => deleteRel(selRel.id)} onJoin={() => makeJoin(selRel)} />
@@ -332,17 +457,18 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
                   <div className="f"><label>Title</label><input className="input" value={meta.title ?? ''} onChange={(e) => setMeta((m) => ({ ...m, title: e.target.value }))} onBlur={commit} /></div>
                   <div className="f"><label>Status</label><select className="input" value={meta.status ?? ''} onChange={(e) => { setMeta((m) => ({ ...m, status: e.target.value || undefined })); commit() }}>{['', 'draft', 'proposed', 'approved', 'implemented', 'outdated', 'archived'].map((s) => <option key={s} value={s}>{s || '—'}</option>)}</select></div>
                   <div className="f"><label>Description</label><textarea className="input" rows={3} value={meta.description ?? ''} onChange={(e) => setMeta((m) => ({ ...m, description: e.target.value }))} onBlur={commit} /></div>
-                  <div className="actions"><button className="btn small" onClick={addEntity}>Add entity</button></div>
-                  <div className="hint">Select an entity to edit its fields. Drag from a field's side dot to a field of another entity to create a foreign key (many → one). Click a relationship line to set cardinality.</div>
+                  <div className="actions"><button className="btn small" onClick={() => addEntity()}>Add entity</button></div>
+                  <div className="hint">Select an entity to edit its fields. Drag from a field's side dot to a field of another entity to create a foreign key (many → one). Click a relationship line to set cardinality. Copy, cut and paste: Ctrl+C, Ctrl+X, Ctrl+V (works between ERDs). Right-click the canvas, a table or a line for everything else.</div>
                   <h4>Entities</h4>
-                  <div className="problems-list">{entities.map((e) => <div key={e.id} onClick={() => { setSel({ entity: e.id }); const n = nodes.find((x) => x.id === e.id); if (n) rf.setCenter(n.position.x + 110, n.position.y + 60, { duration: 300, zoom: 1 }) }}><Icon name="entity" />{e.name}<span className="muted" style={{ marginLeft: 'auto' }}>{e.fields.length}</span></div>)}</div>
+                  <div className="problems-list">{entities.map((e) => <div key={e.id} onClick={() => { pick([e.id]); const n = nodes.find((x) => x.id === e.id); if (n) rf.setCenter(n.position.x + 110, n.position.y + 60, { duration: 300, zoom: 1 }) }}><Icon name="entity" />{e.name}<span className="muted" style={{ marginLeft: 'auto' }}>{e.fields.length}</span></div>)}</div>
                 </div>
               )}
-            {item.problems.length > 0 && <><h4 style={{ marginTop: 12 }}>Problems ({item.problems.length})</h4><div className="problems-list">{item.problems.map((p, i) => <div key={i} className={`sev-${p.severity}`} onClick={() => { if (p.target && entById.has(p.target)) setSel({ entity: p.target }); else if (p.target) setSel({ rel: p.target }) }}><Icon name={p.severity} /><span style={{ color: 'var(--text)' }}>{p.message}</span></div>)}</div></>}
+            {item.problems.length > 0 && <><h4 style={{ marginTop: 12 }}>Problems ({item.problems.length})</h4><div className="problems-list">{item.problems.map((p, i) => <div key={i} className={`sev-${p.severity}`} onClick={() => { if (p.target && entById.has(p.target)) pick([p.target]); else if (p.target) pick([], p.target) }}><Icon name={p.severity} /><span style={{ color: 'var(--text)' }}>{p.message}</span></div>)}</div></>}
           </aside>
         </div>
       </div>
-      {importing && <ImportSqlDialog existing={placed} onImport={addImported} onClose={() => setImporting(false)} />}
+      {input.menu}
+      {importing !== null && <ImportSqlDialog start={importing} existing={placed} onImport={addImported} onClose={() => setImporting(null)} />}
     </ErdCtx.Provider>
   )
 }
