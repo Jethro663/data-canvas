@@ -33,6 +33,7 @@ import { TraceView } from './editors/TraceView'
 import { ReviewView } from './review/ReviewView'
 import { LibraryView } from './library/LibraryView'
 import { ScanView } from './scan/ScanView'
+import { ScanOffer } from './scan/ScanOffer'
 import { useScan } from './scan/useScan'
 import { TimelineView } from './timeline/TimelineView'
 import { GRAPH_PATH, LIBRARY_PATH, REVIEW_PATH, SCAN_PATH, TIMELINE_PATH, TRACE_PATH, WORKSPACE_VIEWS, noteThis } from './graphNav'
@@ -177,6 +178,8 @@ export default function App() {
     }
     if (s.workspace) {
       const [t, p, r] = await Promise.all([api.tree(), api.problems(), api.review()])
+      // Another folder was opened meanwhile. Its tabs would be closed for not being in this list of files.
+      if (layoutLoaded.current !== root) return
       setTree(t)
       setProblems(p)
       setProposal(r.proposal)
@@ -201,12 +204,14 @@ export default function App() {
     if (e.type === 'workspace' || e.type === 'access') {
       // Until refresh knows which folder it is, nothing may be saved into it.
       if (e.type === 'workspace' && dirtyNow.current.size && !switching.current) holdWrites(true)
+      if (refreshTimer.current) clearTimeout(refreshTimer.current) // refresh reads the files too
       refresh().catch(() => {})
       return
     }
     if (['tree', 'changed', 'removed', 'moved'].includes(e.type)) {
       if (refreshTimer.current) clearTimeout(refreshTimer.current)
-      refreshTimer.current = setTimeout(() => { Promise.all([api.tree(), api.problems()]).then(([t, p]) => { setTree(t); setProblems(p) }).catch(() => {}) }, 120)
+      const folder = layoutLoaded.current
+      refreshTimer.current = setTimeout(() => { Promise.all([api.tree(), api.problems()]).then(([t, p]) => { if (layoutLoaded.current !== folder) return; setTree(t); setProblems(p) }).catch(() => {}) }, 120)
     }
     if (e.type === 'moved' && e.from && e.to) {
       const move = (p: string) => (p === e.from ? e.to! : p.startsWith(e.from + '/') ? e.to + p.slice(e.from!.length) : p)
@@ -706,6 +711,7 @@ export default function App() {
                   </div>
                   {crumbs(g)}
                   <div className="editor-host">
+                    {gi === 0 && !proposal && g.active !== SCAN_PATH && <ScanOffer />}
                     {!g.tabs.length && <Welcome recent={status.recent} cli={status.cli} hasWorkspace onImport={() => setImporting(true)} onScan={openScan} onNew={(t) => newItem(t, t === 'doc' ? 'docs' : t === 'board' ? 'boards' : 'models')} onPick={() => setPicker(true)} onOpenRecent={(p) => openFolder(p).catch((e) => toast(e.message, 'error'))} />}
                     {g.tabs.map((t) => <div key={t.uid} className={`pane${g.active === t.key ? '' : ' hidden'}`}>{t.view === 'item' && proposal?.changes.some((c) => (c.from ?? c.path) === t.path) && <div className="banner info"><Icon name="robot" size={18} /><span className="grow">{proposal.by === 'scan' ? 'The code scan wants to change this.' : 'An agent wants to change this.'} What you see here is the current version.</span><button className="btn small" onClick={openReview}>Review</button></div>}{t.view === 'item' && entries.get(t.path)?.stale && <StaleBanner path={t.path} onShow={() => setPanel('code')} />}{renderEditor(t, g.active === t.key && gi === focused)}</div>)}
                   </div>

@@ -184,11 +184,11 @@ An agent can also edit the files directly. The app notices and records those cha
 
 ### Code scan
 
-Open the folder that holds your code, then press **Draft from the code in this folder…** on the start page, or use the **Code** panel or the command palette. Nothing is run, and nothing leaves your computer: the scan reads the code as text.
+Open the folder that holds your code. When it has no board or no ERD yet, a line at the top says what the scan found: press **Review the draft**, then keep what is right. Nothing is on the canvas or in the graph until you keep it. You can also start a scan from the start page, the **Code** panel or the command palette. Nothing is run, and nothing leaves your computer: the scan reads the code as text.
 
 | It drafts | From |
 | --- | --- |
-| Tables | SQL files (MySQL, PostgreSQL, SQLite, SQL Server), `CREATE TABLE` inside code, Prisma, Rails `schema.rb`, Diesel, Drizzle, Laravel and Knex migrations, Django, SQLAlchemy, SQLModel, EF Core, TypeORM, JPA, Mongoose, Sequelize |
+| Tables | SQL files (MySQL, PostgreSQL, SQLite, SQL Server), `CREATE TABLE` inside code, Prisma, Rails `schema.rb`, Diesel, Drizzle, Laravel and Knex migrations, Django, SQLAlchemy, SQLModel, EF Core, TypeORM, JPA, Mongoose, Sequelize, and SQLite database files (`.sqlite`, `.sqlite3`, `.db`, `.db3`, `.s3db`) |
 | API routes | Express and routers like it, Next.js, SvelteKit, Nuxt, NestJS, Flask, FastAPI, Django, Spring, ASP.NET, Laravel, Rails, common Go and Rust routers |
 | Parts | Folders, the imports between them, and packages for databases, queues and outside services that it knows |
 
@@ -198,6 +198,7 @@ A text reader misses things, so the app says where it is unsure:
 - A route whose full address could not be worked out is marked in the list.
 - `Code scan: what to check` lists what was skipped, and what no scan can know, such as why the parts are split this way.
 - "No differences found" covers names, types, routes and connections. It does not say that your text is still right. That is what the **stale** mark asks when a pinned file changes.
+- From a SQLite file the app reads how the tables are defined and never a row, also when `.gitignore` names the file. The code counts more than the file: when the code defines most of its tables, the others are only listed, because they may be left over.
 - What only the canvas has is never ticked for removal, unless an earlier scan drew it. It may be a plan.
 
 Once something from a scan is on the canvas, the app compares again after each change and shows the number of differences on the **Code** button. It changes nothing by itself. A project that takes longer than 1.5 seconds to read is compared only while the **Code scan** tab is open.
