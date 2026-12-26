@@ -20,9 +20,9 @@
 //! All methods block and expect the caller to hold a lock, so two changes
 //! never interleave.
 
-use crate::code::{Ignores, ImportFinder, is_code, is_test, lines_of, routes_of};
+use crate::code::{Ignores, ImportFinder, is_code, is_secret_file, is_test, lines_of, routes_of};
 use crate::frontmatter;
-use crate::{impact, pack, pins};
+use crate::{impact, pack, pins, sqlite};
 use crate::schemas::{self, FORMAT_VERSION, SCHEMAS, check_semantics, validate};
 use crate::timeline::{is_entry_path, parse_entry, refuse_entry};
 use crate::trace;
@@ -1272,6 +1272,9 @@ impl Workspace {
     /// All code, for the scan and the drift check, which run in the page
     /// (src/scan/): `{ path, lines, test, imports, routes, text }`. `text` is null
     /// where it cannot help or the limit is reached; `cut` counts the latter.
+    /// `databases` are the SQLite files with the SQL that defines their tables
+    /// (sqlite.rs): `{ path, test, sql, behind }`, or `sql: null` when unreadable.
+    /// They count although .gitignore usually names them; their rows are never read.
     pub fn code_for_scan(&self) -> Value {
         let code = self.code_files();
         let finder = ImportFinder::new(&code);
@@ -1290,7 +1293,20 @@ impl Workspace {
                 json!({ "path": rel, "lines": lines_of(text).count(), "test": is_test(rel), "imports": Vec::from_iter(finder.imports_of(rel, text)), "routes": Vec::from_iter(routes_of(text)), "text": fits.then_some(text) })
             })
             .collect();
-        json!({ "files": files, "cut": cut, "truncated": self.truncated })
+        let mut databases: Vec<(&str, Value)> = self
+            .entries()
+            .filter(|e| e.kind_of_file == "file" && sqlite::is_database(&e.path) && !is_secret_file(&e.path))
+            .filter_map(|e| {
+                let (sql, behind) = match sqlite::read_schema(&safe_resolve(&self.root, &e.path).ok()?) {
+                    Ok(schema) => schema.map(|s| (Some(s.sql), s.behind))?,
+                    Err(_) => (None, false),
+                };
+                Some((e.path.as_str(), json!({ "path": e.path, "test": is_test(&e.path), "sql": sql, "behind": behind })))
+            })
+            .collect();
+        databases.sort_by_key(|(path, _)| *path);
+        let databases: Vec<Value> = databases.into_iter().map(|(_, v)| v).collect();
+        json!({ "files": files, "databases": databases, "cut": cut, "truncated": self.truncated })
     }
 
     /// Pinned code: of one item, or of every item that has pins (rules in pins.rs).

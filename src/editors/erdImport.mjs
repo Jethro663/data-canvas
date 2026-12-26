@@ -148,6 +148,8 @@ const sentence = (s) => s[0].toUpperCase() + s.slice(1).toLowerCase();
 
 /** A data type as written, in lower case except for the values of ENUM and SET. */
 function readType(r) {
+  // SQLite allows a column without a type; what comes next is then not one.
+  if (["REFERENCES", "AS", "GENERATED", "NOT", "DEFAULT", "PRIMARY", "UNIQUE", "CHECK", "COLLATE", "CONSTRAINT"].some((w) => r.is(w))) return "";
   if (r.cur?.t !== "word") return undefined;
   let type = r.name().toLowerCase();
   if (type === "national") type += ` ${r.name().toLowerCase()}`;

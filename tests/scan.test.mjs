@@ -7,6 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { DatabaseSync } from "node:sqlite";
 import { asText, buildDraft, compare, scanCode } from "../src/scan/scan.mjs";
 import { openWorkspace } from "./service.mjs";
 
@@ -162,4 +163,35 @@ test("names that are taken get a number", async () => {
   const draft = buildDraft(compare(found, EMPTY).rows, found, { ids: new Set(["board-code"]), paths: new Set(["models/code.erd.json"]) }, TODAY);
   assert.ok(draft.files.some((f) => f.path === "models/code-2.erd.json"));
   assert.equal(JSON.parse(draft.files.find((f) => f.path === "boards/code.board.json").content).id, "board-code-2");
+});
+
+test("a SQLite file: only its definitions leave the service, and it draws an ERD without a pin", async () => {
+  const folder = `${++n}`, file = ws.file(`${folder}/data/app.sqlite`);
+  await ws.write(`${folder}/.gitignore`, "*.sqlite*\n");
+  await ws.write(`${folder}/data/not.db`, "something else");
+  await ws.write(`${folder}/data/broken.db`, `SQLite format 3\0${"x".repeat(2000)}`);
+  // Small pages and many long definitions, so that they need a tree of pages and rows that go on elsewhere.
+  const db = new DatabaseSync(file), long = Array.from({ length: 60 }, (_, i) => `column_${i} varchar(20)`).join(", ");
+  db.exec("PRAGMA page_size = 512; CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL); CREATE VIEW v AS SELECT 1;");
+  for (let i = 0; i < 80; i++) db.exec(`CREATE TABLE t${i} (id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES users(id), ${long})`);
+  db.exec("INSERT INTO users (email) VALUES ('private@example.org')");
+  db.close();
+  const wide = new DatabaseSync(ws.file(`${folder}/data/wide.db`));
+  wide.exec("PRAGMA encoding = 'UTF-16'; CREATE TABLE users (id INTEGER PRIMARY KEY, \"größe\" TEXT)");
+  wide.close();
+  await ws.send("POST", "/api/workspace/open", { path: ws.file(folder) });
+  const code = await ws.codeForScan();
+  assert.ok(!JSON.stringify(code).includes("private@"));
+  assert.deepEqual(code.databases.map((d) => [d.path, d.sql?.length ?? null]), [["data/app.sqlite", 81], ["data/broken.db", null], ["data/wide.db", 1]]);
+  assert.match(code.databases[2].sql[0], /"größe" TEXT/);
+  const found = scanCode(code), { rows } = compare(found, EMPTY);
+  assert.equal(found.tables.length, 81);
+  assert.equal(found.tables.find((t) => t.name === "t79").fields.length, 62);
+  assert.match(found.notes.tables.join(), /broken\.db could not be read/);
+  const draft = buildDraft(rows, found, NOTHING_TAKEN, TODAY), canvas = kept(EMPTY, draft);
+  assert.deepEqual(draft.pins.filter((p) => p.item === "erd-code"), []);
+  assert.deepEqual(compare(found, canvas).rows, []);
+  // On a computer that does not have the file, nothing is called gone.
+  const elsewhere = scanCode({ ...code, databases: [], files: [{ path: "a.sql", test: false, imports: [], routes: [], lines: 1, text: "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT)" }] });
+  assert.deepEqual(compare(elsewhere, canvas).rows.filter((r) => r.area === "erd"), []);
 });
