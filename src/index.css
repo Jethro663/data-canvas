@@ -543,14 +543,25 @@ button, .tree-row, .tab, .palette li, .input, .btn, .chip { transition: backgrou
 .gfilter { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; padding: 0 5px; cursor: pointer; white-space: nowrap; }
 .gfilter input { margin: 0; accent-color: var(--gcolor, var(--accent)); }
 /* Card size is set inline from NODE_W / NODE_H in graphLayout.ts. */
-.gnode { display: flex; align-items: center; gap: 9px; padding: 0 12px; background: var(--node); color: var(--node-text); border: 2px solid transparent; border-radius: 16px; font-size: 13px; transition: opacity .15s; cursor: pointer; }
+.gnode { display: flex; align-items: center; gap: 9px; padding: 0 12px; background: var(--node); color: var(--node-text); border: 1.5px solid color-mix(in srgb, var(--gcolor, var(--node-border)) 45%, var(--canvas)); border-radius: 6px; font-size: 13px; transition: opacity .15s, box-shadow var(--quick); cursor: pointer; }
 .gnode.t-missing { border: 2px dashed var(--err); background: color-mix(in srgb, var(--err) 10%, var(--canvas)); }
-.gnode.dim { opacity: .2; }
+.gnode.dim { opacity: .3; }
 .gnode.hit { box-shadow: 0 0 0 4px var(--hit); }
 .gnode.sel { box-shadow: 0 0 0 3px var(--canvas), 0 0 0 6px var(--focus); }
+@media (hover: hover) { .gnode:hover { box-shadow: 0 0 0 3px var(--canvas), 0 0 0 5px var(--gcolor); } }
+@container (max-width: 700px) { .graph-view .react-flow__minimap { transform: scale(.6); transform-origin: bottom right; } }
+/* Zoomed far out (set by ZoomClass in GraphView.tsx): only the title, as big as the card allows, and a wider area to point at. */
+.canvas.far .gnode { position: relative; padding: 0 8px; }
+.canvas.far .gnode::after { content: ''; position: absolute; inset: calc(-4px / var(--zoom)); }
+.canvas.far :is(.gicon, .gsub, .gwarn) { display: none; }
+.canvas.far .gtitle { font-size: 19px; line-height: 1.1; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.gtip { position: absolute; z-index: 6; transform: translate(-50%, -100%); max-width: 300px; display: flex; flex-direction: column; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--widget); color: var(--text); font-size: 12.5px; box-shadow: 0 4px 16px var(--shadow); pointer-events: none; overflow-wrap: anywhere; }
+.gtip.below { transform: translate(-50%, 0); }
+.gtip b { font-size: 13px; font-weight: 600; color: var(--text-strong); }
+.gtip .mono { font-size: 11.5px; }
 .gnode .gicon { color: var(--gcolor); display: grid; flex-shrink: 0; }
 .gnode .gtext { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.25; }
-.gnode .gtitle { font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gnode .gtitle { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gnode .gsub { font-size: 11.5px; opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gnode .gwarn { color: var(--warn); display: grid; }
 .ghandle { opacity: 0 !important; pointer-events: none; top: 50% !important; left: 50% !important; }
