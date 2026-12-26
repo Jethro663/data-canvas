@@ -86,7 +86,7 @@ button, .tree-row, .tab, .palette li, .input, .btn, .chip { transition: backgrou
 .app { display: grid; grid-template-rows: 42px minmax(0, 1fr) 24px; height: 100%; background: var(--ground); }
 .titlebar { display: flex; align-items: center; gap: 6px; padding: 0 8px 0 12px; color: var(--on-ground); user-select: none; min-width: 0; border-bottom: 1px solid var(--line); }
 .titlebar .brand { font-weight: 700; font-size: 14px; color: var(--text-strong); display: flex; align-items: center; gap: 7px; white-space: nowrap; margin-right: 6px; }
-.titlebar .brand svg { width: 20px; height: 20px; color: var(--accent); }
+.titlebar .brand img { width: 20px; height: 20px; }
 .titlebar .menu { display: flex; gap: 1px; }
 .titlebar .menu > button { background: none; border: 0; padding: 5px 10px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
 .titlebar .menu > button:hover, .titlebar .menu > button[aria-expanded=true] { background: var(--ground-hover); color: var(--text-strong); }
