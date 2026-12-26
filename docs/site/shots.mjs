@@ -59,7 +59,8 @@ try {
     await page.keyboard.type(title);
     await page.keyboard.press("Enter");
   };
-  const dock = (name) => page.locator(".activitybar").getByRole("button", { name, exact: true });
+  /** A button at the top: a panel of the side bar or a view of the whole project. */
+  const top = (name) => page.locator(".activitybar, .views").getByRole("button", { name, exact: true });
 
   await page.goto(`http://127.0.0.1:${PORT}/`);
   await page.getByText("Sign-in requirement").first().waitFor();
@@ -72,7 +73,7 @@ try {
     const button = page.getByRole("button", { name: /fit view/i }).and(page.locator(":visible")).first();
     if (await button.count()) await button.click();
   };
-  await dock("Explorer").click();
+  await top("Explorer").click();
   await small();
 
   await open("Sign-in requirement");
@@ -110,11 +111,11 @@ try {
     "--decisions", "Send the email through a queue, so sign-in never waits for it",
     "--risks", "Someone can lock another person out by guessing on purpose");
 
-  await dock(/Review agent changes/).click();
+  await top(/Review agent changes/).click();
   await page.getByRole("heading", { name: "Limit failed sign-ins" }).waitFor();
-  await dock("Explorer").click();
+  await top("Explorer").click();
   await shot("review");
-  await dock("Explorer").click();
+  await top("Explorer").click();
   await small();
   const table = page.getByRole("group", { name: /login_attempts/ }).first();
   await table.getByRole("button", { name: "Reject" }).click();
@@ -123,13 +124,13 @@ try {
   await page.getByRole("button", { name: /^Apply \d+ of \d+/ }).click();
   await page.getByRole("button", { name: /^Apply \d+ of \d+/ }).waitFor({ state: "hidden" });
   await page.reload(); // clears the "Applied 4 changes" message, which would cover the next pictures
-  await dock("Explorer").click();
+  await top("Explorer").click();
 
-  await dock("Timeline").click();
+  await top("Timeline").click();
   await page.getByRole("article", { name: "Limit failed sign-ins" }).waitFor();
   await shot("timeline");
 
-  await dock("Traceability report").click();
+  await top("Traceability report").click();
   await page.getByText("Gaps (").waitFor();
   await shot("trace");
 
@@ -165,7 +166,7 @@ auth.post("/api/logout", (req, res) => res.sendStatus(204));
   await put("tests/auth.test.js", `import { auth } from "../server/auth.js";\n\ntest("signs in", () => expect(auth).toBeDefined());\n`);
   for (let i = 0; !JSON.stringify(jdc("tree")).includes("server/auth.js"); i++) { if (i > 40) throw new Error("The app did not see the code"); await page.waitForTimeout(250); }
   await open("Sign-in API");
-  await dock("Code").click();
+  await top("Code").click();
   await page.getByLabel("Pin a file").fill("server/auth.js");
   await page.locator(".code-panel button", { hasText: "auth.js" }).first().click();
   await page.locator(".code-panel .chip", { hasText: "checked" }).waitFor();
@@ -176,16 +177,17 @@ auth.post("/api/logout", (req, res) => res.sendStatus(204));
   await shot("stale");
   await page.locator(".scan-open").click();
   await page.getByText("users.locked_until", { exact: true }).waitFor();
-  await dock("Code").click();
+  await top("Code").click();
   await shot("scan");
 
-  await dock("Library").click();
+  await top("Library").click();
   await page.getByRole("button", { name: /Background jobs/ }).click();
   await page.getByRole("button", { name: "Next", exact: true }).click();
   await page.getByText(/^Step 2 of/).scrollIntoViewIfNeeded();
   await shot("library");
 
-  const [download] = await Promise.all([page.waitForEvent("download"), page.locator(".menu").getByRole("button", { name: "Export" }).click()]);
+  await page.locator(".menu").getByRole("button", { name: "File" }).click();
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("menuitem", { name: "Export as one HTML file" }).click()]);
   const file = path.join(base, "export.html");
   await download.saveAs(file);
   const reader = await browser.newPage({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2 });

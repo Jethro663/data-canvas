@@ -175,7 +175,7 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     jdc("item", "patch", sample.id, "--ops", JSON.stringify([add(`Kept ${name}`), add(`Dropped ${name}`)]));
     jdc("review", "submit", "--title", `Queues ${name}`, "--why", `Because ${name}`);
     if ((await board()).includes(`Kept ${name}`)) throw new Error("The change was written before the review");
-    await page.locator(".activitybar").getByRole("button", { name: /Review agent changes/ }).click();
+    await page.locator(".views").getByRole("button", { name: /Review agent changes/ }).click();
     await page.getByRole("heading", { name: `Queues ${name}` }).waitFor();
     await page.getByRole("group", { name: `Dropped ${name}` }).getByRole("button", { name: "Reject" }).click();
     await shot("review");
@@ -184,7 +184,7 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     if ((await board()).includes(`Dropped ${name}`)) throw new Error("A rejected shape was written");
   });
   await step(`[${name}] writes the kept change on the timeline, and a note of the person`, async () => {
-    await page.locator(".activitybar").getByRole("button", { name: "Timeline" }).click();
+    await page.locator(".views").getByRole("button", { name: "Timeline" }).click();
     const card = page.getByRole("article", { name: `Queues ${name}` });
     await card.getByText(`Because ${name}`).waitFor();
     await card.getByText("What changed: 1 item").click();
@@ -199,7 +199,7 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     if (!files.some((f) => f.endsWith(`-noted-${name}.md`))) throw new Error(`No file for the note: ${files}`);
   });
   await step(`[${name}] walks through a Library example and copies it into the project`, async () => {
-    await page.locator(".activitybar").getByRole("button", { name: "Library", exact: true }).click();
+    await page.locator(".views").getByRole("button", { name: "Library", exact: true }).click();
     await page.getByRole("button", { name: /Background jobs/ }).click();
     await page.getByRole("button", { name: "Next", exact: true }).click();
     await page.getByText("Step 2 of 6").waitFor();
@@ -241,7 +241,8 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await until(() => fs.access(path.join(ws, "docs", `from-${name}.md`)).then(() => true, () => false), "the new file");
   });
   await step(`[${name}] exports the project as one HTML file that works offline`, async () => {
-    const [download] = await Promise.all([page.waitForEvent("download"), page.locator(".menu").getByRole("button", { name: "Export" }).click()]);
+    await page.locator(".menu").getByRole("button", { name: "File" }).click();
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("menuitem", { name: "Export as one HTML file" }).click()]);
     const file = path.join(base, `export-${name}.html`);
     await download.saveAs(file);
     const reader = await browser.newPage({ viewport: { width: 1280, height: 800 } });

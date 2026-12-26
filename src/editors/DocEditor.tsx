@@ -170,10 +170,8 @@ export function DocEditor({ tab, active }: { tab: Tab; active: boolean }) {
         <label>Status <select value={String(meta.status ?? '')} onChange={(e) => setMeta('status', e.target.value || null)}>{STATUSES.map((s) => <option key={s} value={s}>{s || '—'}</option>)}</select></label>
         <label>Tags <input style={{ width: 160 }} defaultValue={Array.isArray(meta.tags) ? meta.tags.join(', ') : String(meta.tags ?? '')} key={`tags-${resetKey}`} onBlur={(e) => { const v = e.target.value.split(',').map((s) => s.trim()).filter(Boolean); if (v.join() !== [meta.tags ?? []].flat().join()) setMeta('tags', v.length ? v : null) }} placeholder="comma, separated" /></label>
         {!meta.id && <button className="btn secondary small" title="Give this file a stable id so links survive renames" onClick={() => setMeta('id', `doc-${Math.random().toString(36).slice(2, 10)}`)}>Add id</button>}
-        {meta.id && <span className="muted mono" title="Stable id used by links and agents">{String(meta.id)}</span>}
         <span style={{ flex: 1 }} />
         {(mode === 'read' || mode === 'split' || mode === 'source') && <button className={`tb${outline ? ' on' : ''}`} title="Toggle outline" onClick={() => setOutline((o) => !o)}><Icon name="list" /></button>}
-        <button className="tb" title="History" onClick={() => app.openPath(tab.path, { view: 'history' })}><Icon name="history" /></button>
       </div>
       <div className="md-split">
         {(mode === 'source' || mode === 'split') && (

@@ -501,10 +501,10 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
             {Object.entries(BOARD_TEMPLATES).filter(([k]) => k !== 'blank').map(([k, t]) => <option key={k} value={k}>{t.label}</option>)}
           </select>
           <button className="tb" title="Group selection (Ctrl+G)" onClick={groupSelection} disabled={selectedNodes.length < 1}><Icon name="group" /> Group</button>
-          <button className="tb" title="Align left" onClick={() => align('left')} disabled={selectedNodes.length < 2}>⇤</button>
-          <button className="tb" title="Align top" onClick={() => align('top')} disabled={selectedNodes.length < 2}>⤒</button>
-          <button className="tb" title="Center horizontally" onClick={() => align('hcenter')} disabled={selectedNodes.length < 2}>↔</button>
-          <button className="tb" title="Center vertically" onClick={() => align('vcenter')} disabled={selectedNodes.length < 2}>↕</button>
+          <button className="tb" title="Align left" onClick={() => align('left')} disabled={selectedNodes.length < 2}><Icon name="alignLeft" /></button>
+          <button className="tb" title="Align top" onClick={() => align('top')} disabled={selectedNodes.length < 2}><Icon name="alignTop" /></button>
+          <button className="tb" title="Center horizontally" onClick={() => align('hcenter')} disabled={selectedNodes.length < 2}><Icon name="alignH" /></button>
+          <button className="tb" title="Center vertically" onClick={() => align('vcenter')} disabled={selectedNodes.length < 2}><Icon name="alignV" /></button>
           <span className="sep" />
           <button className={`tb${showList ? ' on' : ''}`} title="Object list (Alt+O): every shape and connection, usable from the keyboard" aria-pressed={showList} onClick={() => toggleList(false)}><Icon name="list" /> Objects</button>
           <label className="check small"><input type="checkbox" checked={snap} onChange={(e) => setSnap(e.target.checked)} /> Snap</label>
@@ -516,7 +516,6 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
             <option value="png:assets">PNG into assets/</option><option value="svg:assets">SVG into assets/</option>
             <option value="mermaid:copy">Copy as Mermaid</option>
           </select>
-          <button className="tb" title="History" onClick={() => app.openPath(tab.path, { view: 'history' })}><Icon name="history" /></button>
         </div>
         <div className="canvas-wrap">
           {showList && (

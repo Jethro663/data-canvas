@@ -298,7 +298,6 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
             <option value="png:download">PNG (download)</option><option value="svg:download">SVG (download)</option>
             <option value="png:assets">PNG into assets/</option>
           </select>
-          <button className="tb" title="History" onClick={() => app.openPath(tab.path, { view: 'history' })}><Icon name="history" /></button>
         </div>
         <div className="canvas-wrap">
           <div className="canvas" ref={wrapRef}>
@@ -422,7 +421,7 @@ function EntityInspector({ e, all, selField, onSelField, update, onAddRel, onDel
               <label className="check"><input type="checkbox" checked={!!f.pk} onChange={(ev) => setField(f.id, { pk: ev.target.checked || undefined, ...(ev.target.checked ? { nullable: false } : {}) })} />PK</label>
               <label className="check"><input type="checkbox" checked={f.nullable === false || !!f.pk} disabled={!!f.pk} onChange={(ev) => setField(f.id, { nullable: !ev.target.checked })} />Not null</label>
               <label className="check"><input type="checkbox" checked={!!f.unique} onChange={(ev) => setField(f.id, { unique: ev.target.checked || undefined })} />Unique</label>
-              <span style={{ marginLeft: 'auto' }}><button className="icon-btn" style={{ display: 'inline-grid' }} title="Move up" onClick={() => move(i, -1)}>↑</button><button className="icon-btn" style={{ display: 'inline-grid' }} title="Move down" onClick={() => move(i, 1)}>↓</button></span>
+              <span style={{ marginLeft: 'auto' }}><button className="icon-btn" style={{ display: 'inline-grid' }} title="Move up" onClick={() => move(i, -1)}><Icon name="up" size={15} /></button><button className="icon-btn" style={{ display: 'inline-grid' }} title="Move down" onClick={() => move(i, 1)}><Icon name="down" size={15} /></button></span>
             </div>
             <div className="more">
               <FieldInput value={f.default ?? ''} onCommit={(v) => setField(f.id, { default: v || undefined })} placeholder="default" aria-label="Default" />
@@ -497,8 +496,8 @@ function IndexEditor({ e, selField, update }: { e: Entity; selField?: string; up
                 <li key={fid + i} className={fieldName(fid) ? undefined : 'missing'}>
                   <span className="muted" aria-hidden="true">{i + 1}.</span>
                   <span className="grow mono">{fieldName(fid) ?? `missing field ${fid}`}</span>
-                  <button className="icon-btn" title="Move column up" aria-label={`Move ${fieldName(fid) ?? fid} up`} disabled={i === 0} onClick={() => moveCol(ix, i, -1)}>↑</button>
-                  <button className="icon-btn" title="Move column down" aria-label={`Move ${fieldName(fid) ?? fid} down`} disabled={i === ix.fields.length - 1} onClick={() => moveCol(ix, i, 1)}>↓</button>
+                  <button className="icon-btn" title="Move column up" aria-label={`Move ${fieldName(fid) ?? fid} up`} disabled={i === 0} onClick={() => moveCol(ix, i, -1)}><Icon name="up" size={15} /></button>
+                  <button className="icon-btn" title="Move column down" aria-label={`Move ${fieldName(fid) ?? fid} down`} disabled={i === ix.fields.length - 1} onClick={() => moveCol(ix, i, 1)}><Icon name="down" size={15} /></button>
                   <button className="icon-btn" title="Remove column" aria-label={`Remove ${fieldName(fid) ?? fid} from index`} onClick={() => setIndex(ix.id, (x) => ({ ...x, fields: x.fields.filter((_, k) => k !== i) }))}><Icon name="close" /></button>
                 </li>
               ))}
