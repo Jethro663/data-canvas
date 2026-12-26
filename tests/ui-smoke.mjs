@@ -244,6 +244,8 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     }, folder);
     const offer = page.getByRole("region", { name: "Draft from the code" });
     if (await offer.count()) throw new Error("The sample has a board and an ERD, so there is nothing to offer");
+    // The app keeps tabs by the folder's full name, and on a Mac the temporary folder has two (/var is a link).
+    const before = await page.evaluate(async () => (await (await fetch("/api/status", { headers: { "X-JDC-Token": (await (await fetch("/api/session")).json()).token } })).json()).workspace.root);
     await open(shop);
     await offer.getByText(/found 1 table/).waitFor();
     await shot("offer");
@@ -251,7 +253,7 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await page.getByRole("button", { name: /^Apply/ }).click();
     await until(async () => (await fs.readFile(path.join(shop, "models", "code.erd.json"), "utf8").catch(() => "")).includes("baskets"), "the ERD on disk");
     await offer.waitFor({ state: "detached" });
-    await open(ws);
+    await open(before);
     await page.getByText("Sign-in requirement").first().waitFor();
   });
   await step(`[${name}] makes a new document with Option+N as a Mac sends it`, async () => {
