@@ -10,6 +10,13 @@
  *   - red dashed cards: link targets that do not exist (broken links)
  *
  * Using it:
+ *   - a graph too big to read in one window opens at a readable size on its
+ *     most linked item (READABLE, OPEN_ZOOM). The small map moves around in it
+ *     (click or drag), "Fit to view" shows everything
+ *   - point at a card, or at a row in the side panel, to see its full name and
+ *     place and what it links to, at any zoom
+ *   - type in "Find an item" to filter the side panel; Enter jumps from match
+ *     to match
  *   - click a card to highlight what it links to and from (others fade) and
  *     list those links in the side panel; double-click it (or use Open
  *     in the side panel) to open it. The side panel also lists every item
@@ -26,7 +33,7 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   ReactFlow, ReactFlowProvider, Background, Controls, Handle, Position, MarkerType, BaseEdge,
-  useNodesState, useReactFlow, useInternalNode, getStraightPath, type Node, type Edge, type NodeProps, type EdgeProps,
+  useNodesState, useReactFlow, useInternalNode, useViewportStore, getNodesBounds, getViewportForBounds, getStraightPath, type Node, type Edge, type NodeProps, type EdgeProps,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { api, onEvent, type Graph, type GraphEdge, type GraphNode } from '../api'
@@ -44,6 +51,10 @@ type GEdge = Edge<EdgeData, 'link'>
 
 const TYPE_LABEL: Record<GraphNode['type'], string> = { doc: 'Document', board: 'Board', erd: 'ERD', missing: 'Missing item' }
 const PRO = { hideAttribution: true }
+/** Below this zoom the text on a card is too small to read: cards then show a bigger title only, and a click zooms in. */
+const READABLE = 0.55
+/** The zoom a big graph opens at, and the least zoom after jumping to an item. */
+const OPEN_ZOOM = 0.85
 
 function colorOf(n: GraphNode) { return n.type === 'missing' ? 'var(--err)' : fileIcon(n.path ?? '', n.type).color }
 
@@ -51,7 +62,7 @@ const ItemNode = memo(function ItemNode({ data, selected }: NodeProps<GNode>) {
   const n = data.node
   const ic = n.type === 'missing' ? { name: 'warning' } : fileIcon(n.path ?? '', n.type)
   return (
-    <div className={`gnode t-${n.type}${data.dim ? ' dim' : ''}${data.hit ? ' hit' : ''}${selected ? ' sel' : ''}`} style={{ width: NODE_W, height: NODE_H, ['--gcolor' as string]: colorOf(n) }} title={n.path ?? `Missing: ${n.title}`}>
+    <div className={`gnode t-${n.type}${data.dim ? ' dim' : ''}${data.hit ? ' hit' : ''}${selected ? ' sel' : ''}`} style={{ width: NODE_W, height: NODE_H, ['--gcolor' as string]: colorOf(n) }}>
       <Handle type="target" position={Position.Top} className="ghandle" isConnectable={false} />
       <span className="gicon"><Icon name={ic.name} size={16} /></span>
       <span className="gtext">
@@ -63,6 +74,36 @@ const ItemNode = memo(function ItemNode({ data, selected }: NodeProps<GNode>) {
     </div>
   )
 })
+
+/** Full name, place and link counts of the card pointed at. Drawn over the canvas and not in it, so it reads the same at every zoom. */
+function HoverTip({ node, out, into }: { node: GraphNode; out: number; into: number }) {
+  const card = useInternalNode(node.key)
+  const { transform: [tx, ty, zoom], width, height } = useViewportStore()
+  if (!card) return null
+  const { x, y } = card.internals.positionAbsolute
+  const left = (x + NODE_W / 2) * zoom + tx, top = y * zoom + ty, bottom = top + NODE_H * zoom
+  if (left < 0 || left > width || bottom < 0 || top > height) return null
+  const below = top < 100
+  // Half the widest tip (.gtip in index.css), so it stays inside the canvas.
+  const side = Math.min(150, width / 2)
+  return (
+    <div className={`gtip${below ? ' below' : ''}`} style={{ left: Math.min(Math.max(left, side), width - side), top: below ? bottom + 8 : top - 8 }}>
+      <b>{node.title}</b>
+      <span className="mono">{node.path ?? 'Nothing has this id or path'}</span>
+      <span>{out || into ? `Links to ${out} · linked from ${into}` : 'No links'}</span>
+    </div>
+  )
+}
+
+/** Tells the stylesheet how far the view is zoomed out, for the rules on .canvas.far in index.css. */
+function ZoomClass({ target }: { target: React.RefObject<HTMLDivElement | null> }) {
+  const zoom = useViewportStore((s) => s.transform[2])
+  useEffect(() => {
+    target.current?.classList.toggle('far', zoom < READABLE)
+    target.current?.style.setProperty('--zoom', String(zoom))
+  }, [zoom, target])
+  return null
+}
 
 /** Where the line from a card's centre towards (tx, ty) leaves the card's rectangle. */
 function borderPoint(cx: number, cy: number, w: number, h: number, tx: number, ty: number) {
@@ -121,6 +162,10 @@ function GraphInner({ tab, active }: { tab: Tab; active: boolean }) {
   const [focus, setFocus] = useState<{ ref: string; depth: number } | null>(() => takePendingFocus(tab.key))
   const [show, setShow] = useState({ doc: true, board: true, erd: true, implicit: true, unlinked: true, labels: true })
   const [query, setQuery] = useState('')
+  const [hovered, setHovered] = useState<string | null>(null)
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const clickTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => { for (const t of [hoverTimer, clickTimer]) if (t.current) clearTimeout(t.current) }, [])
   const [nodes, setNodes, onNodesChange] = useNodesState<GNode>([])
   const positions = useRef(new Map<string, XY>())
   const fitNext = useRef(true)
@@ -156,13 +201,22 @@ function GraphInner({ tab, active }: { tab: Tab; active: boolean }) {
     return { nodes: ns, edges: es }
   }, [graph, show])
 
-  // Fit the view once after a layout change asked for it. Never while the tab is hidden: a hidden
+  // Show the whole graph when that is readable. Otherwise start close up, at the focused or most linked item.
+  const openView = useCallback(() => {
+    const all = rf.getNodes(), box = wrapRef.current!
+    const whole = getViewportForBounds(getNodesBounds(all), box.offsetWidth, box.offsetHeight, 0.05, FIT.maxZoom, FIT.padding)
+    if (whole.zoom >= READABLE) { rf.fitView({ ...FIT, duration: 200 }); return }
+    const start = all.find((n) => n.id === graph?.focus) ?? all.reduce((a, b) => (b.data.node.degree > a.data.node.degree ? b : a))
+    rf.setCenter(start.position.x + NODE_W / 2, start.position.y + NODE_H / 2, { zoom: OPEN_ZOOM, duration: 200 })
+  }, [rf, graph?.focus])
+
+  // Set the view once after a layout change asked for it. Never while the tab is hidden: a hidden
   // canvas is 0 x 0, and fitting to that sends React Flow into an endless update that blanks the app.
   const fitIfDue = useCallback(() => {
     if (!fitNext.current || !wrapRef.current?.offsetWidth || !rf.getNodes().length) return
     fitNext.current = false
-    rf.fitView({ ...FIT, duration: 200 })
-  }, [rf])
+    openView()
+  }, [rf, openView])
 
   // Lay out (keeping cards that already have a place), then fit the view on the first load or a focus change.
   useEffect(() => {
@@ -177,24 +231,27 @@ function GraphInner({ tab, active }: { tab: Tab; active: boolean }) {
   // A fit that came due while another tab was in front happens when this tab is shown again.
   useEffect(() => { if (active) { const t = setTimeout(fitIfDue, 60); return () => clearTimeout(t) } }, [active, fitIfDue])
 
-  const neighbours = useMemo(() => {
-    if (!selected) return null
-    const s = new Set([selected])
-    for (const e of visible.edges) { if (e.from === selected) s.add(e.to); if (e.to === selected) s.add(e.from) }
-    return s
-  }, [selected, visible.edges])
   const q = query.trim().toLowerCase()
+  /** Drawing thousands of cards at once freezes the window, so draw those in sight, and don't zoom out to all. */
+  const many = nodes.length > MANY
+  /** The item whose links stand out: the selected one, else the one pointed at (not in a huge graph, where every change is slow). */
+  const lit = selected ?? (q || many ? null : hovered)
+  const neighbours = useMemo(() => {
+    if (!lit) return null
+    const s = new Set([lit])
+    for (const e of visible.edges) { if (e.from === lit) s.add(e.to); if (e.to === lit) s.add(e.from) }
+    return s
+  }, [lit, visible.edges])
   const matches = (n: GraphNode) => !!q && `${n.title} ${n.id ?? ''} ${n.path ?? ''} ${n.tags.join(' ')}`.toLowerCase().includes(q)
 
-  // Highlight: selection fades everything not linked to it; search fades non-matches.
+  // Highlight: selection and pointing fade everything not linked to it; search fades non-matches.
   const shownNodes = useMemo(() => nodes.map((n) => {
     const dim = neighbours ? !neighbours.has(n.id) : q ? !matches(n.data.node) : false
     const hit = !!q && matches(n.data.node)
-    return dim === n.data.dim && hit === n.data.hit ? n : { ...n, data: { ...n.data, dim, hit } }
-  }), [nodes, neighbours, q]) // eslint-disable-line react-hooks/exhaustive-deps
+    const isSel = n.id === selected
+    return dim === n.data.dim && hit === n.data.hit && isSel === !!n.selected ? n : { ...n, selected: isSel, data: { ...n.data, dim, hit } }
+  }), [nodes, neighbours, selected, q]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  /** Drawing thousands of cards at once freezes the window, so draw those in sight, and don't zoom out to all. */
-  const many = nodes.length > MANY
   const showLabels = show.labels
   const edges: GEdge[] = useMemo(() => {
     const pairKey = (e: GraphEdge) => (e.from < e.to ? `${e.from}|${e.to}` : `${e.to}|${e.from}`)
@@ -205,7 +262,7 @@ function GraphInner({ tab, active }: { tab: Tab; active: boolean }) {
     const k = pairKey(e), i = seen.get(k) ?? 0
     seen.set(k, i + 1)
     const offset = (i - ((pairCount.get(k) ?? 1) - 1) / 2) * 28
-    const dim = neighbours ? !(e.from === selected || e.to === selected) : false
+    const dim = neighbours ? !(e.from === lit || e.to === lit) : false
     const color = e.explicit ? 'var(--link)' : 'var(--muted)'
     return {
       id: e.key, source: e.from, target: e.to, type: 'link', selectable: false, zIndex: 0,
@@ -214,26 +271,47 @@ function GraphInner({ tab, active }: { tab: Tab; active: boolean }) {
       style: { stroke: color, strokeWidth: e.explicit ? 1.6 : 1.2, strokeDasharray: e.explicit ? undefined : '5 4', opacity: dim ? 0.12 : 1 },
     }
     })
-  }, [visible.edges, neighbours, selected, showLabels])
+  }, [visible.edges, neighbours, lit, showLabels])
 
   const byKey = useMemo(() => new Map((graph?.nodes ?? []).map((n) => [n.key, n])), [graph])
   const sel = selected ? byKey.get(selected) : undefined
+  const tip = hovered ? byKey.get(hovered) : undefined
   const open = useCallback((n: GraphNode | undefined) => { if (n?.path) app.openPath(n.path); else if (n) app.toast(`"${n.title}" does not exist. Fix or remove the link that points to it.`, 'error') }, [app])
   const focusOn = (n: GraphNode, depth = focus?.depth ?? 1) => { if (!n.id && !n.path) return; positions.current.clear(); fitNext.current = true; setFocus({ ref: n.id ?? n.path!, depth }) }
   const clearFocus = () => { positions.current.clear(); fitNext.current = true; setFocus(null) }
   const relayout = () => { positions.current.clear(); fitNext.current = true; setGraph((g) => (g ? { ...g } : g)) }
   const select = (key: string | null) => {
     setSelected(key)
-    if (key) { const p = positions.current.get(key); const n = rf.getNode(key); const at = n?.position ?? p; if (at) rf.setCenter(at.x + NODE_W / 2, at.y + NODE_H / 2, { zoom: Math.max(rf.getZoom(), 0.8), duration: 250 }) }
+    if (key) { const p = positions.current.get(key); const n = rf.getNode(key); const at = n?.position ?? p; if (at) rf.setCenter(at.x + NODE_W / 2, at.y + NODE_H / 2, { zoom: Math.max(rf.getZoom(), OPEN_ZOOM), duration: 250 }) }
+  }
+
+  /** Short waits, so crossing the canvas does not make every card on the way flash, and going from card to card does not flicker. */
+  const hover = (key: string | null) => {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current)
+    hoverTimer.current = setTimeout(() => setHovered(key), 70)
+  }
+  /** From far away a click also zooms in. That waits until it can't be a double-click, because the card would move away under it. */
+  const clickCard = (key: string) => {
+    setSelected(key)
+    if (clickTimer.current) clearTimeout(clickTimer.current)
+    if (rf.getZoom() < READABLE) clickTimer.current = setTimeout(() => select(key), 300)
+  }
+
+  const found = q ? visible.nodes.filter(matches) : visible.nodes
+  const nextMatch = (step: number) => {
+    if (!q || !found.length) return
+    const at = found.findIndex((n) => n.key === selected)
+    select(found[at < 0 ? (step > 0 ? 0 : found.length - 1) : (at + step + found.length) % found.length].key)
   }
 
   const doExport = async (format: 'png' | 'svg') => {
     try {
       if (many) throw new Error('Too many items for one picture. Focus on one item first.')
       const bg = getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim() || '#ffffff'
+      wrapRef.current?.classList.remove('far') // the picture is drawn at full size, so with full cards
       const name = await exportDiagram(wrapRef.current, rf.getNodes(), format, focus ? `graph-${focus.ref}` : 'workspace-graph', null, bg)
       app.toast(`Exported ${name}`)
-    } catch (e) { app.toast((e as Error).message, 'error') }
+    } catch (e) { app.toast((e as Error).message, 'error') } finally { wrapRef.current?.classList.toggle('far', rf.getZoom() < READABLE) }
   }
 
   const counts = useMemo(() => {
@@ -264,7 +342,9 @@ function GraphInner({ tab, active }: { tab: Tab; active: boolean }) {
         <label className="gfilter" title={`${counts.unlinked} item(s) with no links`}><input type="checkbox" checked={show.unlinked} onChange={() => toggle('unlinked')} />Unlinked</label>
         <label className="gfilter"><input type="checkbox" checked={show.labels} onChange={() => toggle('labels')} />Labels</label>
         <span className="grow" />
-        <input className="input" style={{ width: 160 }} placeholder="Highlight…" aria-label="Highlight items matching" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <input className="input" style={{ width: 180 }} placeholder="Find an item…" aria-label="Find an item" title="Enter jumps to the next match, Shift+Enter to the one before, Esc clears" value={query}
+          onChange={(e) => { setQuery(e.target.value); setSelected(null) }}
+          onKeyDown={(e) => { if (e.key === 'Enter') nextMatch(e.shiftKey ? -1 : 1); else if (e.key === 'Escape') { setQuery(''); setSelected(null) } }} />
         <button className="tb" title="Re-arrange automatically" aria-label="Re-arrange automatically" onClick={relayout}><Icon name="layout" /></button>
         <button className="tb" title="Fit to view" aria-label="Fit to view" onClick={() => rf.fitView({ ...FIT, duration: 200 })}><Icon name="fit" /></button>
         <select aria-label="Export" value="" onChange={(e) => { if (e.target.value) doExport(e.target.value as 'png' | 'svg') }}>
@@ -280,15 +360,19 @@ function GraphInner({ tab, active }: { tab: Tab; active: boolean }) {
             nodes={shownNodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
             onNodesChange={onNodesChange}
             onNodeDragStop={(_, n) => positions.current.set(n.id, n.position)}
-            onNodeClick={(_, n) => setSelected(n.id)}
-            onNodeDoubleClick={(_, n) => open(n.data.node)}
+            onNodeClick={(_, n) => clickCard(n.id)}
+            onNodeDoubleClick={(_, n) => { if (clickTimer.current) clearTimeout(clickTimer.current); open(n.data.node) }}
+            onNodeMouseEnter={(_, n) => hover(n.id)}
+            onNodeMouseLeave={() => hover(null)}
             onPaneClick={() => setSelected(null)}
             nodesConnectable={false} deleteKeyCode={null} forceColorMode={app.theme} zIndexMode="manual"
             minZoom={many ? 0.25 : 0.05} onlyRenderVisibleElements={many} maxZoom={2.5} proOptions={PRO}
           >
             <Background gap={24} />
             <Controls showInteractive={false} fitViewOptions={FIT} />
-            <Overview nodeColor={(n) => colorOf((n as GNode).data.node)} />
+            <Overview nodeColor={(n) => colorOf((n as GNode).data.node)} onClick={(_, p) => rf.setCenter(p.x, p.y, { zoom: rf.getZoom(), duration: 250 })} />
+            <ZoomClass target={wrapRef} />
+            {tip && <HoverTip node={tip} out={visible.edges.filter((e) => e.from === tip.key).length} into={visible.edges.filter((e) => e.to === tip.key).length} />}
           </ReactFlow>
         </div>
         <aside className="inspector" aria-label="Graph details">
@@ -311,7 +395,7 @@ function GraphInner({ tab, active }: { tab: Tab; active: boolean }) {
                     {rows.map((e) => {
                       const other = byKey.get(dir === 'out' ? e.to : e.from)
                       return (
-                        <button key={e.key} className="glink" onClick={() => other && select(other.key)} onDoubleClick={() => open(other)} title={e.explicit ? `Typed link ${e.linkId ?? ''} in links.json${e.note ? `: ${e.note}` : ''}` : `Found in content: ${e.via?.join(', ')}`}>
+                        <button key={e.key} className="glink" onClick={() => other && select(other.key)} onMouseEnter={() => other && hover(other.key)} onMouseLeave={() => hover(null)} onDoubleClick={() => open(other)} title={e.explicit ? `Typed link ${e.linkId ?? ''} in links.json${e.note ? `: ${e.note}` : ''}` : `Found in content: ${e.via?.join(', ')}`}>
                           <span className={`chip${e.explicit ? '' : ' implicit'}`}>{e.type}</span>
                           <span className={other?.missing ? 'sev-error' : ''}>{other?.title ?? '?'}</span>
                         </button>
@@ -323,10 +407,10 @@ function GraphInner({ tab, active }: { tab: Tab; active: boolean }) {
             </div>
           ) : (
             <div>
-              <h4>Items ({visible.nodes.length})</h4>
-              <div className="hint">Click a card to see its links. Double-click to open it. Solid arrows are typed links; dashed arrows are references found in content; red cards are broken links.</div>
-              {visible.nodes.map((n) => (
-                <button key={n.key} className="glink" onClick={() => select(n.key)}>
+              <h4>{q ? `Found (${found.length} of ${visible.nodes.length})` : `Items (${visible.nodes.length})`}</h4>
+              <div className="hint">Point at a card to see what it links to. Click it to keep that, double-click to open it. Solid arrows are typed links; dashed arrows are references found in content; red cards are broken links.</div>
+              {found.map((n) => (
+                <button key={n.key} className="glink" title={n.path ?? undefined} onClick={() => select(n.key)} onDoubleClick={() => open(n)} onMouseEnter={() => hover(n.key)} onMouseLeave={() => hover(null)}>
                   <span className="gdot" style={{ background: colorOf(n) }} />
                   <span className={n.missing ? 'sev-error' : ''}>{n.title}</span>
                   <span className="muted small" style={{ marginLeft: 'auto' }}>{n.degree}</span>
