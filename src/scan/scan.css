@@ -6,11 +6,11 @@
 .scan-tick input { width: 18px; height: 18px; margin: 6px 0 0; flex-shrink: 0; }
 .scan-tick .grow { padding-top: 0; overflow-wrap: anywhere; }
 .scan-notes { margin: 0; padding: 0 12px 4px 30px; display: grid; gap: 6px; max-width: 80ch; overflow-wrap: anywhere; }
-.scan summary { cursor: pointer; font-weight: 800; color: var(--text-strong); padding: 2px 6px; }
+.scan summary { cursor: pointer; font-weight: 600; color: var(--text-strong); padding: 2px 6px; }
 .scan details[open] summary { margin-bottom: 10px; }
 
 /* The scan's line in the Code panel. */
-.scan-open { display: flex; align-items: center; gap: 10px; width: calc(100% - 16px); margin: 2px 8px 8px; padding: 10px 14px; border: 0; border-radius: 18px; background: var(--soft); text-align: left; cursor: pointer; }
+.scan-open { display: flex; align-items: center; gap: 10px; width: calc(100% - 16px); margin: 2px 8px 8px; padding: 10px 14px; border: 0; border-radius: 6px; background: var(--soft); text-align: left; cursor: pointer; }
 .scan-open:hover { background: color-mix(in srgb, var(--accent) 15%, var(--soft)); }
-.scan-open b { display: block; color: var(--text-strong); font-weight: 800; }
+.scan-open b { display: block; color: var(--text-strong); font-weight: 600; }
 .scan-open svg { flex-shrink: 0; color: var(--c-graph); }

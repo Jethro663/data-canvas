@@ -10,8 +10,27 @@ import { EditorState, Compartment } from '@codemirror/state'
 import { keymap } from '@codemirror/view'
 import { markdown } from '@codemirror/lang-markdown'
 import { json } from '@codemirror/lang-json'
-import { oneDark } from '@codemirror/theme-one-dark'
+import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
+import { tags as t } from '@lezer/highlight'
 import { indentWithTab } from '@codemirror/commands'
+
+/** Text colours from the variables in index.css, so they follow the theme. `dark` only tells CodeMirror which of its own defaults fit. */
+const colours = syntaxHighlighting(HighlightStyle.define([
+  { tag: [t.heading, t.function(t.variableName)], color: 'var(--s-fn)', fontWeight: '600' },
+  { tag: [t.keyword, t.bool, t.null, t.atom], color: 'var(--s-key)' },
+  { tag: [t.string, t.monospace, t.regexp], color: 'var(--s-string)' },
+  { tag: t.number, color: 'var(--s-num)' },
+  { tag: [t.propertyName, t.tagName], color: 'var(--s-tag)' },
+  { tag: [t.punctuation, t.operator, t.processingInstruction, t.contentSeparator], color: 'var(--s-op)' },
+  { tag: [t.comment, t.quote], color: 'var(--s-comment)', fontStyle: 'italic' },
+  { tag: [t.link, t.url], color: 'var(--link)' },
+  { tag: t.strong, fontWeight: '700', color: 'var(--text-strong)' },
+  { tag: t.emphasis, fontStyle: 'italic' },
+  { tag: t.strikethrough, textDecoration: 'line-through' },
+  { tag: t.invalid, color: 'var(--err)' },
+]))
+const base = { '&': { color: 'var(--text)' }, '.cm-content': { caretColor: 'var(--accent)' }, '.cm-cursor': { borderLeft: '2px solid var(--accent)' }, '.cm-panels': { background: 'var(--side)', color: 'var(--text)' }, '.cm-tooltip': { background: 'var(--widget)', border: '1px solid var(--border)' }, '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground': { background: 'color-mix(in srgb, var(--accent) 28%, transparent)' } }
+const LOOK = { dark: [EditorView.theme(base, { dark: true }), colours], light: [EditorView.theme(base), colours] }
 
 export interface CodeHandle { view: EditorView | null }
 
@@ -43,7 +62,7 @@ export function Code({ value, onChange, language = 'text', theme, readOnly = fal
           keymap.of([indentWithTab]),
           EditorView.lineWrapping,
           ...lang,
-          themeComp.current.of(theme === 'dark' ? oneDark : []),
+          themeComp.current.of(LOOK[theme]),
           EditorState.readOnly.of(readOnly),
           EditorView.updateListener.of((u) => { if (u.docChanged) cb.current.onChange?.(u.state.doc.toString()) }),
           EditorView.domEventHandlers({
@@ -63,7 +82,7 @@ export function Code({ value, onChange, language = 'text', theme, readOnly = fal
   }, [resetKey, language, readOnly])
 
   useEffect(() => {
-    viewRef.current?.dispatch({ effects: themeComp.current.reconfigure(theme === 'dark' ? oneDark : []) })
+    viewRef.current?.dispatch({ effects: themeComp.current.reconfigure(LOOK[theme]) })
   }, [theme])
 
   // A read-only viewer follows `value` directly.

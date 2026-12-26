@@ -10,6 +10,9 @@ import { Icon, fileIcon } from '../icons'
 
 export type Command = { id: string; label: string; hint?: string; run: () => void }
 
+/** Icon of a command, by the word before the colon in its label. */
+const COMMAND_ICONS: Record<string, string> = { New: 'plus', File: 'file', View: 'eye', Agents: 'robot', Timeline: 'timeline', Code: 'code', Preferences: 'gear', Workspace: 'folder' }
+
 /** Ctrl+P lists files; typing ">" (or Ctrl+Shift+P) switches to commands. */
 export function Palette({ mode, files, commands, onClose, onOpen }: { mode: 'files' | 'commands'; files: Entry[]; commands: Command[]; onClose: () => void; onOpen: (path: string) => void }) {
   const [q, setQ] = useState(mode === 'commands' ? '>' : '')
@@ -51,7 +54,7 @@ export function Palette({ mode, files, commands, onClose, onOpen }: { mode: 'fil
         </div>
         <ul ref={listRef} role="listbox">
           {results.map((r, i) => {
-            if (isCmd) { const c = r as Command; return <li id={`pal-${i}`} key={c.id} role="option" aria-selected={i === sel} className={i === sel ? 'on' : ''} onMouseEnter={() => setSel(i)} onClick={() => choose(i)}>{c.label}{c.hint && <span className="hint"><kbd>{c.hint}</kbd></span>}</li> }
+            if (isCmd) { const c = r as Command; return <li id={`pal-${i}`} key={c.id} role="option" aria-selected={i === sel} className={i === sel ? 'on' : ''} onMouseEnter={() => setSel(i)} onClick={() => choose(i)}><span className="muted" style={{ display: 'flex' }}><Icon name={COMMAND_ICONS[c.label.split(':')[0]] ?? 'palette'} /></span>{c.label}{c.hint && <span className="hint"><kbd>{c.hint}</kbd></span>}</li> }
             const f = r as Entry
             const ic = fileIcon(f.path, f.type)
             return <li id={`pal-${i}`} key={f.path} role="option" aria-selected={i === sel} className={i === sel ? 'on' : ''} onMouseEnter={() => setSel(i)} onClick={() => choose(i)}><span style={{ color: ic.color, display: 'flex' }}><Icon name={ic.name} /></span>{f.title}<span className="hint">{f.path}</span></li>

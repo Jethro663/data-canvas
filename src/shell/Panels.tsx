@@ -1,5 +1,5 @@
 /**
- * Side bar panels, one per button in the dock: Explorer, Search, Links, Problems,
+ * Side bar panels, one per button above the side bar: Explorer, Search, Links, Problems,
  * Agents and Trash. Each reads from the shared app state or the API and
  * refreshes on live change events from the service.
  */
@@ -7,27 +7,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, onEvent, type Entry, type LinkRow, type Problem, type ServerEvent } from '../api'
 import { useApp } from '../state'
 import { showInGraph } from '../graphNav'
-import { Icon, fileIcon } from '../icons'
+import { Icon, fileIcon, folderIcon } from '../icons'
+import { ContextMenu, type MenuItem } from './Menu'
 import { DOC_TEMPLATES } from '../templates'
-
-// ---------------------------------------------------------------- context menu
-export type MenuItem = { label: string; run: () => void; hint?: string } | 'sep'
-export function ContextMenu({ at, items, onClose }: { at: { x: number; y: number }; items: MenuItem[]; onClose: () => void }) {
-  const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) onClose() }
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    setTimeout(() => window.addEventListener('mousedown', close), 0)
-    window.addEventListener('keydown', esc)
-    return () => { window.removeEventListener('mousedown', close); window.removeEventListener('keydown', esc) }
-  }, [onClose])
-  const top = Math.min(at.y, window.innerHeight - items.length * 26 - 20)
-  return (
-    <div className="ctxmenu" ref={ref} style={{ left: Math.min(at.x, window.innerWidth - 220), top }} role="menu">
-      {items.map((it, i) => (it === 'sep' ? <hr key={i} /> : <button key={i} role="menuitem" onClick={() => { onClose(); it.run() }}>{it.label}{it.hint && <span className="muted">{it.hint}</span>}</button>))}
-    </div>
-  )
-}
 
 // ---------------------------------------------------------------- explorer
 type TreeNode = { name: string; path: string; dir: boolean; entry?: Entry; children: TreeNode[] }
@@ -95,27 +77,41 @@ export function Explorer() {
     if (name) { await api.mkdir(dir ? `${dir}/${name}` : name).catch((e) => app.toast(e.message, 'error')); setExpanded((s) => new Set(s).add(dir)) }
   }
 
+  // Light up a file for a moment when an agent or another program changed it.
+  const [fresh, setFresh] = useState<Map<string, number>>(new Map())
+  useEffect(() => {
+    const timers = new Set<ReturnType<typeof setTimeout>>()
+    const off = onEvent((e) => {
+      if (e.type !== 'changed' || !e.path || !['agent', 'outside', 'review'].includes(e.actor ?? '')) return
+      const path = e.path, n = Date.now()
+      setFresh((m) => new Map(m).set(path, n))
+      const t = setTimeout(() => { timers.delete(t); setFresh((m) => { if (m.get(path) !== n) return m; const next = new Map(m); next.delete(path); return next }) }, 2500)
+      timers.add(t)
+    })
+    return () => { off(); timers.forEach(clearTimeout) }
+  }, [])
+
   const dirMenu = (dir: string): MenuItem[] => [
-    { label: 'New document…', run: () => app.newItem('doc', dir) },
-    ...Object.entries(DOC_TEMPLATES).filter(([k]) => !['doc', 'note'].includes(k)).map(([k, t]) => ({ label: `New ${t.label.toLowerCase()}…`, run: () => app.newItem('doc', dir, { kind: k }) })),
+    { label: 'New document…', icon: 'doc', run: () => app.newItem('doc', dir) },
+    ...Object.entries(DOC_TEMPLATES).filter(([k]) => !['doc', 'note'].includes(k)).map(([k, t]) => ({ label: `New ${t.label.toLowerCase()}…`, icon: 'noteAdd', run: () => app.newItem('doc', dir, { kind: k }) })),
     'sep',
-    { label: 'New system design board…', run: () => app.newItem('board', dir) },
-    { label: 'New ERD…', run: () => app.newItem('erd', dir) },
-    { label: 'New folder…', run: () => newFolder(dir) },
-    ...(dir ? (['sep', { label: 'Rename…', run: () => rename(dir) }, { label: 'Delete folder', run: () => remove(dir) }] as MenuItem[]) : []),
+    { label: 'New system design board…', icon: 'board', run: () => app.newItem('board', dir) },
+    { label: 'New ERD…', icon: 'erd', run: () => app.newItem('erd', dir) },
+    { label: 'New folder…', icon: 'newFolder', run: () => newFolder(dir) },
+    ...(dir ? (['sep', { label: 'Rename…', hint: 'F2', icon: 'pen', run: () => rename(dir) }, { label: 'Delete folder', hint: 'Del', icon: 'trash', run: () => remove(dir) }] as MenuItem[]) : []),
   ]
   const fileMenu = (f: Entry): MenuItem[] => [
-    { label: 'Open', run: () => app.openPath(f.path) },
-    { label: 'Open to the side', run: () => app.openPath(f.path, { group: 1 }) },
-    { label: 'History', run: () => app.openPath(f.path, { view: 'history' }) },
-    ...(['doc', 'board', 'erd'].includes(f.type) ? [{ label: 'Make a pack…', run: () => app.makePack(f.path) }] : []),
+    { label: 'Open', hint: 'Enter', icon: 'external', run: () => app.openPath(f.path) },
+    { label: 'Open to the side', icon: 'split', run: () => app.openPath(f.path, { group: 1 }) },
+    { label: 'History', icon: 'history', run: () => app.openPath(f.path, { view: 'history' }) },
+    ...(['doc', 'board', 'erd'].includes(f.type) ? [{ label: 'Make a pack…', icon: 'pack', run: () => app.makePack(f.path) }] : []),
     'sep',
-    ...(f.id && !f.id.startsWith('path:') ? [{ label: 'Copy id', hint: f.id, run: () => navigator.clipboard?.writeText(f.id!) }] : []),
-    { label: 'Copy path', run: () => navigator.clipboard?.writeText(f.path) },
+    ...(f.id && !f.id.startsWith('path:') ? [{ label: 'Copy id', icon: 'key', hint: f.id, run: () => navigator.clipboard?.writeText(f.id!) }] : []),
+    { label: 'Copy path', icon: 'copy', run: () => navigator.clipboard?.writeText(f.path) },
     { label: 'Copy full path', run: () => navigator.clipboard?.writeText(`${app.status.workspace?.root}/${f.path}`) },
     'sep',
-    { label: 'Rename…', run: () => rename(f.path) },
-    { label: 'Delete', run: () => remove(f.path) },
+    { label: 'Rename…', hint: 'F2', icon: 'pen', run: () => rename(f.path) },
+    { label: 'Delete', hint: 'Del', icon: 'trash', run: () => remove(f.path) },
   ]
 
   async function onDrop(e: React.DragEvent, dir: string) {
@@ -146,20 +142,56 @@ export function Explorer() {
     }
   }
 
+  // ---- keyboard: the tree has the focus, and `cursor` is the row the keys act on
+  const [cursor, setCursor] = useState<string | null>(null)
+  const rowId = (path: string) => `file-${path}`
+  const rows: TreeNode[] = []
+  const list = (ns: TreeNode[]) => { for (const n of ns) { rows.push(n); if (n.dir && expanded.has(n.path)) list(n.children) } }
+  list(tree.children)
+  const moveTo = (path: string) => { setCursor(path); document.getElementById(rowId(path))?.scrollIntoView({ block: 'nearest' }) }
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.target !== e.currentTarget || !rows.length) return
+    const i = rows.findIndex((n) => n.path === (cursor ?? activePath)), at = rows[i]
+    const open = at?.dir && expanded.has(at.path)
+    if (e.key === 'ArrowDown') moveTo(rows[Math.min(rows.length - 1, i + 1)].path)
+    else if (e.key === 'ArrowUp') moveTo(rows[Math.max(0, i - 1)].path)
+    else if (e.key === 'Home') moveTo(rows[0].path)
+    else if (e.key === 'End') moveTo(rows[rows.length - 1].path)
+    else if (!at) return
+    else if (e.key === 'ArrowRight') { if (at.dir && !open) toggle(at.path); else if (at.children.length) moveTo(at.children[0].path) }
+    else if (e.key === 'ArrowLeft') { if (open) toggle(at.path); else if (at.path.includes('/')) moveTo(at.path.slice(0, at.path.lastIndexOf('/'))) }
+    else if (e.key === 'Enter' || e.key === ' ') { if (at.dir) toggle(at.path); else app.openPath(at.path) }
+    else if (e.key === 'F2') rename(at.path)
+    else if (e.key === 'Delete') remove(at.path)
+    else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) { const r = document.getElementById(rowId(at.path))!.getBoundingClientRect(); setMenu({ at: { x: r.left + 40, y: r.bottom }, items: at.dir ? dirMenu(at.path) : fileMenu(at.entry!) }) }
+    else return
+    e.preventDefault()
+  }
+
+  /** Buttons on the row under the pointer. The keyboard and screen readers have the same in the row's menu. */
+  const rowActions = (list: { title: string; icon: string; run: () => void }[], items: () => MenuItem[]) => (
+    <span className="row-actions" aria-hidden="true" onClick={(e) => e.stopPropagation()}>
+      {list.map((a) => <button key={a.icon} className="icon-btn" tabIndex={-1} title={a.title} onClick={a.run}><Icon name={a.icon} /></button>)}
+      <button className="icon-btn" tabIndex={-1} title="More" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ at: { x: r.left, y: r.bottom + 2 }, items: items() }) }}><Icon name="more" /></button>
+    </span>
+  )
+
   const row = (n: TreeNode, depth: number): React.ReactNode => {
     const pad = 8 + depth * 12
     if (n.dir) {
       const open = expanded.has(n.path)
       return (
         <div key={n.path}>
-          <div className={`tree-row${dropTarget === n.path ? ' drop' : ''}`} style={{ paddingLeft: pad }} onClick={() => toggle(n.path)} draggable onDragStart={(e) => e.dataTransfer.setData('application/jdc-path', n.path)}
+          <div id={rowId(n.path)} className={`tree-row${cursor === n.path ? ' cursor' : ''}${dropTarget === n.path ? ' drop' : ''}`} style={{ paddingLeft: pad }} onClick={() => { setCursor(n.path); toggle(n.path) }} draggable onDragStart={(e) => e.dataTransfer.setData('application/jdc-path', n.path)}
             onContextMenu={(e) => { e.preventDefault(); setMenu({ at: { x: e.clientX, y: e.clientY }, items: dirMenu(n.path) }) }}
             onDragOver={(e) => { e.preventDefault(); setDropTarget(n.path) }} onDragLeave={() => setDropTarget(null)} onDrop={(e) => { e.stopPropagation(); onDrop(e, n.path) }}
             role="treeitem" aria-expanded={open}>
-            <span className="twisty"><Icon name={open ? 'chevronDown' : 'chevronRight'} size={14} /></span>
+            <span className="twisty"><Icon name="chevronRight" size={16} /></span>
+            <span className="ficon"><Icon name={folderIcon(n.path, open)} /></span>
             <span className="name">{n.name}</span>
+            {rowActions([{ title: `New document in ${n.name}`, icon: 'newFile', run: () => app.newItem('doc', n.path) }], () => dirMenu(n.path))}
           </div>
-          {open && n.children.map((c) => row(c, depth + 1))}
+          {open && n.children.length > 0 && <div className="tree-kids" role="group" style={{ ['--at' as string]: `${pad + 8}px` }}>{n.children.map((c) => row(c, depth + 1))}</div>}
         </div>
       )
     }
@@ -167,11 +199,12 @@ export function Explorer() {
     const ic = fileIcon(f.path, f.type)
     const tip = [f.path, f.id && !f.id.startsWith('path:') ? `id: ${f.id}` : '', f.status ? `status: ${f.status}` : '', f.stale ? 'Its pinned code changed. Open it to check that it still fits.' : '', ...f.errors].filter(Boolean).join('\n')
     return (
-      <div key={n.path} className={`tree-row${activePath === f.path ? ' active' : ''}${f.errors.length ? ' err' : ''}`} style={{ paddingLeft: pad + 16 }} title={tip}
-        onClick={() => app.openPath(f.path)} onContextMenu={(e) => { e.preventDefault(); setMenu({ at: { x: e.clientX, y: e.clientY }, items: fileMenu(f) }) }}
+      <div key={n.path} id={rowId(n.path)} aria-selected={activePath === f.path} className={`tree-row${fresh.has(f.path) ? ' fresh' : ''}${cursor === f.path ? ' cursor' : ''}${activePath === f.path ? ' active' : ''}${f.errors.length ? ' err' : ''}`} style={{ paddingLeft: pad + 16 }} title={tip}
+        onClick={() => { setCursor(f.path); app.openPath(f.path) }} onContextMenu={(e) => { e.preventDefault(); setMenu({ at: { x: e.clientX, y: e.clientY }, items: fileMenu(f) }) }}
         draggable onDragStart={(e) => { e.dataTransfer.setData('application/jdc-path', f.path); e.dataTransfer.effectAllowed = 'copyMove' }} role="treeitem">
         <span className="ficon" style={{ color: ic.color }}><Icon name={ic.name} /></span>
         <span className="name">{['doc', 'board', 'erd'].includes(f.type) && f.title && f.title !== n.name ? f.title : n.name}</span>
+        {rowActions([{ title: `Open ${n.name} to the side`, icon: 'split', run: () => app.openPath(f.path, { group: 1 }) }], () => fileMenu(f))}
         {f.stale ? <span className="chip stale">stale</span> : f.status && f.status !== 'draft' && <span className={`chip st-${f.status}`}>{f.status}</span>}
         {f.problemCount > 0 && <span className="meta sev-warning">{f.problemCount}</span>}
       </div>
@@ -192,7 +225,7 @@ export function Explorer() {
         </span>
       </div>
       <div className="section-head" title={app.status.workspace?.root}><Icon name="chevronDown" size={14} />{app.status.workspace?.name}</div>
-      <div className="panel-body" role="tree" aria-label="Files"
+      <div className="panel-body" role="tree" aria-label="Files" tabIndex={0} onKeyDown={onKey} aria-activedescendant={cursor && rows.some((n) => n.path === cursor) ? rowId(cursor) : undefined}
         onContextMenu={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); setMenu({ at: { x: e.clientX, y: e.clientY }, items: dirMenu('') }) } }}
         onDragOver={(e) => e.preventDefault()} onDrop={(e) => onDrop(e, '')}>
         {tree.children.map((c) => row(c, 0))}
