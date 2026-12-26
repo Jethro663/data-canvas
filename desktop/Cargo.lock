@@ -1988,6 +1988,7 @@ dependencies = [
  "same-file",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.10.9",
  "tokio",
  "unicode-normalization",
@@ -3576,8 +3577,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "sha1",
- "sha2"
+name = "sha2"
 version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283"
