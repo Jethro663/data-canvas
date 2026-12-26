@@ -478,7 +478,9 @@ const UNREAD = [
  * A SQLite file comes last. The code says how a table should be, and a database
  * on one computer can be older than that or hold leftovers. So when the code
  * defines most of its tables, the others are only named in the notes. When it
- * does not, the database is the better source and its tables are drawn.
+ * does not, the database is the better source and its tables are drawn. A
+ * database that shares no table with the code is something else, such as a file
+ * with reference data, and is only named.
  * @param {{ path: string, text: string, code: string }[]} files  text as written, and `code` without comments
  * @param {{ path: string, sql: string[] | null, behind: boolean }[]} databases  SQLite files
  * @returns `databases` has, for each file that was read completely, its path and all its table names
@@ -497,12 +499,13 @@ export function readTables(files, databases = []) {
     // Names within one reader are taken as they are: "user" and "users" may both exist there.
     for (const [t, , own] of batch.values()) { tables.push(t); for (const k of own) if (!byLoose.has(k)) byLoose.set(k, t); }
   }
-  const complete = [];
+  const complete = [], fromCode = tables.length;
   for (const db of databases) {
     if (!db.sql) { notes.push(`${db.path} could not be read as a SQLite database.`); continue; }
     if (db.behind) notes.push(`${db.path} has changes that SQLite has not written into the file yet. Its newest tables can be missing. Close the program that uses it and scan again.`);
     const own = sqliteTables(db), extra = own.filter((t) => !byLoose.has(loose(t.name)));
     if (!db.behind) complete.push({ path: db.path, tables: own.map((t) => t.name) });
+    if (fromCode && extra.length && extra.length === own.length) { notes.push(`${db.path} has no table in common with the code, so it looks like a separate database. Not drawn: ${extra.slice(0, 8).map((t) => t.name).join(", ")}${extra.length > 8 ? " and more" : ""}.`); continue; }
     if (extra.length && extra.length < own.length / 2) { notes.push(`${db.path} also has ${plural(extra.length, "table")} that the code does not define: ${extra.slice(0, 8).map((t) => t.name).join(", ")}${extra.length > 8 ? " and more" : ""}. Not drawn, because they may be left over.`); continue; }
     for (const t of extra) { tables.push(t); byLoose.set(loose(t.name), t); }
   }

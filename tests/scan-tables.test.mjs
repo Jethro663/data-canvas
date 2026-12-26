@@ -140,6 +140,10 @@ test("a SQLite database next to code: the code counts, and leftovers are named b
   // The code defines only a small part of it, so the database says more.
   const most = readTables(files, [database(["CREATE TABLE users (id int)", "CREATE TABLE a (id int)", "CREATE TABLE b (id int)"])]);
   assert.deepEqual(most.tables.map((t) => t.name), ["users", "posts", "tags", "a", "b"]);
+  // Nothing in common: another database, such as a file with reference data.
+  const other = readTables(files, [database(["CREATE TABLE metadata (key text)", "CREATE TABLE locations (address text)"])]);
+  assert.deepEqual(other.tables.map((t) => t.name), ["users", "posts", "tags"]);
+  assert.match(other.notes.join(), /app\.sqlite has no table in common with the code.*metadata, locations/);
   const bad = readTables(files, [database(null), database(["CREATE TABLE users (id int)"], { path: "live.db", behind: true })]);
   assert.match(bad.notes.join(), /app\.sqlite could not be read.*live\.db has changes/);
 });

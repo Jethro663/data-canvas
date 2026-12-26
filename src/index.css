@@ -468,12 +468,13 @@ button, .tree-row, .tab, .palette li, .input, .btn, .chip { transition: backgrou
 .react-flow__resize-control.handle { width: 10px; height: 10px; border-radius: 50%; background: var(--focus); border: 2px solid var(--canvas); }
 .react-flow__resize-control.line { border-color: var(--focus); }
 
-/* ERD */
-.ent { background: var(--node); border: 1.5px solid var(--node-border); transition: box-shadow var(--quick); border-radius: 6px; min-width: 210px; font-size: 13px; color: var(--node-text); }
-.ent .ehead { padding: 7px 13px; font-size: 14px; font-weight: 600; background: color-mix(in srgb, var(--k-service) 34%, var(--node)); color: var(--node-text); border-radius: 5px 5px 0 0; display: flex; justify-content: space-between; gap: 8px; }
+/* ERD. The heights of the parts are HEAD_H, ROW_H and FOOT_LINE_H in src/editors/erdLayout.mjs: change both, or tables cover each other and lines miss their rows. */
+.ent { background: var(--node); border: 1.5px solid var(--node-border); transition: box-shadow var(--quick); border-radius: 6px; font-size: 13px; color: var(--node-text); }
+.ent .ehead { height: 28px; padding: 0 12px; line-height: 27px; white-space: nowrap; font-size: 14px; font-weight: 600; background: color-mix(in srgb, var(--k-service) 34%, var(--node)); color: var(--node-text); border-radius: 5px 5px 0 0; display: flex; justify-content: space-between; gap: 8px; }
 .ent .ehead.tinted { color: var(--node-text); }
 .ent .ehead .cnt { font-weight: 500; opacity: .9; }
-.ent .frow { display: grid; grid-template-columns: 26px 1fr auto; gap: 6px; padding: 2px 12px 2px 7px; position: relative; align-items: center; min-height: 26px; }
+.ent .frow { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 6px; padding: 0 10px 0 5px; position: relative; align-items: center; height: 22px; line-height: 20px; white-space: nowrap; }
+.ent .ehead > .t, .ent .frow .nm { overflow: hidden; text-overflow: ellipsis; }
 .ent .frow:not(.sel):nth-child(even) { background: color-mix(in srgb, var(--accent) 7%, transparent); }
 .ent .frow:last-child { border-radius: 0 0 6px 6px; }
 .ent .frow .key { font-size: 10px; font-weight: 600; color: var(--warn); text-align: center; }
@@ -482,7 +483,11 @@ button, .tree-row, .tab, .palette li, .input, .btn, .chip { transition: backgrou
 .ent .frow .nm.nn::after { content: '*'; color: var(--err); margin-left: 2px; }
 .ent .frow .nm.uq { text-decoration: underline dotted; }
 .ent .frow .react-flow__handle { width: 9px; height: 9px; }
-.ent .efoot { padding: 4px 13px 6px; color: var(--muted); font-size: 12px; }
+.ent .efoot { padding: 3px 12px 0; color: var(--muted); font-size: 11.5px; line-height: 16px; overflow: hidden; }
+.ent .efoot span { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+/* The lines of the table under the pointer, or of the selected one, stand out. */
+.react-flow__edge.near .rel { --edge: var(--focus); }
+.react-flow__edge.near .react-flow__edge-path { stroke: var(--focus); }
 .field-card { border-radius: 6px; margin: 7px 12px; padding: 9px; background: var(--soft); }
 .field-card.sel { box-shadow: inset 0 0 0 1px var(--focus); }
 .field-card .top { display: grid; grid-template-columns: 1fr 96px 26px; gap: 4px; }
@@ -572,23 +577,6 @@ button, .tree-row, .tab, .palette li, .input, .btn, .chip { transition: backgrou
 .glink .chip { background: var(--bg); }
 .glink .chip.implicit { box-shadow: none; outline: 1.5px dashed var(--input-border); outline-offset: -1.5px; }
 .gdot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
-
-/* ---------- traceability report (editors/TraceView.tsx) ---------- */
-.trace-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.trace-body { flex: 1; overflow: auto; padding: 8px 20px 40px; }
-.trace-body table { border-collapse: separate; border-spacing: 0; width: 100%; }
-.trace-body th, .trace-body td { border-bottom: 1px solid var(--border); padding: 9px 12px; text-align: left; vertical-align: top; min-width: 70px; }
-.trace-body thead th { background: var(--soft); border: 0; font-weight: 600; white-space: nowrap; }
-.trace-body thead th:first-child { border-radius: 6px 0 0 6px; } .trace-body thead th:last-child { border-radius: 0 6px 6px 0; }
-.trace-body tbody th { min-width: 180px; font-weight: 600; }
-.trace-req { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; }
-.trace-link { display: block; background: none; border: 0; padding: 0; color: var(--link); text-align: left; cursor: pointer; font-weight: inherit; }
-.trace-link:hover { text-decoration: underline; }
-.trace-body td > * + * { margin-top: 4px; }
-.trace-body h3 { font-weight: 600; font-size: 19px; margin: 26px 0 8px; color: var(--text-strong); }
-.trace-body ul { list-style: none; margin: 0; padding: 0; }
-.trace-body li { display: flex; gap: 8px; flex-wrap: wrap; padding: 4px 0; }
-.trace-body p { max-width: 80ch; }
 
 /* ---------- phones ----------
  * One thing at a time: the side panel covers the editor, the bars scroll
