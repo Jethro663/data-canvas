@@ -257,7 +257,7 @@ button, .tree-row, .tab, .palette li, .input, .btn, .chip { transition: backgrou
 .banner.err { background: color-mix(in srgb, var(--err) 16%, var(--bg)); }
 .banner.info { background: color-mix(in srgb, var(--info) 14%, var(--bg)); }
 .banner .btn.secondary { background: var(--bg); }
-.banner .grow { flex: 1; }
+.banner .grow { flex: 1 1 260px; min-width: 0; } /* on a phone the text gets its own line, buttons below */
 .chip { display: inline-flex; align-items: center; gap: 4px; padding: 0 9px; border-radius: 99px; font-size: 12px; font-weight: 600; line-height: 18px; background: var(--soft); color: var(--muted); white-space: nowrap; }
 .chip.st-proposed { color: var(--info); }
 .chip.st-approved { color: var(--ok); background: color-mix(in srgb, var(--ok) 13%, var(--bg)); }
