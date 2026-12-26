@@ -74,7 +74,7 @@ Every picture is the real app. [`docs/site/shots.mjs`](docs/site/shots.mjs) take
 | Code scan | Reads the code in the folder and drafts a board of its parts, an ERD of its tables, a list of its API routes and the pins between them. The draft waits in **Review**, where you keep or reject each part. Later the same scan compares: tables, columns, routes and parts that are in the code and not on the canvas, or the other way round. Tick what the canvas should take over, ignore what you planned that way, or copy the list for an agent. See [what it can and cannot read](#code-scan). |
 | Share | **File > Export** saves the whole project as one HTML file: every document, board and ERD, the images in documents, the graph and the traceability report. Anyone can open it in a browser, on a phone too, without this app or the internet. It reads like an editor: list on the left, tabs, outline, search (`/`), and dark, light and book themes. It leaves out `AGENTS.md`, `CLAUDE.md`, other files, history and trash. It is a copy to read, not to edit. |
 | Safety | Every overwrite keeps the previous version in `.jdc/history/`: the newest 20, then one per hour of work. Deletes go to `.jdc/trash/`, also when another program deletes a document, board or ERD while the app is open. If a file changes on disk while you have unsaved edits, you choose: compare, load theirs or keep yours. |
-| Agents | The `jdc` CLI, an `AGENTS.md` written into each workspace, an on/off switch for agent access and a log of recent changes by you, agents or other programs. |
+| Agents | The `jdc` CLI, the same access as MCP tools (`jdc mcp`), an `AGENTS.md` written into each workspace, an on/off switch for agent access and a log of recent changes by you, agents or other programs. |
 | Review | Changes an agent makes wait until you have looked. New shapes glow on the board, changed fields light up in the ERD, changed text shows before and after. Keep or reject each piece, or send it all back with a note. |
 | Timeline | What changed and why, like Git history in plain words. When you keep an agent's changes, the app writes one entry: what changed, which agent, its reasons, decisions and risks, and what you did not want. **Note this** above an open item writes one about your own work. Agents read it with `jdc timeline` before they start. |
 
@@ -182,6 +182,21 @@ jdc review submit --title "Password reset" --why "..." --wait  # done: ask for y
 Use the full path to `jdc` (`jdc.exe` on Windows), which the Agents panel shows: in `bin/` when you run from source, in the app-data folder for the desktop app. Every command prints JSON unless it exports text (`pack`, `item sql`, `trace --format md` or `csv`). Writes must pass the revision the agent last read, so an agent never silently overwrites newer work. No clobbering. Not on my watch; structural mistakes such as an edge to a missing node are refused before anything is saved. Turning agent access off in the Agents panel blocks the CLI immediately.
 
 An agent can also edit the files directly. The app notices and records those changes, but the CLI is safer because it validates first.
+
+### Connect over MCP
+
+MCP is a standard plug between agents and tools. With it, an agent sees ready-made tools such as `read_item`, `edit_diagram` and `submit_work`, and does not have to learn the commands. Run this once in a terminal; the Agents panel shows it with the right path:
+
+```sh
+claude mcp add --scope user data-canvas -- "/path/to/jdc" mcp
+```
+
+Then start a new Claude Code session, and `/mcp` lists `data-canvas`. For another agent, add a local (stdio) server with the command `/path/to/jdc` and the argument `mcp`; for Codex that is `codex mcp add data-canvas -- "/path/to/jdc" mcp`.
+
+- **Same rules.** Changes wait in Review, writes need the revision the agent last read, and the agent access switch turns the tools off too.
+- **Local.** The agent starts `jdc mcp` itself and talks to it through standard input and output. No port, no account, no cloud. The app must be running.
+- **Right project.** The app shows one project at a time. When the agent was started in another J-D-C project, the tools refuse and say which one to open.
+- **What it leaves out.** History, trash, moving files and exports stay in `jdc` and the app.
 
 ### Code, packs and stale marks
 
