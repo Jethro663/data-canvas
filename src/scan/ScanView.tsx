@@ -14,9 +14,9 @@
 import { useState } from 'react'
 import { api } from '../api'
 import { useApp } from '../state'
-import { REVIEW_PATH } from '../graphNav'
 import { Icon } from '../icons'
-import { asText, buildDraft, type Area, type AreaState, type Row } from './scan.mjs'
+import { asText, type Area, type AreaState, type Row } from './scan.mjs'
+import { propose } from './propose'
 import { ignoreKey } from './useScan'
 import '../review/review.css'
 import './scan.css'
@@ -42,6 +42,8 @@ export function ScanView() {
   if (!result) return <div className="review"><div className="rv-none"><Icon name="code" size={44} /><h2>Reading the code…</h2><p>It is read as text on this computer. Nothing is run and nothing is sent anywhere.</p></div></div>
 
   const { found, areas } = result
+  // A folder can also hold only a database.
+  const some = found.files.length > 0 || found.tables.length > 0, databases = found.databases.length
   const rows = result.rows.filter((r) => !ignored.has(ignoreKey(r))), hidden = result.rows.filter((r) => ignored.has(ignoreKey(r)))
   const isOn = (r: Row) => r.fix && (ticks[ignoreKey(r)] ?? r.on)
   const tick = (list: Row[], on: boolean) => setTicks((t) => ({ ...t, ...Object.fromEntries(list.map((r) => [ignoreKey(r), on])) }))
@@ -52,19 +54,8 @@ export function ScanView() {
 
   const send = async () => {
     setSending(true)
-    try {
-      const now = new Date(), today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-      const draft = buildDraft(ticked, found, { ids: new Set(app.byId.keys()), paths: new Set(app.entries.keys()) }, { today, home: app.status.workspace?.home })
-      const drafted = ticked.some((r) => r.change === 'new')
-      await api.propose({
-        ...draft, agent: 'the code scan',
-        title: drafted ? 'Draft from the code' : 'Bring the canvas up to date with the code',
-        message: drafted ? 'Read from the code as text. Keep what is right and reject the rest; "Code scan: what to check" lists what the scan was not sure about.' : `${plural(ticked.length, 'difference')} between the code and the canvas.`,
-        why: drafted ? 'The code was scanned to draw what it holds.' : 'The code had changed, and the canvas still said the old thing.',
-      })
-      setTicks({})
-      app.openPath(REVIEW_PATH, { view: 'review' })
-    } catch (e) { app.toast((e as Error).message, 'error') } finally { setSending(false) }
+    if (await propose(app, ticked, found)) setTicks({})
+    setSending(false)
   }
   const copy = () => navigator.clipboard.writeText(asText(rows, found)).then(() => app.toast('Copied. Paste it to an agent.')).catch(() => app.toast('The browser did not allow copying.', 'error'))
 
@@ -72,9 +63,9 @@ export function ScanView() {
     <div className="review scan">
       <div className="rv-head">
         <div className="grow">
-          <h2>{!found.files.length ? 'No code here' : !rows.length && !fresh ? 'No differences found' : differences ? `${plural(differences, 'difference')} between code and canvas` : 'Draft a canvas from this code'}</h2>
-          <p>{found.files.length
-            ? <>Read {plural(found.files.length, 'file')} as text{busy ? '. Reading again…' : '.'} What is missing here can still be in the code.</>
+          <h2>{!some ? 'No code here' : !rows.length && !fresh ? 'No differences found' : differences ? `${plural(differences, 'difference')} between code and canvas` : 'Draft a canvas from this code'}</h2>
+          <p>{some
+            ? <>Read {plural(found.files.length, 'file')} as text{databases ? `, and how the tables of ${plural(databases, 'SQLite file')} are defined (never the rows)` : ''}{busy ? '. Reading again…' : '.'} What is missing here can still be in the code.</>
             : 'This folder has no code that the scan can read. Open the folder that holds your project; the canvas lives in the same folder.'}</p>
         </div>
         {rows.length > 0 && <div className="rv-actions">
@@ -83,7 +74,7 @@ export function ScanView() {
         </div>}
       </div>
       <div className="rv-body">
-        {found.files.length > 0 && AREAS.map((a) => <AreaCard key={a.id} area={a} state={areas[a.id]} rows={rows.filter((r) => r.area === a.id)} isOn={isOn} onTick={tick} onIgnore={(r) => ignore([r], true)} />)}
+        {some && AREAS.map((a) => <AreaCard key={a.id} area={a} state={areas[a.id]} rows={rows.filter((r) => r.area === a.id)} isOn={isOn} onTick={tick} onIgnore={(r) => ignore([r], true)} />)}
         <Stale rows={rows} compared={AREAS.flatMap((a) => (areas[a.id].state === 'compared' ? areas[a.id].items ?? [] : [])).map((i) => i.id)} />
         {unsure.length > 0 && (
           <section className="rv-file" aria-label="What the scan was not sure about">

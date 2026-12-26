@@ -66,12 +66,12 @@ Every picture is the real app. [`docs/site/shots.mjs`](docs/site/shots.mjs) take
 | Documents | Markdown files with **Read**, **Source** (code editor), **Split** (source + live preview) and **Write** (Word-like rich text with toolbar, tables, checklists and images) modes. Type, status and tags live in the file's frontmatter. Outline, `[[item-id]]` links and Markdown links between items. Templates for requirements, decisions, API specs, test plans, UI plans, meeting notes and glossaries. |
 | System design boards | Drag-and-drop canvas: services, databases, clients, queues, storage, external systems, actors, decisions, notes, groups and trust boundaries. Labelled connectors, alignment, undo/redo, copy/paste between boards, templates, and cards that link to documents. A keyboard object list (Alt+O) lets you select, rename, connect and delete without a mouse. Export PNG, SVG or Mermaid. |
 | ERDs | Entities with typed fields, primary/unique/not-null flags and foreign keys. Draw a relationship by dragging between fields; crow's-foot notation; one-to-one, one-to-many and many-to-many (with a "create join table" helper). Indexes (ordinary, unique, full-text) with ordered columns. Problems list (missing primary key, broken references, bad indexes). **Import MySQL**: paste `CREATE TABLE` code or choose a dump file and get the ERD, as a new file or added to the open one; it shows what it will leave out before it creates anything. Export MySQL DDL (also `jdc item sql <erd>`), Mermaid, a Markdown document, PNG or SVG. |
-| App shell | Explorer with drag-and-drop, quick open (`Ctrl+P`), command palette (`Ctrl+Shift+P`), search (`Ctrl+Shift+F`), tabs, split editor (`Ctrl+\`), links, problems, history and trash panels, dark and light themes. The look is one stylesheet, `src/index.css`. |
+| App shell | VS Code style layout with every button on top: menus and project views in the title bar, panels above the side bar, and the open file's actions beside its tab. Explorer with drag-and-drop and keyboard, quick open (`Ctrl+P`), command palette (`Ctrl+Shift+P`), search (`Ctrl+Shift+F`), tabs, split editor (`Ctrl+\`), links, problems, history and trash panels, dark (Material Oceanic, the default) and light themes. The look is one stylesheet, `src/index.css`. |
 | Workspace graph | One canvas showing every document, board and ERD and how they link: typed links from `links.json` plus `[[id]]` mentions, Markdown links and board cards. A big workspace opens at a size you can read; the small map and **Find an item** take you around it. Point at a card to see its full name and what it links to. Filter by type, focus on one item to see what it touches (1 to 3 links away), spot broken links and unlinked items, double-click to open. Export PNG or SVG. |
 | Traceability report | One row per requirement: what implements it, what tests it, its acceptance criteria and decisions. Lists the gaps: requirements nobody implements or tests, test plans that test nothing, broken links. Only typed links count; a mention is not a test. Export Markdown or CSV (also `jdc trace --format md`). |
 | Code and packs | Keep the code in the same folder and pin the files that build an item to it. When one of them changes, the item is marked **stale** until you or an agent say it is still right. The **Code** panel also shows what a change touches: what to read again, what may break, which tests to run. **Make a pack** gives one Markdown file with the item, what it links to and its code, inside a token budget, to paste into any agent. |
 | Code scan | Reads the code in the folder and drafts a board of its parts, an ERD of its tables, a list of its API routes and the pins between them. The draft waits in **Review**, where you keep or reject each part. Later the same scan compares: tables, columns, routes and parts that are in the code and not on the canvas, or the other way round. Tick what the canvas should take over, ignore what you planned that way, or copy the list for an agent. See [what it can and cannot read](#code-scan). |
-| Share | **Export** in the menu bar saves the whole project as one HTML file: every document, board and ERD, the images in documents, the graph and the traceability report. Anyone can open it in a browser, on a phone too, without this app or the internet. It leaves out `AGENTS.md`, `CLAUDE.md`, other files, history and trash. It is a copy to read, not to edit. |
+| Share | **File > Export** saves the whole project as one HTML file: every document, board and ERD, the images in documents, the graph and the traceability report. Anyone can open it in a browser, on a phone too, without this app or the internet. It leaves out `AGENTS.md`, `CLAUDE.md`, other files, history and trash. It is a copy to read, not to edit. |
 | Safety | Every overwrite keeps the previous version in `.jdc/history/`: the newest 20, then one per hour of work. Deletes go to `.jdc/trash/`, also when another program deletes a document, board or ERD while the app is open. If a file changes on disk while you have unsaved edits, you choose: compare, load theirs or keep yours. |
 | Agents | The `jdc` CLI, an `AGENTS.md` written into each workspace, an on/off switch for agent access and a log of recent changes by you, agents or other programs. |
 | Review | Changes an agent makes wait until you have looked. New shapes glow on the board, changed fields light up in the ERD, changed text shows before and after. Keep or reject each piece, or send it all back with a note. |
@@ -190,11 +190,11 @@ An agent can also edit the files directly. The app notices and records those cha
 
 ### Code scan
 
-Open the folder that holds your code, then press **Draft from the code in this folder…** on the start page, or use the **Code** panel or the command palette. Nothing is run, and nothing leaves your computer: the scan reads the code as text.
+Open the folder that holds your code. When it has no board or no ERD yet, a line at the top says what the scan found: press **Review the draft**, then keep what is right. Nothing is on the canvas or in the graph until you keep it. You can also start a scan from the start page, the **Code** panel or the command palette. Nothing is run, and nothing leaves your computer: the scan reads the code as text.
 
 | It drafts | From |
 | --- | --- |
-| Tables | SQL files (MySQL, PostgreSQL, SQLite, SQL Server), `CREATE TABLE` inside code, Prisma, Rails `schema.rb`, Diesel, Drizzle, Laravel and Knex migrations, Django, SQLAlchemy, SQLModel, EF Core, TypeORM, JPA, Mongoose, Sequelize |
+| Tables | SQL files (MySQL, PostgreSQL, SQLite, SQL Server), `CREATE TABLE` inside code, Prisma, Rails `schema.rb`, Diesel, Drizzle, Laravel and Knex migrations, Django, SQLAlchemy, SQLModel, EF Core, TypeORM, JPA, Mongoose, Sequelize, and SQLite database files (`.sqlite`, `.sqlite3`, `.db`, `.db3`, `.s3db`) |
 | API routes | Express and routers like it, Next.js, SvelteKit, Nuxt, NestJS, Flask, FastAPI, Django, Spring, ASP.NET, Laravel, Rails, common Go and Rust routers |
 | Parts | Folders, the imports between them, and packages for databases, queues and outside services that it knows |
 
@@ -204,19 +204,20 @@ A text reader misses things, so the app says where it is unsure:
 - A route whose full address could not be worked out is marked in the list.
 - `Code scan: what to check` lists what was skipped, and what no scan can know, such as why the parts are split this way.
 - "No differences found" covers names, types, routes and connections. It does not say that your text is still right. That is what the **stale** mark asks when a pinned file changes.
+- From a SQLite file the app reads how the tables are defined and never a row, also when `.gitignore` names the file. The code counts more than the file: when the code defines most of its tables, the others are only listed, because they may be left over.
 - What only the canvas has is never ticked for removal, unless an earlier scan drew it. It may be a plan.
 
 Once something from a scan is on the canvas, the app compares again after each change and shows the number of differences on the **Code** button. It changes nothing by itself. A project that takes longer than 1.5 seconds to read is compared only while the **Code scan** tab is open.
 
 ### Library
 
-The **Library** button in the dock opens eight architecture examples: layers, modular monolith, cache-aside, background jobs, sign-in, event-driven, microservices and CQRS. All of them build the same small shop, so only the architecture changes. Step through a request on the diagram, then watch the version where it goes wrong.
+The **Library** button at the top right opens eight architecture examples: layers, modular monolith, cache-aside, background jobs, sign-in, event-driven, microservices and CQRS. All of them build the same small shop, so only the architecture changes. Step through a request on the diagram, then watch the version where it goes wrong.
 
 **Use this** copies an example into your project as a guide, a board, a flowchart and usually an ERD. They are ordinary files. Change them, break them, delete them. The examples are written for this app and link to the sources. Reading works offline; the links need the internet.
 
 ### Review
 
-Review is on by default. What an agent changes with `jdc` goes to a draft, and your files stay as they are. The agent itself sees its draft, so it can keep building on its own changes. The **Review** button in the dock shows how many files are waiting.
+Review is on by default. What an agent changes with `jdc` goes to a draft, and your files stay as they are. The agent itself sees its draft, so it can keep building on its own changes. The **Review** button at the top right shows how many files are waiting.
 
 - **Keep or reject each piece.** A piece is one shape, one line on a board, one field, one table, one link or one passage of text. Pieces that need each other move together: reject a table and the relationship to it goes too.
 - **Apply** writes what you kept, through the same history as every other save. What you rejected is dropped.
@@ -266,7 +267,7 @@ Settings you might change: default port (`--port` or `JDC_PORT`), where the runt
   └──────────────────────────────────────────────────────────────┘
 ```
 
-See [the product plan and roadmap](J-D-C%20-%20Jethros%20Data%20Canvas%20-%20Complete%20Product%20and%20Engineering%20Plan.md) for feature status and next steps. MIT licensed; see [CONTRIBUTING.md](CONTRIBUTING.md). The front page in `docs/site/` uses VT323 and IBM Plex Mono, under the same license as the interface font. The interface font is [Nunito](https://github.com/googlefonts/nunito), bundled with the app under the SIL Open Font License 1.1.
+See [the product plan and roadmap](J-D-C%20-%20Jethros%20Data%20Canvas%20-%20Complete%20Product%20and%20Engineering%20Plan.md) for feature status and next steps. MIT licensed; see [CONTRIBUTING.md](CONTRIBUTING.md). The front page in `docs/site/` uses VT323 and IBM Plex Mono, under the SIL Open Font License 1.1, like the app's own fonts, [Inter](https://github.com/rsms/inter) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono). The icons are [Material Symbols](https://github.com/google/material-design-icons) (Apache 2.0) and [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) (MIT); their licenses are in `public/licenses/`. The colors follow [Material Theme](https://material-theme.com/docs/reference/color-palette/).
 
 ```
  C:/Home> Bye.

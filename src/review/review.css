@@ -1,15 +1,15 @@
 /* Review tab (ReviewView.tsx). Colours come from the variables in src/index.css. */
 .review { flex: 1; min-height: 0; display: flex; flex-direction: column; container-type: inline-size; }
 .review .grow { flex: 1; min-width: 0; }
-.review h2, .review h3 { margin: 0; color: var(--text-strong); font-weight: 900; overflow-wrap: anywhere; }
+.review h2, .review h3 { margin: 0; color: var(--text-strong); font-weight: 700; overflow-wrap: anywhere; }
 .rv-head { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: flex-start; padding: 12px 22px 10px; flex-shrink: 0; }
 .rv-head > .grow { flex-basis: 300px; max-height: 38vh; overflow: auto; }
 .rv-head h2 { font-size: 22px; }
 .rv-head p { margin: 3px 0 0; max-width: 75ch; }
 .rv-head .rv-reason { white-space: pre-line; }
 .rv-actions { display: flex; gap: 8px; align-items: center; }
-.rv-reply { margin: 0 14px 10px; padding: 14px; background: var(--soft); border-radius: 20px; display: grid; gap: 8px; flex-shrink: 0; }
-.rv-reply label { font-weight: 800; color: var(--text-strong); }
+.rv-reply { margin: 0 14px 10px; padding: 14px; background: var(--soft); border-radius: 8px; display: grid; gap: 8px; flex-shrink: 0; }
+.rv-reply label { font-weight: 600; color: var(--text-strong); }
 .rv-reply textarea { background: var(--bg); resize: vertical; }
 .rv-body { flex: 1; overflow: auto; padding: 4px 14px 24px; }
 .rv-defs { position: absolute; width: 0; height: 0; }
@@ -17,7 +17,7 @@
 .rv-none { margin: auto; text-align: center; padding: 24px; max-width: 520px; color: var(--text); }
 .rv-none svg { color: var(--muted); }
 
-.rv-file { background: var(--soft); border-radius: 24px; padding: 14px; margin-bottom: 14px; }
+.rv-file { background: var(--soft); border-radius: 8px; padding: 14px; margin-bottom: 14px; }
 .rv-file > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 0 4px 10px; }
 .rv-file > header .ficon { display: grid; }
 .rv-file > header .grow { flex-basis: 160px; }
@@ -26,14 +26,14 @@
 .rv-file .btn.secondary { background: var(--bg); }
 
 .rv-rows { display: grid; gap: 6px; }
-.rv-row { background: var(--bg); border-radius: 16px; padding: 9px 12px; cursor: pointer; }
+.rv-row { background: var(--bg); border-radius: 6px; padding: 9px 12px; cursor: pointer; }
 .rv-row.focus { box-shadow: 0 0 0 3px var(--focus); }
 .rv-line { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: flex-start; }
 .rv-line > .grow { flex-basis: 200px; overflow-wrap: anywhere; padding-top: 4px; }
 .rv-row.no .grow > b, .rv-row.no .rv-details, .rv-row.no .rv-diff { opacity: .6; }
 .rv-row.no .grow > b { text-decoration: line-through; }
 .rv-row > .input { margin-top: 8px; }
-.rv-tag { font-size: 12px; font-weight: 800; padding: 2px 10px; border-radius: 99px; min-width: 76px; text-align: center; margin-top: 4px; color: var(--text-strong); background: var(--soft); }
+.rv-tag { font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 99px; min-width: 76px; text-align: center; margin-top: 4px; color: var(--text-strong); background: var(--soft); }
 .rv-tag.added { color: var(--ok); background: color-mix(in srgb, var(--ok) 15%, var(--bg)); }
 .rv-tag.removed { color: var(--err); background: color-mix(in srgb, var(--err) 13%, var(--bg)); }
 .rv-tag.changed, .rv-tag.moved { color: var(--warn); background: color-mix(in srgb, var(--warn) 15%, var(--bg)); }
@@ -41,16 +41,16 @@
 .rv-details del { color: var(--err); } .rv-details ins { color: var(--ok); text-decoration: none; }
 .rv-warn { display: flex; gap: 6px; align-items: flex-start; margin-top: 4px; font-size: 13px; color: var(--warn); }
 .rv-warn svg { flex-shrink: 0; margin-top: 2px; }
-.rv-diff { margin: 8px 0 0; padding: 8px 0; border-radius: 12px; background: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.rv-diff { margin: 8px 0 0; padding: 8px 0; border-radius: 5px; background: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
 .rv-diff span { padding: 0 12px; }
 .review .seg button:disabled { opacity: .45; cursor: default; }
 
 /* A new or removed document, whole */
-.rv-doc.markdown-body { max-width: none; max-height: 380px; overflow: auto; background: var(--bg); border-radius: 16px; padding: 4px 20px 12px; margin: 0 0 8px; font-size: 15px; }
+.rv-doc.markdown-body { max-width: none; max-height: 380px; overflow: auto; background: var(--bg); border-radius: 6px; padding: 4px 20px 12px; margin: 0 0 8px; font-size: 15px; }
 
 /* Drawings from src/export/diagrams.mjs. Shapes and tables take the editors' colours; sizes here follow the constants there. */
 .rv-dia { margin-bottom: 8px; }
-.rv-dia .dia { background: var(--canvas); border-radius: 16px; overflow: auto; max-height: 62vh; }
+.rv-dia .dia { background: var(--canvas); border-radius: 6px; overflow: auto; max-height: 62vh; }
 .rv-dia .dia-size { margin: 0 auto; overflow: hidden; }
 .rv-dia .dia-in { position: relative; transform-origin: 0 0; font-size: 13px; line-height: 1.35; }
 .rv-dia .lines { position: absolute; left: 0; top: 0; pointer-events: none; }
@@ -80,6 +80,6 @@
 
 @container (max-width: 560px) {
   .rv-head { padding: 10px 14px; } .rv-body { padding: 4px 8px 20px; }
-  .rv-file { padding: 10px; border-radius: 20px; }
+  .rv-file { padding: 10px; border-radius: 8px; }
   .rv-line .seg { margin-left: auto; }
 }

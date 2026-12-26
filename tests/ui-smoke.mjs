@@ -175,7 +175,7 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     jdc("item", "patch", sample.id, "--ops", JSON.stringify([add(`Kept ${name}`), add(`Dropped ${name}`)]));
     jdc("review", "submit", "--title", `Queues ${name}`, "--why", `Because ${name}`);
     if ((await board()).includes(`Kept ${name}`)) throw new Error("The change was written before the review");
-    await page.locator(".activitybar").getByRole("button", { name: /Review agent changes/ }).click();
+    await page.locator(".views").getByRole("button", { name: /Review agent changes/ }).click();
     await page.getByRole("heading", { name: `Queues ${name}` }).waitFor();
     await page.getByRole("group", { name: `Dropped ${name}` }).getByRole("button", { name: "Reject" }).click();
     await shot("review");
@@ -184,7 +184,7 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     if ((await board()).includes(`Dropped ${name}`)) throw new Error("A rejected shape was written");
   });
   await step(`[${name}] writes the kept change on the timeline, and a note of the person`, async () => {
-    await page.locator(".activitybar").getByRole("button", { name: "Timeline" }).click();
+    await page.locator(".views").getByRole("button", { name: "Timeline" }).click();
     const card = page.getByRole("article", { name: `Queues ${name}` });
     await card.getByText(`Because ${name}`).waitFor();
     await card.getByText("What changed: 1 item").click();
@@ -199,7 +199,7 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     if (!files.some((f) => f.endsWith(`-noted-${name}.md`))) throw new Error(`No file for the note: ${files}`);
   });
   await step(`[${name}] walks through a Library example and copies it into the project`, async () => {
-    await page.locator(".activitybar").getByRole("button", { name: "Library", exact: true }).click();
+    await page.locator(".views").getByRole("button", { name: "Library", exact: true }).click();
     await page.getByRole("button", { name: /Background jobs/ }).click();
     await page.getByRole("button", { name: "Next", exact: true }).click();
     await page.getByText("Step 2 of 6").waitFor();
@@ -233,6 +233,29 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await page.getByText(`${table}.colour`, { exact: true }).waitFor();
     await page.getByRole("button", { name: "Ignore" }).first().waitFor();
   });
+  await step(`[${name}] offers to draw a folder that has code and no canvas`, async () => {
+    const shop = path.join(base, `shop-${name}`);
+    await fs.mkdir(path.join(shop, "database"), { recursive: true });
+    await fs.writeFile(path.join(shop, "database", "schema.sql"), "CREATE TABLE baskets (id int PRIMARY KEY);\n");
+    const open = (folder) => page.evaluate(async (path) => {
+      const { token } = await (await fetch("/api/session")).json();
+      const res = await fetch("/api/workspace/open", { method: "POST", headers: { "X-JDC-Token": token }, body: JSON.stringify({ path }) });
+      if (!res.ok) throw new Error(await res.text());
+    }, folder);
+    const offer = page.getByRole("region", { name: "Draft from the code" });
+    if (await offer.count()) throw new Error("The sample has a board and an ERD, so there is nothing to offer");
+    // The app keeps tabs by the folder's full name, and on a Mac the temporary folder has two (/var is a link).
+    const before = await page.evaluate(async () => (await (await fetch("/api/status", { headers: { "X-JDC-Token": (await (await fetch("/api/session")).json()).token } })).json()).workspace.root);
+    await open(shop);
+    await offer.getByText(/found 1 table/).waitFor();
+    await shot("offer");
+    await offer.getByRole("button", { name: "Review the draft" }).click();
+    await page.getByRole("button", { name: /^Apply/ }).click();
+    await until(async () => (await fs.readFile(path.join(shop, "jdc", "models", "code.erd.json"), "utf8").catch(() => "")).includes("baskets"), "the ERD on disk");
+    await offer.waitFor({ state: "detached" });
+    await open(before);
+    await page.getByText("Sign-in requirement").first().waitFor();
+  });
   await step(`[${name}] makes a new document with Option+N as a Mac sends it`, async () => {
     await macOption("KeyN", "Dead");
     await page.getByRole("dialog", { name: "New document" }).waitFor({ timeout: 3000 });
@@ -241,7 +264,8 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await until(() => fs.access(path.join(ws, "jdc", "docs", `from-${name}.md`)).then(() => true, () => false), "the new file");
   });
   await step(`[${name}] exports the project as one HTML file that works offline`, async () => {
-    const [download] = await Promise.all([page.waitForEvent("download"), page.locator(".menu").getByRole("button", { name: "Export" }).click()]);
+    await page.locator(".menu").getByRole("button", { name: "File" }).click();
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("menuitem", { name: "Export as one HTML file" }).click()]);
     const file = path.join(base, `export-${name}.html`);
     await download.saveAs(file);
     const reader = await browser.newPage({ viewport: { width: 1280, height: 800 } });

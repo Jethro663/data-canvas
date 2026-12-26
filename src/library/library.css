@@ -1,12 +1,12 @@
 /* Library tab (Library.tsx). Colours come from the variables in src/index.css, drawings from .rv-dia in review.css. */
-.library { flex: 1; min-height: 0; overflow: auto; container-type: inline-size; color: var(--text); font-size: 16px; font-weight: 500; line-height: 1.55; }
+.library { flex: 1; min-height: 0; overflow: auto; container-type: inline-size; color: var(--text); font-size: 15px; line-height: 1.55; }
 .lib-page { max-width: 1020px; margin: 0 auto; padding: 18px 28px 60px; }
-.library h1 { margin: 0; font-size: 36px; font-weight: 900; line-height: 1.15; color: var(--text-strong); display: flex; align-items: center; gap: 14px; outline: none; }
-.library h2 { margin: 40px 0 10px; font-size: 24px; font-weight: 900; line-height: 1.2; color: var(--text-strong); }
-.library b, .library strong { font-weight: 800; color: var(--text-strong); }
+.library h1 { margin: 0; font-size: 36px; font-weight: 700; line-height: 1.15; color: var(--text-strong); display: flex; align-items: center; gap: 14px; outline: none; }
+.library h2 { margin: 40px 0 10px; font-size: 24px; font-weight: 700; line-height: 1.2; color: var(--text-strong); }
+.library b, .library strong { font-weight: 600; color: var(--text-strong); }
 .library p { margin: 0 0 12px; }
 .library .tagline { font-size: 19px; color: var(--muted); margin: 6px 0 0; }
-.library .num { flex-shrink: 0; width: 1.65em; height: 1.65em; border-radius: 50%; display: inline-grid; place-items: center; background: var(--selected); color: var(--on-selected); font-weight: 900; }
+.library .num { flex-shrink: 0; width: 1.65em; height: 1.65em; border-radius: 50%; display: inline-grid; place-items: center; background: var(--accent); color: var(--on-accent); font-weight: 700; }
 .lib-page > header { display: flex; gap: 20px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; margin: 10px 0 20px; }
 .lib-page > header > div { flex: 1 1 320px; }
 .lib-page > header > .btn { margin-top: 6px; }
@@ -14,33 +14,33 @@
 .lib-back { margin-left: -9px; }
 .lib-page > footer { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 40px; }
 .lib-text > :first-child { margin-top: 0; } .lib-text > :last-child { margin-bottom: 0; }
-.library code { background: var(--code); padding: .1em .35em; border-radius: 7px; font-size: 87%; overflow-wrap: anywhere; }
-.lib-code { background: var(--code); border-radius: 16px; padding: 14px 18px; margin: 0; overflow: auto; font-size: 13px; line-height: 1.55; }
+.library code { background: var(--code); padding: .1em .35em; border-radius: 4px; font-size: 87%; overflow-wrap: anywhere; }
+.lib-code { background: var(--code); border-radius: 6px; padding: 14px 18px; margin: 0; overflow: auto; font-size: 13px; line-height: 1.55; }
 .lib-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 .lib-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-.lib-list button { width: 100%; display: flex; gap: 16px; align-items: center; text-align: left; background: var(--soft); border: 0; border-radius: 20px; padding: 14px 18px; cursor: pointer; }
+.lib-list button { width: 100%; display: flex; gap: 16px; align-items: center; text-align: left; background: var(--soft); border: 0; border-radius: 8px; padding: 14px 18px; cursor: pointer; }
 .lib-list button:hover { background: color-mix(in srgb, var(--accent) 16%, var(--soft)); }
 .lib-list .num { font-size: 18px; }
 .lib-list b, .lib-list b + span { display: block; } .lib-list b { font-size: 18px; }
 
 /* stories on the board */
 .lib-walks { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
-.lib-walks button { display: flex; align-items: center; gap: 7px; border: 0; border-radius: 99px; padding: 8px 16px; background: var(--soft); color: var(--text-strong); font-size: 14px; font-weight: 800; cursor: pointer; text-align: left; }
+.lib-walks button { display: flex; align-items: center; gap: 7px; border: 0; border-radius: 4px; padding: 8px 16px; background: var(--soft); color: var(--text-strong); font-size: 14px; font-weight: 600; cursor: pointer; text-align: left; }
 .lib-walks svg { flex-shrink: 0; color: var(--ok); } .lib-walks .trouble svg { color: var(--err); }
 .lib-walks .on { background: var(--selected); color: var(--on-selected); } .lib-walks .on svg { color: inherit; }
 .lib-walk { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 18px; align-items: start; }
 .lib-steps { position: sticky; top: 12px; }
 .lib-steps ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.lib-steps li { display: flex; gap: 12px; padding: 9px 14px 9px 10px; border-radius: 18px; cursor: pointer; font-size: 15px; line-height: 1.45; }
+.lib-steps li { display: flex; gap: 12px; padding: 9px 14px 9px 10px; border-radius: 6px; cursor: pointer; font-size: 15px; line-height: 1.45; }
 .lib-steps li:hover { background: var(--hover); }
 .lib-steps li .num { font-size: 14px; background: var(--soft); color: var(--text-strong); }
 .lib-steps li.on { background: var(--soft); box-shadow: inset 0 0 0 3px var(--focus); }
-.lib-steps li.on .num { background: var(--selected); color: var(--on-selected); }
+.lib-steps li.on .num { background: var(--accent); color: var(--on-accent); }
 .lib-steps.trouble li.on { box-shadow: inset 0 0 0 3px var(--err); }
 .lib-steps li.on code { background: var(--bg); }
 .lib-steps .nav { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; font-size: 14px; }
-.lib-part { margin-top: 8px; padding: 10px 16px; border-radius: 16px; background: var(--soft); font-size: 15px; line-height: 1.45; min-height: 72px; }
+.lib-part { margin-top: 8px; padding: 10px 16px; border-radius: 6px; background: var(--soft); font-size: 15px; line-height: 1.45; min-height: 72px; }
 
 /* drawings */
 .lib-dia .dia { max-height: none; }
@@ -54,21 +54,21 @@
 .lib-dia .ln.lib-on { stroke: var(--glow); stroke-width: 3; }
 
 .lib-two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 40px; }
-.lib-card { border-radius: 24px; padding: 18px 22px; }
+.lib-card { border-radius: 8px; padding: 18px 22px; }
 .lib-card.yes { background: color-mix(in srgb, var(--ok) 13%, var(--bg)); } .lib-card.no { background: color-mix(in srgb, var(--warn) 13%, var(--bg)); }
 .lib-card h2 { margin: 0 0 8px; font-size: 20px; }
 .lib-card ul { margin: 0; padding-left: 20px; } .lib-card li + li { margin-top: 6px; }
 .lib-breaks { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
-.lib-breaks li { background: var(--soft); border-radius: 20px; padding: 14px 20px; }
+.lib-breaks li { background: var(--soft); border-radius: 8px; padding: 14px 20px; }
 .lib-breaks code, .lib-parts code, .lib-part code, .lib-check code { background: var(--bg); }
 .lib-parts { margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
-.lib-parts > div { background: var(--soft); border-radius: 20px; padding: 14px 20px; }
-.lib-parts dt { font-weight: 800; color: var(--text-strong); } .lib-parts dd { margin: 0; font-size: 15px; }
+.lib-parts > div { background: var(--soft); border-radius: 8px; padding: 14px 20px; }
+.lib-parts dt { font-weight: 600; color: var(--text-strong); } .lib-parts dd { margin: 0; font-size: 15px; }
 .lib-notes { font-size: 15px; padding-left: 20px; } .lib-notes li + li { margin-top: 4px; }
-.lib-check { background: var(--soft); border-radius: 20px; margin-bottom: 8px; padding: 12px 20px; }
-.lib-check summary { cursor: pointer; font-weight: 800; color: var(--text-strong); } .lib-check .lib-text { margin-top: 8px; }
+.lib-check { background: var(--soft); border-radius: 8px; margin-bottom: 8px; padding: 12px 20px; }
+.lib-check summary { cursor: pointer; font-weight: 600; color: var(--text-strong); } .lib-check .lib-text { margin-top: 8px; }
 .lib-sources { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
-.lib-sources a { font-weight: 800; } .lib-sources .chip { margin-left: 8px; } .lib-sources .muted { font-size: 15px; }
+.lib-sources a { font-weight: 600; } .lib-sources .chip { margin-left: 8px; } .lib-sources .muted { font-size: 15px; }
 
 /* Narrow (phone, split editor): one step at a time, above the drawing and always in sight. */
 @container (max-width: 760px) {

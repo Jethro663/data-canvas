@@ -1,7 +1,7 @@
 /**
  * Library tab: shows the architecture examples (Library.tsx) and copies one
  * into the open project when the person presses "Use this" (copy.mjs says what
- * is copied). Opens from the dock or the command palette (LIBRARY_PATH).
+ * is copied). Opens from the title bar or the command palette (LIBRARY_PATH).
  *
  * The copy goes through the ordinary endpoints for items and links, so the
  * service needs to know nothing about the Library.

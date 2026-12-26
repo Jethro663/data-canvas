@@ -220,7 +220,8 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
   await step("asks before opening another folder", async ({ page, open, type, dialog, ws, other, read, dirty }) => {
     await open("a.md");
     await type("not saved yet");
-    await page.getByRole("button", { name: "Open…" }).click();
+    await page.locator(".menu").getByRole("button", { name: "File" }).click();
+    await page.getByRole("menuitem", { name: "Open or create folder…" }).click();
     await until(async () => (await page.getByLabel("Folder path").inputValue()) === ws, "the current folder in the box");
     await page.getByLabel("Folder path").fill(other);
     await page.getByRole("button", { name: "Open folder only" }).click();

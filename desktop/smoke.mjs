@@ -164,8 +164,13 @@ try {
     step(`downloads are saved (${path.basename(saved)}) and the window says where`);
 
     // WebView2 lets a page save one file per real mouse click, and the file above was the one it allows without.
-    if (page.mouse) await page.mouse(...await page.evaluate("(() => { const r = [...document.querySelectorAll('.menu button')].find((b) => b.innerText === 'Export').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()"));
-    else await click(".menu button", "Export");
+    const press = async (selector, text) => {
+      await until(`"${text}" to press`, () => page.evaluate(`[...document.querySelectorAll('${selector}')].some((b) => b.innerText.trim() === '${text}')`), 5000);
+      if (page.mouse) await page.mouse(...await page.evaluate(`(() => { const r = [...document.querySelectorAll('${selector}')].find((b) => b.innerText.trim() === '${text}').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()`));
+      else await click(selector, text);
+    };
+    await press(".menu button", "File");
+    await press(".ctxmenu button", "Export as one HTML file");
     const exported = await until("the project export", () => page.evaluate("/Saved (.+\\.html)/.exec(document.body.innerText)?.[1]"), 20_000);
     const html = readFileSync(exported, "utf8");
     assert(html.trimEnd().endsWith("</html>") && html.includes("Sign-in requirement") && html.includes("user_roles"), "the exported file should be complete");
