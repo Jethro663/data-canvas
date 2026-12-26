@@ -28,6 +28,14 @@ export function resolveRel(fromPath: string, target: string) {
   return parts.join('/')
 }
 
+/** The address of the workspace file `to`, as written in the document `from`. */
+export function relativeLink(from: string, to: string) {
+  const dir = from.split('/').slice(0, -1), parts = to.split('/')
+  let same = 0
+  while (same < dir.length && same < parts.length - 1 && dir[same] === parts[same]) same++
+  return [...dir.slice(same).map(() => '..'), ...parts.slice(same).map((p) => encodeURIComponent(p).replace(/[()]/g, (c) => (c === '(' ? '%28' : '%29')))].join('/')
+}
+
 export interface Heading { level: number; text: string; id: string; line: number }
 
 export function renderMarkdown(body: string, docPath: string, known: (path: string) => boolean, idTitle: (id: string) => string | null): { html: string; headings: Heading[] } {

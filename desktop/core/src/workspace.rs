@@ -6,9 +6,10 @@
 //! from the app, the `jdc` command or another program.
 //!
 //! Item types are decided by file name: `*.md` is a document, `*.board.json` a
-//! system design board, `*.erd.json` a data model, and `links.json` and
-//! `jdc.json` in the top folder hold typed links and the workspace's name.
-//! `pins/*.json` hold the code files pinned to an item, one file per item.
+//! system design board, `*.erd.json` a data model. In `jdc/`, or in the top
+//! folder of an older project (layout.rs), `links.json` and `jdc.json` hold typed
+//! links and the workspace's name, and `pins/*.json` the code files pinned to an
+//! item, one file per item.
 //! Other files are listed and can be read or written as raw text.
 //!
 //! Safety rules:
@@ -22,7 +23,7 @@
 
 use crate::code::{Ignores, ImportFinder, is_code, is_test, lines_of, routes_of};
 use crate::frontmatter;
-use crate::{impact, pack, pins};
+use crate::{impact, layout, pack, pins};
 use crate::schemas::{self, FORMAT_VERSION, SCHEMAS, check_semantics, validate};
 use crate::timeline::{is_entry_path, parse_entry, refuse_entry};
 use crate::trace;
@@ -91,10 +92,11 @@ re!(ITEM_EXT, r"(\.board\.json|\.erd\.json|\.[^./]+)$");
 
 pub fn item_type_of(rel: &str) -> &'static str {
     let base = base_name(rel).to_lowercase();
-    match rel {
+    let own = layout::inner(rel);
+    match own {
         "jdc.json" => "workspace",
         "links.json" => "links",
-        _ if rel.strip_prefix("pins/").is_some_and(|name| !name.contains('/') && name.len() > 5 && name.ends_with(".json")) => "pins",
+        _ if own.strip_prefix("pins/").is_some_and(|name| !name.contains('/') && name.len() > 5 && name.ends_with(".json")) => "pins",
         _ if base.ends_with(".board.json") => "board",
         _ if base.ends_with(".erd.json") => "erd",
         _ if is_entry_path(rel) => "timeline",
@@ -160,7 +162,7 @@ struct Ref {
 }
 
 /// Join a link in the file `from` to its folder and remove `.` and `..`.
-fn resolve_link(from: &str, link: &str) -> String {
+pub fn resolve_link(from: &str, link: &str) -> String {
     let mut parts: Vec<&str> = parent_of(from).split('/').filter(|p| !p.is_empty()).collect();
     for p in link.split('/') {
         match p {
@@ -224,6 +226,8 @@ pub struct Entry {
     pub status: Option<String>,
     pub tags: Vec<Value>,
     refs: Vec<Ref>,
+    /// The typed links in links.json.
+    links: Vec<Value>,
     pub errors: Vec<String>,
     problems: Vec<Value>,
     criteria: (usize, usize),
@@ -239,7 +243,7 @@ impl Entry {
     fn blank(rel: &str) -> Entry {
         Entry {
             path: rel.into(), kind_of_file: item_type_of(rel), id: None, taken_id: None, title: base_name(rel).into(), rev: String::new(), mtime: 0.0, size: 0,
-            kind: None, status: None, tags: Vec::new(), refs: Vec::new(), errors: Vec::new(), problems: Vec::new(), criteria: (0, 0), haystack: String::new(), bytes: None, fingerprint: OnceLock::new(),
+            kind: None, status: None, tags: Vec::new(), refs: Vec::new(), links: Vec::new(), errors: Vec::new(), problems: Vec::new(), criteria: (0, 0), haystack: String::new(), bytes: None, fingerprint: OnceLock::new(),
         }
     }
 
@@ -320,6 +324,7 @@ impl Entry {
             "links" => {
                 self.id = Some("links".into());
                 self.title = "Links".into();
+                self.links = list(&data, "links").to_vec();
                 return String::new();
             }
             "pins" => {
@@ -486,7 +491,6 @@ pub struct Workspace {
     /// Files whose id another file uses (`taken_id`).
     clashes: BTreeSet<String>,
     dirs: BTreeSet<String>,
-    links: Vec<Value>,
     truncated: bool,
     emit: Emit,
     watcher: Option<RecommendedWatcher>,
@@ -503,7 +507,7 @@ impl Workspace {
         if !root.is_dir() {
             return Err(err("NOT_FOUND", format!("Folder not found: {}", root.display())));
         }
-        let mut ws = Workspace { root, index: IndexMap::new(), order: OnceLock::new(), by_id: HashMap::new(), clashes: BTreeSet::new(), dirs: BTreeSet::new(), links: Vec::new(), truncated: false, emit, watcher: None, watch_error: None, fallback_root: None };
+        let mut ws = Workspace { root, index: IndexMap::new(), order: OnceLock::new(), by_id: HashMap::new(), clashes: BTreeSet::new(), dirs: BTreeSet::new(), truncated: false, emit, watcher: None, watch_error: None, fallback_root: None };
         ws.refresh("");
         Ok(ws)
     }
@@ -560,18 +564,44 @@ impl Workspace {
         }
     }
 
-    /// Create jdc.json, links.json, AGENTS.md and the standard folders where they are missing.
+    /// Start of the path of J-D-C's own files: "jdc/", or "" in a project with the old layout.
+    pub fn home(&self) -> &'static str {
+        layout::home(self)
+    }
+
+    /// Path of the manifest in use, whether it is there or not.
+    fn manifest_path(&self) -> &'static str {
+        if self.has("jdc/jdc.json") || !self.has("jdc.json") { "jdc/jdc.json" } else { "jdc.json" }
+    }
+
+    /// Path of the links file in use. While a move into `jdc/` is half done, the
+    /// manifest and the links can be in different places.
+    fn links_path(&self) -> String {
+        let home = self.home();
+        let other = if home.is_empty() { layout::HOME } else { "" };
+        let place = |home: &str| format!("{home}links.json");
+        if !self.has(&place(home)) && self.index.get(&place(other)).is_some_and(|e| e.errors.is_empty()) { place(other) } else { place(home) }
+    }
+
+    /// The typed links between items.
+    pub fn links(&self) -> &[Value] {
+        self.index.get(&self.links_path()).map_or(&[], |e| &e.links)
+    }
+
+    /// Create the manifest, links.json, AGENTS.md and the standard folders where they are missing.
     pub fn init(&mut self, name: Option<&str>, agents_guide: &str) -> Result<()> {
         let name = name.map_or_else(|| self.folder_name(), String::from);
         let manifest = json!({ "formatVersion": FORMAT_VERSION, "id": new_id("ws"), "name": name, "created": iso_now(), "settings": {} });
         let links = json!({ "formatVersion": FORMAT_VERSION, "links": [] });
-        for (file, bytes) in [("jdc.json", file_json(&manifest)), ("links.json", file_json(&links)), ("AGENTS.md", agents_guide.as_bytes().to_vec())] {
-            if !self.root.join(file).exists() {
-                self.write_raw(file, &bytes, "app", None)?;
+        let home = self.home();
+        let own = |name: &str| format!("{home}{name}");
+        for (file, bytes) in [(own("jdc.json"), file_json(&manifest)), (own("links.json"), file_json(&links)), ("AGENTS.md".into(), agents_guide.as_bytes().to_vec())] {
+            if !join(&self.root, &file).exists() {
+                self.write_raw(&file, &bytes, "app", None)?;
             }
         }
         for dir in ["docs", "boards", "models", "assets"] {
-            fs::create_dir_all(self.root.join(dir))?;
+            fs::create_dir_all(join(&self.root, &own(dir)))?;
         }
         self.refresh("");
         self.emit_tree();
@@ -580,6 +610,11 @@ impl Workspace {
 
     fn folder_name(&self) -> String {
         self.root.file_name().map_or_else(|| self.root.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned())
+    }
+
+    /// The app must read the workspace's summary again.
+    fn emit_layout(&self) {
+        (self.emit)(json!({ "type": "workspace", "root": self.root.to_string_lossy() }));
     }
 
     fn emit_tree(&self) {
@@ -728,6 +763,7 @@ impl Workspace {
                 return;
             }
         };
+        let home = self.home();
         let (mut new_tree, mut gone) = (false, Vec::new());
         for rel in paths {
             new_tree |= self.outside_path(&rel, &mut gone);
@@ -735,6 +771,9 @@ impl Workspace {
         self.keep_deleted(gone);
         if new_tree {
             self.emit_tree();
+        }
+        if home != self.home() {
+            self.emit_layout(); // for example, Git switched to a version with the other layout
         }
     }
 
@@ -844,9 +883,6 @@ impl Workspace {
     fn forget(&mut self, rel: &str) -> Option<Entry> {
         self.order = OnceLock::new();
         self.clashes.remove(rel);
-        if rel == "links.json" {
-            self.links.clear();
-        }
         let e = self.index.shift_remove(rel)?;
         if let Some(id) = &e.id {
             self.release_id(id, rel);
@@ -888,9 +924,6 @@ impl Workspace {
             }
             self.by_id.insert(e.id.clone().unwrap_or(id), rel.clone());
         }
-        if rel == "links.json" {
-            self.links = e.data().map(|d| list(&d, "links").to_vec()).unwrap_or_default();
-        }
         if self.index.insert(rel, e).is_none() {
             self.order = OnceLock::new();
         }
@@ -907,11 +940,15 @@ impl Workspace {
     // -------------------------------------------------------------- queries
 
     pub fn summary(&self) -> Value {
-        let manifest = self.index.get("jdc.json").and_then(Entry::data);
+        let manifest = self.index.get(self.manifest_path());
+        let initialized = manifest.is_some();
+        let manifest = manifest.and_then(Entry::data);
         json!({
             "root": self.root.to_string_lossy(),
             "name": manifest.as_ref().and_then(|m| some_text(m, "name")).map_or_else(|| self.folder_name(), String::from),
-            "initialized": self.index.contains_key("jdc.json"),
+            "initialized": initialized,
+            "home": self.home(),
+            "oldLayout": layout::is_old(self),
             "manifest": manifest,
             "truncated": self.truncated,
             "watching": self.watcher.is_some(),
@@ -976,7 +1013,7 @@ impl Workspace {
     pub fn links_for(&self, id: &str) -> Value {
         let title = |id: &str| self.by_id.get(id).map(|p| self.index[p].title.as_str());
         let (mut outgoing, mut incoming) = (Vec::new(), Vec::new());
-        for l in &self.links {
+        for l in self.links() {
             for (own, other, label, out) in [("from", "to", "toTitle", &mut outgoing), ("to", "from", "fromTitle", &mut incoming)] {
                 if text(l, own) == id {
                     let mut l = l.clone();
@@ -1001,7 +1038,7 @@ impl Workspace {
     }
 
     pub fn all_links(&self) -> Value {
-        json!(self.links)
+        json!(self.links())
     }
 
     /// The workspace as a graph: items as nodes, links as edges. A link to
@@ -1021,7 +1058,7 @@ impl Workspace {
             key
         };
         let mut edges: Vec<Value> = Vec::new();
-        for l in &self.links {
+        for l in self.links() {
             let (Some(from), Some(to)) = (l["from"].as_str(), l["to"].as_str()) else { continue };
             let kind = plain(&l["type"]);
             let key = some_text(l, "id").map_or_else(|| format!("{from}>{kind}>{to}"), String::from);
@@ -1221,10 +1258,11 @@ impl Workspace {
                 out.push(p);
             }
         }
-        for l in &self.links {
+        let links_path = self.links_path();
+        for l in self.links() {
             if !self.by_id.contains_key(text(l, "from")) || !self.by_id.contains_key(text(l, "to")) {
                 let message = format!("Link {} ({} {} {}) has a missing end.", text(l, "id"), text(l, "from"), text(l, "type"), text(l, "to"));
-                out.push(json!({ "path": "links.json", "id": l["id"], "severity": "warning", "message": message }));
+                out.push(json!({ "path": links_path, "id": l["id"], "severity": "warning", "message": message }));
             }
         }
         out.extend(pins::problems(self));
@@ -1466,7 +1504,7 @@ impl Workspace {
         let title = if given.trim().is_empty() { format!("Untitled {kind}") } else { given.trim().to_string() };
         let ext = if kind == "doc" { ".md".to_string() } else { format!(".{kind}.json") };
         let rel = match some_text(input, "path") {
-            None => self.unique_path(folder, &slugify(&title), &ext),
+            None => self.unique_path(&format!("{}{folder}", self.home()), &slugify(&title), &ext),
             Some(p) => {
                 let p = p.replace('\\', "/");
                 let p = p.trim_start_matches('/');
@@ -1613,7 +1651,7 @@ impl Workspace {
         if let Some(want) = if_revision.filter(|r| *r != e.rev) {
             return Err(err("REVISION_CONFLICT", format!("\"{rel}\" changed since revision {want}.")).with("currentRevision", e.rev.clone()));
         }
-        if matches!(rel.as_str(), "jdc.json" | "links.json") {
+        if layout::is_required(&rel) {
             return Err(err("PERMISSION_DENIED", format!("{rel} is required by the workspace.")));
         }
         refuse_entry(&rel)?;
@@ -1634,6 +1672,9 @@ impl Workspace {
         let inside: Vec<(String, Option<String>)> = self.index.values().filter(|e| e.path.starts_with(&below)).map(|e| (e.path.clone(), e.id.clone())).collect();
         for (path, _) in &inside {
             refuse_entry(path)?;
+            if layout::is_required(path) {
+                return Err(err("PERMISSION_DENIED", format!("{path} is required by the workspace.")));
+            }
         }
         if !force {
             let ids: BTreeSet<&str> = inside.iter().filter_map(|(_, id)| id.as_deref()).collect();
@@ -1749,14 +1790,14 @@ impl Workspace {
             return Err(err("ALREADY_EXISTS", format!("\"{to}\" already exists.")));
         }
         let (from, to) = (to_rel(&self.root, &from_abs), to_rel(&self.root, &to_abs));
-        if matches!(from.as_str(), "jdc.json" | "links.json") {
-            return Err(err("PERMISSION_DENIED", format!("{from} is required by the workspace.")));
-        }
         let is_dir = from_abs.is_dir();
         self.refuse_hidden(if is_dir { &to } else { parent_of(&to) })?;
         refuse_entry(&to)?;
         for rel in self.index.keys().filter(|rel| rel.strip_prefix(from.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('/'))) {
             refuse_entry(rel)?;
+            if layout::is_required(rel) {
+                return Err(err("PERMISSION_DENIED", format!("{rel} is required by the workspace.")));
+            }
         }
         if let Some(dir) = to_abs.parent() {
             fs::create_dir_all(dir)?;
@@ -1775,6 +1816,48 @@ impl Workspace {
         (self.emit)(json!({ "type": "moved", "from": from, "to": to, "actor": actor }));
         self.emit_tree();
         Ok(json!({ "from": from, "to": to }))
+    }
+
+    /// Move files with their old versions, for `layout::move_over`. Stops at the
+    /// first that fails; `moved` counts the others.
+    pub fn relocate(&mut self, moves: &[&(String, String)], moved: &mut usize) -> Result<()> {
+        let done = moves.iter().try_for_each(|(from, to)| {
+            let (source, target) = (safe_resolve(&self.root, from)?, safe_resolve(&self.root, to)?);
+            if target.exists() {
+                return Err(err("ALREADY_EXISTS", format!("\"{to}\" already exists.")));
+            }
+            fs::create_dir_all(target.parent().unwrap_or(&self.root))?;
+            // History first: if the file then cannot be moved, its history goes back.
+            self.move_history(from, to)?;
+            if let Err(e) = rename_file(&source, &target) {
+                self.move_history(to, from)?;
+                return Err(err("IO_ERROR", format!("\"{from}\" could not be moved ({e}).")));
+            }
+            *moved += 1;
+            Ok(())
+        });
+        self.refresh("");
+        for (from, to) in moves.iter().filter(|(_, to)| self.has(to)) {
+            (self.emit)(json!({ "type": "moved", "from": from, "to": to, "actor": "app" }));
+        }
+        self.emit_tree();
+        self.emit_layout();
+        done
+    }
+
+    /// After a move into `jdc/`: deleted files come back in the new place, with their history.
+    pub fn move_trash_notes(&self) {
+        let trash = self.root.join(".jdc").join("trash");
+        for name in names_in(&trash).iter().filter(|n| n.ends_with(".jdc-trash.json")) {
+            let file = trash.join(name);
+            let Some(mut note) = fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { continue };
+            let from = text(&note, "originalPath").to_string();
+            let Some(to) = layout::new_place(&from, text(&note, "id")) else { continue };
+            note["originalPath"] = json!(to);
+            if atomic_write(&file, &file_json(&note)).is_ok() && !self.has(&from) {
+                let _ = self.move_history(&from, &to);
+            }
+        }
     }
 
     pub fn mkdir(&mut self, rel: &str) -> Result<Value> {
@@ -1799,12 +1882,13 @@ impl Workspace {
 
     /// Change links.json: `edit` gets the list of links and returns the answer for the caller.
     fn save_links(&mut self, actor: &str, edit: impl FnOnce(&mut Vec<Value>) -> Result<Value>) -> Result<Value> {
-        self.catch_up("links.json");
-        let entry = self.index.get("links.json");
+        let rel = self.links_path();
+        self.catch_up(&rel);
+        let entry = self.index.get(&rel);
         let rev = entry.map(|e| e.rev.clone());
         let mut doc = entry.and_then(Entry::data).filter(|d| d["links"].is_array()).unwrap_or_else(|| json!({ "formatVersion": FORMAT_VERSION, "links": [] }));
         let result = edit(doc["links"].as_array_mut().expect("checked above"))?;
-        self.write_raw("links.json", &file_json(&doc), actor, rev.as_deref())?;
+        self.write_raw(&rel, &file_json(&doc), actor, rev.as_deref())?;
         Ok(result)
     }
 

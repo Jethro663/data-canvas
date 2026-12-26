@@ -31,7 +31,7 @@ const data = path.join(temp, "data");
 const runtime = path.join(temp, "runtime", "runtime.json");
 // Not cpSync: on Windows it can write to a wrong folder when the path has accents.
 for (const name of ["workspace", "second"]) await cp(path.join(import.meta.dirname, "../examples/sample-design"), path.join(temp, name), { recursive: true });
-assert(existsSync(path.join(workspace, "jdc.json")), `The sample was not copied to ${workspace}`);
+assert(existsSync(path.join(workspace, "jdc", "jdc.json")), `The sample was not copied to ${workspace}`);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(what, fn, ms = 60_000) {

@@ -77,7 +77,8 @@ class Service {
   constructor() {
     Object.assign(this, { dir: path.join(base, "one"), seen: new Map(), events: [], saved: {} });
     this.ws = path.join(this.dir, "ws");
-    fs.cpSync(path.join(REPO, "examples/sample-design"), this.ws, { recursive: true, filter: (p) => !/[\\/]\.jdc$|AGENTS\.md$/.test(p) });
+    // The sample's files go in the top folder, as in projects from before jdc/: those must keep working. The new layout is in layout.test.mjs.
+    fs.cpSync(path.join(REPO, "examples/sample-design/jdc"), this.ws, { recursive: true, filter: (p) => !/[\\/]\.jdc$|AGENTS\.md$/.test(p) });
     for (const [rel, body] of Object.entries(EXTRA)) { const f = path.join(this.ws, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body); }
     this.env = { ...process.env, CLAUDECODE: "", JDC_RUNTIME_DIR: path.join(this.dir, "run"), JDC_STATE_DIR: path.join(this.dir, "state") };
     this.child = spawn(SERVICE, [this.ws, "--no-open", "--port", "5310"], { env: this.env, stdio: ["ignore", "pipe", "inherit"] });
@@ -185,7 +186,7 @@ async function readCode() {
   for (const q of ["", "?item=doc-code", "?item=session%20FLOW", "?item=doc-list", "?item=web/src/session.ts", "?item=nope"]) await send({ route: `/api/pins${q}` });
   for (const item of ["doc-code", "doc-list", "board-odd", "erd-odd", "doc-win", "sign-in-system", "web/src/session.ts", "web/src/util/clock.ts", "api/src/db.rs", "py/app/models.py", "go/session/session.go", "java/com/shop/db/UserRepo.java", "java/com/shop/SessionService.java", "net/Core/Session.cs", "net/Data/Session.cs", "net/App/Login.cs", "web/src/base.css", ".env", "links.json", "", "nope"]) await send({ route: `/api/impact?item=${enc(item)}` });
   for (const q of ["item=doc-code", "item=doc-code&budget=2000", "item=doc-code&budget=6k&mode=fix", "item=doc-code&budget=200K&mode=review", "item=doc-list&mode=review", "item=board-odd", "item=erd-odd&budget=9000", "item=board-bad", "item=doc-win&mode=fix", "item=doc-code&format=md", "item=doc-code&mode=zap", "item=doc-code&budget=12", "item=doc-code&budget=", "item=doc-code&budget=1e4", "item=web/src/session.ts", "item=nope", ""]) await send({ route: `/api/pack?${q}` });
-  for (const e of fs.readdirSync(path.join(REPO, "examples/sample-design/docs"))) for (const mode of ["build", "review"]) await send({ route: `/api/pack?item=docs/${e}&mode=${mode}` });
+  for (const e of fs.readdirSync(path.join(REPO, "examples/sample-design/jdc/docs"))) for (const mode of ["build", "review"]) await send({ route: `/api/pack?item=docs/${e}&mode=${mode}` });
 }
 
 try {
@@ -482,6 +483,11 @@ try {
   same("jdc pin", cli(["pin", "check", "doc-code"]).code);
   same("jdc patch from a UTF-16 file", cli(["item", "patch", "board-odd", "--ops-file", utf16]).code);
   same("jdc content from standard input", cli(["item", "create", "--type", "doc", "--title", "Piped", "--tags", "a, b", "--content-file", "-"], "# From a pipe é\n").code);
+
+  // Moving the old layout into jdc/: only the person may, and not while something waits for review. The move itself is in layout.test.mjs.
+  await send({ route: "/api/workspace/layout" });
+  await send({ as: "ui", route: "/api/workspace/layout" });
+  await send({ as: "ui", method: "POST", route: "/api/workspace/layout" });
 
   // Every file, byte by byte. History and trash names hold times, so compare those by content.
   const plain = {}, kept = [];

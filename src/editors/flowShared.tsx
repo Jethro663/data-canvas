@@ -9,7 +9,8 @@
  * Overview: the small map, only while part of the diagram is out of sight.
  *
  * Export: renders the whole diagram (not just the visible part) to PNG or SVG
- * with html-to-image, then either downloads it or stores it in assets/.
+ * with html-to-image, then either downloads it or stores it in a folder of the
+ * project (`saveTo`, such as "jdc/assets/").
  */
 import { useCallback, useMemo, useRef } from 'react'
 import { toPng, toSvg } from 'html-to-image'
@@ -54,7 +55,7 @@ export function useDebounced<T>(fn: () => T, ms: number) {
   return useMemo(() => ({ schedule, now }), [schedule, now])
 }
 
-export async function exportDiagram(container: HTMLElement | null, nodes: Node[], format: 'png' | 'svg', baseName: string, saveToAssets: boolean, background: string) {
+export async function exportDiagram(container: HTMLElement | null, nodes: Node[], format: 'png' | 'svg', baseName: string, saveTo: string | null, background: string) {
   const viewportEl = container?.querySelector('.react-flow__viewport') as HTMLElement | null
   if (!viewportEl || !nodes.length) throw new Error('Nothing to export yet.')
   const bounds = getNodesBounds(nodes)
@@ -78,8 +79,8 @@ export async function exportDiagram(container: HTMLElement | null, nodes: Node[]
     parts.forEach((el, i) => (before[i] === null ? el.removeAttribute('style') : el.setAttribute('style', before[i]!)))
   }
   const fileName = `${baseName}.${format}`
-  if (saveToAssets) {
-    const target = `assets/${fileName}`
+  if (saveTo !== null) {
+    const target = `${saveTo}${fileName}`
     if (format === 'png') await api.writeBinary(target, dataUrl.split(',')[1])
     else await api.writeFile(target, decodeURIComponent(dataUrl.split(',')[1]))
     return target

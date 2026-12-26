@@ -68,8 +68,8 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await fs.mkdir(path.join(base, "state"), { recursive: true });
     await fs.writeFile(path.join(base, "state", "state.json"), JSON.stringify({ agentReview: false }));
     for (const dir of [ws, other]) await fs.cp(path.join(REPO, "examples", "sample-design"), dir, { recursive: true });
-    await fs.writeFile(path.join(ws, "docs", "a.md"), "# First\n\nold\n");
-    await fs.writeFile(path.join(ws, "docs", "b.md"), "# Second\n\nold\n");
+    await fs.writeFile(path.join(ws, "jdc", "docs", "a.md"), "# First\n\nold\n");
+    await fs.writeFile(path.join(ws, "jdc", "docs", "b.md"), "# Second\n\nold\n");
     await fs.writeFile(path.join(ws, "notes.txt"), "old\n");
     await start(ws);
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -123,7 +123,7 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await page.waitForTimeout(1200);
     await dirty(1);
     await save();
-    await until(async () => (await read("docs/a.md")).includes("one two"), "both words on disk");
+    await until(async () => (await read("jdc/docs/a.md")).includes("one two"), "both words on disk");
     await dirty(0);
     expect(!(await page.getByText("changed outside the editor").count()), "no conflict with its own save");
   });
@@ -159,7 +159,7 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await type("in the left copy", 0);
     await closeTab(0);
     await dialog("Save changes to a.md?").getByRole("button", { name: "Save", exact: true }).click();
-    await until(async () => (await read("docs/a.md")).includes("in the left copy"), "the text on disk");
+    await until(async () => (await read("jdc/docs/a.md")).includes("in the left copy"), "the text on disk");
   });
 
   await step("saves the copy that was edited, in a split view", async ({ page, open, type, text, save, read, dirty }) => {
@@ -169,7 +169,7 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await text(1).waitFor();
     await type("left", 0);
     await save();
-    await until(async () => (await read("docs/a.md")).includes("left"), "the left copy on disk");
+    await until(async () => (await read("jdc/docs/a.md")).includes("left"), "the left copy on disk");
     await until(async () => (await text(1).innerText()).includes("left"), "the right copy to follow");
     await dirty(0);
   });
@@ -197,13 +197,13 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
   await step("keeps unsaved text when its file is moved", async ({ page, open, type, text, save, read, dirty }) => {
     await open("a.md");
     await type("typed before the move");
-    await agent("POST", "/api/file/move", { from: "docs/a.md", to: "docs/moved.md" });
-    await until(async () => (await page.locator(".tab.active").getAttribute("title")) === "docs/moved.md", "the tab to follow");
+    await agent("POST", "/api/file/move", { from: "jdc/docs/a.md", to: "jdc/docs/moved.md" });
+    await until(async () => (await page.locator(".tab.active").getAttribute("title")) === "jdc/docs/moved.md", "the tab to follow");
     await page.waitForTimeout(500);
     expect((await text().innerText()).includes("typed before the move"), "the text still there");
     await dirty(1);
     await save();
-    await until(async () => (await read("docs/moved.md")).includes("typed before the move"), "the text in the moved file");
+    await until(async () => (await read("jdc/docs/moved.md")).includes("typed before the move"), "the text in the moved file");
   });
 
   await step("goes back when an agent opens another folder", async ({ page, open, type, dialog, ws, other, read }) => {
@@ -213,7 +213,7 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await type("not saved yet");
     await agent("POST", "/api/workspace/open", { path: other });
     await dialog("Another folder was opened").getByRole("button", { name: "Go back and save" }).click();
-    await until(async () => (await read("docs/a.md")).includes("not saved yet"), "the text on disk");
+    await until(async () => (await read("jdc/docs/a.md")).includes("not saved yet"), "the text on disk");
     expect((await agent("GET", "/api/status")).workspace.root === ws, "the first folder to be open");
   });
 
@@ -225,7 +225,7 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await page.getByLabel("Folder path").fill(other);
     await page.getByRole("button", { name: "Open folder only" }).click();
     await dialog(/^Open .*\?$/).getByRole("button", { name: "Save and open" }).click();
-    await until(async () => (await read("docs/a.md")).includes("not saved yet"), "the text on disk");
+    await until(async () => (await read("jdc/docs/a.md")).includes("not saved yet"), "the text on disk");
     await until(async () => (await agent("GET", "/api/status")).workspace.root === other, "the other folder");
     await dirty(0);
   });
@@ -234,24 +234,24 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await open("a.md");
     await type("before");
     await stop();
-    await fs.writeFile(path.join(ws, "docs", "b.md"), "# Second\n\nnew\n");
+    await fs.writeFile(path.join(ws, "jdc", "docs", "b.md"), "# Second\n\nnew\n");
     await start(ws);
     await save();
-    await until(async () => (await read("docs/a.md")).includes("before"), "the text on disk");
+    await until(async () => (await read("jdc/docs/a.md")).includes("before"), "the text on disk");
     await until(async () => !(await page.getByText("Reconnecting").count()), "live changes to work again", 15000);
-    await agent("PUT", "/api/file", { path: "docs/a.md", content: "# First\n\nfrom an agent\n" });
+    await agent("PUT", "/api/file", { path: "jdc/docs/a.md", content: "# First\n\nfrom an agent\n" });
     await page.getByText("from an agent").first().waitFor();
   });
 
   await step("never shows a file it cannot read as an empty document", async ({ page, open, ws }) => {
-    await fs.writeFile(path.join(ws, "docs", "latin.md"), Buffer.from([0x23, 0x20, 0x63, 0x61, 0x66, 0xe9, 0x0a]));
+    await fs.writeFile(path.join(ws, "jdc", "docs", "latin.md"), Buffer.from([0x23, 0x20, 0x63, 0x61, 0x66, 0xe9, 0x0a]));
     await page.getByRole("treeitem").or(page.locator(".tree-row")).filter({ hasText: /latin|caf/ }).first().waitFor();
     await open("latin.md");
     await page.getByText("not UTF-8 text or is too large").waitFor();
   });
 
   await step("shows a broken board as text and lets the person repair it", async ({ page, open, ws, text, save, read }) => {
-    const file = path.join(ws, "boards", "sign-in-system.board.json");
+    const file = path.join(ws, "jdc", "boards", "sign-in-system.board.json");
     const good = await fs.readFile(file, "utf8");
     await fs.writeFile(file, good.replace('"nodes"', 'oops "nodes"'));
     await page.waitForTimeout(1000);
@@ -266,14 +266,14 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await page.keyboard.press(`${MOD}+a`);
     await page.keyboard.press(`${MOD}+v`);
     await save();
-    await until(async () => (await read("boards/sign-in-system.board.json")) === good, "the repaired file");
+    await until(async () => (await read("jdc/boards/sign-in-system.board.json")) === good, "the repaired file");
     await page.locator(".react-flow__node").first().waitFor();
   });
 
   await step("keeps the line ends of a file from Windows", async ({ page, open, ws, type, save, read, dirty }) => {
-    await fs.writeFile(path.join(ws, "docs", "win.md"), "# From Windows\r\n\r\nold\r\n");
+    await fs.writeFile(path.join(ws, "jdc", "docs", "win.md"), "# From Windows\r\n\r\nold\r\n");
     await fs.writeFile(path.join(ws, "win.txt"), "one\r\ntwo\r\n");
-    for (const [file, start] of [["docs/win.md", "# From Windows\r\n\r\nold\r\n"], ["win.txt", "one\r\ntwo\r\n"]]) {
+    for (const [file, start] of [["jdc/docs/win.md", "# From Windows\r\n\r\nold\r\n"], ["win.txt", "one\r\ntwo\r\n"]]) {
       await until(() => agent("GET", `/api/items/${encodeURIComponent(file)}`).then(() => true, () => false), "the new file");
       await page.waitForTimeout(500);
       await open(file);
@@ -285,7 +285,7 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
   });
 
   await step("keeps connections to shapes that are missing", async ({ page, open, ws, read }) => {
-    const rel = "boards/sign-in-system.board.json", file = path.join(ws, rel);
+    const rel = "jdc/boards/sign-in-system.board.json", file = path.join(ws, rel);
     const board = JSON.parse(await fs.readFile(file, "utf8"));
     board.edges.push({ id: "e-loose", from: board.nodes[0].id, to: "n-not-there" });
     await fs.writeFile(file, JSON.stringify(board, null, 2));
@@ -302,14 +302,14 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await page.locator(".react-flow__node").first().waitFor();
     await page.getByLabel("Inspector").locator("textarea").first().fill("Written and saved at once");
     await save();
-    await until(async () => (await read("boards/sign-in-system.board.json")).includes("Written and saved at once"), "the description on disk");
+    await until(async () => (await read("jdc/boards/sign-in-system.board.json")).includes("Written and saved at once"), "the description on disk");
   });
 
   // An edit in the same instant as a redraw for another reason: the drawing was compared before the edit was in it.
   await step("saves every table added while the window is redrawing", async ({ page, open, read }) => {
     await open("Identity");
     await page.locator(".react-flow__node").first().waitFor();
-    const before = JSON.parse(await read("models/identity.erd.json")).entities.length;
+    const before = JSON.parse(await read("jdc/models/identity.erd.json")).entities.length;
     await page.waitForTimeout(500);
     const lost = await page.evaluate(async () => {
       const bar = document.querySelector(".resizer"), add = document.querySelector('[title="Add entity"]');
@@ -327,7 +327,38 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
       return lost;
     });
     expect(!lost, `every added table to be marked as unsaved, ${lost} of 40 were not`);
-    await until(async () => JSON.parse(await read("models/identity.erd.json")).entities.length === before + 40, "all 40 tables on disk");
+    await until(async () => JSON.parse(await read("jdc/models/identity.erd.json")).entities.length === before + 40, "all 40 tables on disk");
+  });
+
+  await step("moving an older project into jdc/ saves open edits first, and the tab follows", async (t) => {
+    // The other folder, with the layout from before jdc/.
+    for (const f of await fs.readdir(path.join(t.other, "jdc"))) await fs.rename(path.join(t.other, "jdc", f), path.join(t.other, f));
+    await fs.rmdir(path.join(t.other, "jdc"));
+    await fs.writeFile(path.join(t.other, "docs", "own.md"), "# Not from the app\n\n[plan](sign-in-api.md)\n");
+    await agent("POST", "/api/workspace/open", { path: t.other });
+    const { page } = t, move = page.getByRole("button", { name: "Move them…" });
+    await move.waitFor();
+    await t.open("Sign-in API");
+    await t.type("typed before the move ");
+    await t.dirty(1);
+    await move.click();
+    const dialog = t.dialog("Move J-D-C's files into jdc");
+    await dialog.getByText(/\d+ files will move/).waitFor();
+    await dialog.getByText("Stays where it is (1)").click();
+    await dialog.getByText("Not made by J-D-C.").waitFor();
+    if (process.env.JDC_SHOTS) await page.screenshot({ path: path.join(process.env.JDC_SHOTS, "move.png") });
+    await dialog.getByRole("button", { name: "Move", exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    await until(async () => (await page.locator(".tab.active").getAttribute("title")) === "jdc/docs/sign-in-api.md", "the tab to follow");
+    const read = (rel) => fs.readFile(path.join(t.other, rel), "utf8");
+    expect((await read("jdc/docs/sign-in-api.md")).includes("typed before the move"), "the edit in the moved file");
+    expect((await read("docs/own.md")).includes("(../jdc/docs/sign-in-api.md)"), "the link in the file that stayed to be corrected");
+    expect((await move.count()) === 0, "the offer to be gone");
+    // The editor goes on in the new place.
+    await t.type("and after ");
+    await t.save();
+    await until(async () => (await read("jdc/docs/sign-in-api.md")).includes("and after"), "the next edit in the new place");
+    if (process.env.JDC_SHOTS) await page.screenshot({ path: path.join(process.env.JDC_SHOTS, "moved.png") });
   });
 
   await browser.close();

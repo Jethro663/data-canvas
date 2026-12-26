@@ -91,18 +91,18 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await page.keyboard.press(`${MOD}+${process.platform === "darwin" ? "ArrowDown" : "End"}`);
     await page.keyboard.type(`Typed in ${name}`);
     await page.keyboard.press(`${MOD}+s`);
-    await until(async () => (await fs.readFile(path.join(ws, "docs", "sign-in-api.md"), "utf8")).includes(`Typed in ${name}`), "the file on disk");
+    await until(async () => (await fs.readFile(path.join(ws, "jdc", "docs", "sign-in-api.md"), "utf8")).includes(`Typed in ${name}`), "the file on disk");
     // An outside edit before the save has come back is a conflict, which is another case.
     await page.getByText(/\d+ unsaved/).waitFor({ state: "hidden" });
     await shot("document");
   });
   await step(`[${name}] shows a change another program makes`, async () => {
     await page.getByLabel("View mode").getByText("Read", { exact: true }).click();
-    await fs.appendFile(path.join(ws, "docs", "sign-in-api.md"), `\n\nOutside edit ${name}\n`);
+    await fs.appendFile(path.join(ws, "jdc", "docs", "sign-in-api.md"), `\n\nOutside edit ${name}\n`);
     await page.getByText(`Outside edit ${name}`).first().waitFor();
   });
   await step(`[${name}] copies and pastes a board shape with the keyboard`, async () => {
-    const file = path.join(ws, "boards", "sign-in-system.board.json");
+    const file = path.join(ws, "jdc", "boards", "sign-in-system.board.json");
     const count = async () => JSON.parse(await fs.readFile(file, "utf8")).nodes.length;
     const start = await count();
     await openFile("Sign-in system");
@@ -126,7 +126,7 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await shot("erd");
   });
   await step(`[${name}] adds a table to the ERD from MySQL code`, async () => {
-    const file = path.join(ws, "models", "identity.erd.json");
+    const file = path.join(ws, "jdc", "models", "identity.erd.json");
     const has = async () => JSON.parse(await fs.readFile(file, "utf8")).entities.some((e) => e.name === `from_${name}`);
     await page.getByRole("button", { name: "Import MySQL" }).click();
     await page.getByLabel("MySQL code", { exact: true }).fill(`CREATE TABLE from_${name} (id int PRIMARY KEY, user_id bigint unsigned, FOREIGN KEY (user_id) REFERENCES users (id));`);
@@ -164,14 +164,14 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await page.getByText("Pinned code (0)").waitFor();
   });
   await step(`[${name}] holds an agent's changes until they are reviewed`, async () => {
-    const board = () => fs.readFile(path.join(ws, "boards", "sign-in-system.board.json"), "utf8");
+    const board = () => fs.readFile(path.join(ws, "jdc", "boards", "sign-in-system.board.json"), "utf8");
     const jdc = (...args) => {
       const r = spawnSync(path.join(REPO, "bin", `jdc${WIN ? ".exe" : ""}`), args, { env, encoding: "utf8" });
       if (r.status !== 0) throw new Error(r.stdout || r.stderr);
       return JSON.parse(r.stdout);
     };
     const add = (label) => ({ op: "add", collection: "nodes", value: { kind: "queue", label, x: 300, y: 460 } });
-    const sample = jdc("item", "get", "boards/sign-in-system.board.json");
+    const sample = jdc("item", "get", "jdc/boards/sign-in-system.board.json");
     jdc("item", "patch", sample.id, "--ops", JSON.stringify([add(`Kept ${name}`), add(`Dropped ${name}`)]));
     jdc("review", "submit", "--title", `Queues ${name}`, "--why", `Because ${name}`);
     if ((await board()).includes(`Kept ${name}`)) throw new Error("The change was written before the review");
@@ -195,7 +195,7 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await page.getByLabel("Title", { exact: true }).fill(`Noted ${name}`);
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await page.getByRole("article", { name: `Noted ${name}` }).getByRole("button", { name: "Sign-in requirement" }).waitFor();
-    const files = await fs.readdir(path.join(ws, "timeline"));
+    const files = await fs.readdir(path.join(ws, "jdc", "timeline"));
     if (!files.some((f) => f.endsWith(`-noted-${name}.md`))) throw new Error(`No file for the note: ${files}`);
   });
   await step(`[${name}] walks through a Library example and copies it into the project`, async () => {
@@ -209,13 +209,13 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await page.getByRole("dialog").getByRole("textbox").fill(`Jobs ${name}`);
     await page.getByRole("button", { name: "Add", exact: true }).click();
     await page.getByRole("heading", { name: "Make it yours" }).waitFor();
-    const { links } = JSON.parse(await fs.readFile(path.join(ws, "links.json"), "utf8"));
-    const guide = (await fs.readFile(path.join(ws, "docs", `jobs-${name}.md`), "utf8")).match(/^id: (\S+)/m)[1];
+    const { links } = JSON.parse(await fs.readFile(path.join(ws, "jdc", "links.json"), "utf8"));
+    const guide = (await fs.readFile(path.join(ws, "jdc", "docs", `jobs-${name}.md`), "utf8")).match(/^id: (\S+)/m)[1];
     if (links.filter((l) => l.to === guide).length !== 3) throw new Error("The board, flowchart and ERD should link to the guide");
-    await fs.access(path.join(ws, "boards", `jobs-${name}.board.json`));
+    await fs.access(path.join(ws, "jdc", "boards", `jobs-${name}.board.json`));
   });
   await step(`[${name}] drafts an ERD from code, and tells when the code moves on`, async () => {
-    const table = `parcels_${name}`, sql = path.join(ws, `code-${name}`, "schema.sql"), models = path.join(ws, "models");
+    const table = `parcels_${name}`, sql = path.join(ws, `code-${name}`, "schema.sql"), models = path.join(ws, "jdc", "models");
     await fs.mkdir(path.dirname(sql), { recursive: true });
     await fs.writeFile(sql, `CREATE TABLE ${table} (id serial PRIMARY KEY, weight integer NOT NULL);\n`);
     const open = page.locator(".scan-open");
@@ -238,7 +238,7 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await page.getByRole("dialog", { name: "New document" }).waitFor({ timeout: 3000 });
     await page.keyboard.type(`From ${name}`);
     await page.keyboard.press("Enter");
-    await until(() => fs.access(path.join(ws, "docs", `from-${name}.md`)).then(() => true, () => false), "the new file");
+    await until(() => fs.access(path.join(ws, "jdc", "docs", `from-${name}.md`)).then(() => true, () => false), "the new file");
   });
   await step(`[${name}] exports the project as one HTML file that works offline`, async () => {
     const [download] = await Promise.all([page.waitForEvent("download"), page.locator(".menu").getByRole("button", { name: "Export" }).click()]);

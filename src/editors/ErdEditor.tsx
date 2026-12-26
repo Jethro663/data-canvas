@@ -24,6 +24,7 @@ import '@xyflow/react/dist/style.css'
 import { api } from '../api'
 import { useApp, type Tab } from '../state'
 import { useItem } from '../useItem'
+import { relativeLink } from '../markdown'
 import { CannotEdit, ConflictBanner, DeletedBanner } from './Conflict'
 import { FIT, Overview, useUndo, useDebounced, exportDiagram, download } from './flowShared'
 import { Icon } from '../icons'
@@ -235,18 +236,18 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
   }
 
   const doExport = async (kind: string) => {
-    const base = tab.path.split('/').pop()!.replace(/\.erd\.json$/, '')
+    const base = tab.path.split('/').pop()!.replace(/\.erd\.json$/, ''), home = app.status.workspace?.home ?? ''
     try {
       if (kind === 'sql') { download(`${base}.sql`, sql()); return }
       if (kind === 'mermaid') { await navigator.clipboard?.writeText('```mermaid\n' + mermaid() + '\n```\n').catch(() => {}); app.toast('Mermaid erDiagram copied to the clipboard.', 'info'); return }
       if (kind === 'mermaid-doc') {
-        const created = await api.create({ type: 'doc', title: `${meta.title} (ERD)`, content: `# ${meta.title} (ERD)\n\nGenerated from [${tab.path}](../${tab.path}).\n\n\`\`\`mermaid\n${mermaid()}\n\`\`\`\n\n\`\`\`sql\n${sql()}\`\`\`\n` })
+        const created = await api.create({ type: 'doc', title: `${meta.title} (ERD)`, content: `# ${meta.title} (ERD)\n\nGenerated from [${tab.path}](${relativeLink(`${home}docs/x.md`, tab.path)}).\n\n\`\`\`mermaid\n${mermaid()}\n\`\`\`\n\n\`\`\`sql\n${sql()}\`\`\`\n` })
         app.openPath(created.path)
         return
       }
       const [format, where] = kind.split(':')
       const bg = getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim() || '#fff'
-      const out = await exportDiagram(wrapRef.current, nodes, format as 'png', base, where === 'assets', bg)
+      const out = await exportDiagram(wrapRef.current, nodes, format as 'png', base, where === 'assets' ? `${home}assets/` : null, bg)
       app.toast(where === 'assets' ? `Saved ${out}` : `Downloaded ${out}`, 'info')
     } catch (e) { app.toast(`Export failed: ${(e as Error).message}`, 'error') }
   }

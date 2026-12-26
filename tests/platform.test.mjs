@@ -241,7 +241,7 @@ test("names Windows cannot store are refused on Windows", { skip: !WIN && "only 
 
 test("titles never turn into file names reserved on Windows", () => {
   for (const t of ["Con", "AUX", "nul", "COM1", "lpt9"]) assert.doesNotMatch(path.basename(jdc("item", "create", "--type", "doc", "--title", t).json.path, ".md"), /^(con|prn|aux|nul|com\d|lpt\d)$/i);
-  assert.equal(jdc("item", "create", "--type", "doc", "--title", "Console").json.path, "docs/console.md");
+  assert.equal(jdc("item", "create", "--type", "doc", "--title", "Console").json.path, "jdc/docs/console.md");
 });
 
 test("files with a byte-order mark or Windows line endings keep them", async () => {
@@ -250,8 +250,8 @@ test("files with a byte-order mark or Windows line endings keep them", async () 
   assert.equal(parseFrontmatter(fm).id, "doc-bom");
   assert.equal(body, "# Body\r\n");
   assert.equal(setFrontmatterKeys(src, { status: "review" }), "\uFEFF---\r\nid: doc-bom\r\ntitle: Notepad\r\nstatus: review\r\n---\r\n# Body\r\n");
-  await fs.writeFile(path.join(wsDir, "boards", "bom.board.json"), "\uFEFF" + JSON.stringify({ formatVersion: 1, id: "board-bom", type: "board", title: "Bom", nodes: [], edges: [] }));
-  const got = await until(() => { const r = jdc("item", "get", "boards/bom.board.json").json; return r.error ? null : r; }, "the board");
+  await fs.writeFile(path.join(wsDir, "jdc", "boards", "bom.board.json"), "\uFEFF" + JSON.stringify({ formatVersion: 1, id: "board-bom", type: "board", title: "Bom", nodes: [], edges: [] }));
+  const got = await until(() => { const r = jdc("item", "get", "jdc/boards/bom.board.json").json; return r.error ? null : r; }, "the board");
   assert.deepEqual(got.errors, []);
   assert.equal(got.id, "board-bom");
 });

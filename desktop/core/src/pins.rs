@@ -1,7 +1,7 @@
 //! Pinned code: which code files belong to a canvas item, and whether they
 //! changed since someone last checked that the item still fits them.
 //!
-//! Each item with pins has one small file, pins/<item id>.json, so two people or
+//! Each item with pins has one small file, jdc/pins/<item id>.json, so two people or
 //! agents working on different items never edit the same file:
 //!   { "formatVersion": 1, "item": "doc-login", "files": [
 //!     { "id": "pin-…", "path": "src/login.ts", "fingerprint": "…", "checked": "<time>", "by": "ui" } ] }
@@ -232,6 +232,6 @@ pub fn change(ws: &Workspace, body: &Value, actor: &str) -> Result<(String, Opti
     if entry.is_none() && pins.is_empty() {
         return Ok((id, None));
     }
-    let rel = entry.map_or_else(|| ws.unique_path("pins", &pin_file_name(&id), ".json"), |(e, _)| e.path.clone());
+    let rel = entry.map_or_else(|| ws.unique_path(&format!("{}pins", ws.home()), &pin_file_name(&id), ".json"), |(e, _)| e.path.clone());
     Ok((id, Some((rel, data, entry.map(|(e, _)| e.rev.clone())))))
 }

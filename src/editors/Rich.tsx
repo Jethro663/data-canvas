@@ -13,7 +13,7 @@
  *
  * Images: relative image paths are swapped for local-service URLs while
  * editing and swapped back on save; "Insert image" copies the picked file
- * into the workspace's assets/ folder.
+ * into J-D-C's assets/ folder.
  */
 import { useEffect, useMemo, useRef } from 'react'
 import { useEditor, EditorContent, type Editor as TEditor } from '@tiptap/react'
@@ -27,7 +27,7 @@ import Image from '@tiptap/extension-image'
 import { Icon } from '../icons'
 import { useApp } from '../state'
 import { api, fileUrl } from '../api'
-import { resolveRel } from '../markdown'
+import { relativeLink, resolveRel } from '../markdown'
 
 const extensions = () => [StarterKit.configure({ link: { openOnClick: false } }), TableKit.configure({ table: { resizable: false } }), TaskList, TaskItem.configure({ nested: true }), Image, Markdown]
 
@@ -91,7 +91,7 @@ export function Rich({ body, docPath, resetKey, onChange, toast }: { body: strin
 
 function RichToolbar({ editor, docPath, urls, toast }: { editor: TEditor; docPath: string; urls: Map<string, string>; toast: (t: string, k?: 'error' | 'info') => void }) {
   const fileInput = useRef<HTMLInputElement>(null)
-  const { ask } = useApp()
+  const { ask, status } = useApp()
   const c = () => editor.chain().focus()
   const B = ({ icon, on, run, title, disabled }: { icon: string; on?: boolean; run: () => void; title: string; disabled?: boolean }) => (
     <button className={`tb${on ? ' on' : ''}`} title={title} aria-label={title} aria-pressed={on} disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={run}><Icon name={icon} /></button>
@@ -102,11 +102,10 @@ function RichToolbar({ editor, docPath, urls, toast }: { editor: TEditor; docPat
   async function insertImage(file: File) {
     const base64 = await new Promise<string>((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.readAsDataURL(file) })
     const name = file.name.replace(/[^\w.-]+/g, '-')
-    const target = `assets/${Date.now().toString(36)}-${name}`
+    const target = `${status.workspace?.home ?? ''}assets/${Date.now().toString(36)}-${name}`
     try {
       await api.writeBinary(target, base64)
-      const depth = docPath.split('/').length - 1
-      const rel = `${'../'.repeat(depth)}${target}`
+      const rel = relativeLink(docPath, target)
       const url = fileUrl(target)
       urls.set(url, rel)
       c().setImage({ src: url, alt: file.name }).run()

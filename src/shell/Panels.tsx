@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, onEvent, type Entry, type LinkRow, type Problem, type ServerEvent } from '../api'
 import { useApp } from '../state'
 import { showInGraph } from '../graphNav'
+import { MoveOverOffer } from './MoveOver'
 import { Icon, fileIcon } from '../icons'
 import { DOC_TEMPLATES } from '../templates'
 
@@ -56,7 +57,7 @@ function buildTree(dirs: string[], files: Entry[]): TreeNode {
 export function Explorer() {
   const app = useApp()
   const wsKey = `jdc:expanded:${app.status.workspace?.root}`
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(JSON.parse(localStorage.getItem(wsKey) || '["docs","boards","models"]')))
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(JSON.parse(localStorage.getItem(wsKey) || '["jdc","jdc/docs","jdc/boards","jdc/models","docs","boards","models"]')))
   const [menu, setMenu] = useState<{ at: { x: number; y: number }; items: MenuItem[] } | null>(null)
   const [dropTarget, setDropTarget] = useState<string | null>(null)
   const tree = useMemo(() => buildTree(app.tree.dirs, app.tree.files), [app.tree])
@@ -183,20 +184,21 @@ export function Explorer() {
       <div className="panel-title">
         <span>Explorer</span>
         <span className="actions">
-          <button className="icon-btn" title="New document" onClick={() => app.newItem('doc', 'docs')}><Icon name="newFile" /></button>
-          <button className="icon-btn" title="New board" onClick={() => app.newItem('board', 'boards')}><Icon name="board" /></button>
-          <button className="icon-btn" title="New ERD" onClick={() => app.newItem('erd', 'models')}><Icon name="erd" /></button>
+          <button className="icon-btn" title="New document" onClick={() => app.newItem('doc')}><Icon name="newFile" /></button>
+          <button className="icon-btn" title="New board" onClick={() => app.newItem('board')}><Icon name="board" /></button>
+          <button className="icon-btn" title="New ERD" onClick={() => app.newItem('erd')}><Icon name="erd" /></button>
           <button className="icon-btn" title="New folder" onClick={() => newFolder('')}><Icon name="newFolder" /></button>
           <button className="icon-btn" title="Refresh" onClick={() => app.refresh()}><Icon name="refresh" /></button>
           <button className="icon-btn" title="Collapse folders" onClick={() => setExpanded(new Set())}><Icon name="collapse" /></button>
         </span>
       </div>
+      <MoveOverOffer key={app.status.workspace?.root} />
       <div className="section-head" title={app.status.workspace?.root}><Icon name="chevronDown" size={14} />{app.status.workspace?.name}</div>
       <div className="panel-body" role="tree" aria-label="Files"
         onContextMenu={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); setMenu({ at: { x: e.clientX, y: e.clientY }, items: dirMenu('') }) } }}
         onDragOver={(e) => e.preventDefault()} onDrop={(e) => onDrop(e, '')}>
         {tree.children.map((c) => row(c, 0))}
-        {!tree.children.length && <div className="empty"><p>This folder is empty.</p><button className="btn" onClick={() => app.newItem('doc', 'docs')}>New document</button></div>}
+        {!tree.children.length && <div className="empty"><p>This folder is empty.</p><button className="btn" onClick={() => app.newItem('doc')}>New document</button></div>}
         {app.status.workspace?.truncated && <div className="empty">This folder is very large. Of the files that are not documents, boards or ERDs, only 20,000 are listed.</div>}
         <div style={{ height: 40 }} onContextMenu={(e) => { e.preventDefault(); setMenu({ at: { x: e.clientX, y: e.clientY }, items: dirMenu('') }) }} />
       </div>
