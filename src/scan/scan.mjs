@@ -25,7 +25,7 @@
  *
  * It runs in the page, so both services share it (as with the MySQL import).
  */
-import { layoutErd } from "../editors/erdLayout.mjs";
+import { bottomOf, layoutErd } from "../editors/erdLayout.mjs";
 import { setFrontmatterKeys, splitFrontmatter } from "../frontmatter.mjs";
 import { withoutComments } from "./text.mjs";
 import { loose, readTables, SQLITE } from "./tables.mjs";
@@ -371,7 +371,7 @@ function patchErd(data, rows) {
     for (const e of data.entities) for (const f of list(e.fields)) if (hit(f.references)) delete f.references;
   }
   for (const r of rows.filter((x) => x.change === "change")) { const f = data.entities.find((e) => e.id === r.entity).fields.find((x) => x.id === r.old); f.type = r.field.type; }
-  const bottom = Math.max(0, ...data.entities.map((e) => (e.y ?? 0) + list(e.fields).length * 22 + 120)), left = Math.min(...data.entities.map((e) => e.x ?? 0), 0);
+  const bottom = bottomOf(data.entities), left = Math.min(...data.entities.map((e) => e.x ?? 0), 0);
   const fresh = rows.filter((x) => x.change === "add" && !x.entity).map((r) => entity(r.table, newId));
   for (const r of rows.filter((x) => x.change === "add" && x.entity)) data.entities.find((e) => e.id === r.entity).fields.push(erdField(r.field, newId(`f-${slug(r.table.name)}`, r.field.name)));
   data.entities.push(...fresh);

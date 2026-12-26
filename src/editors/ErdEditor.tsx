@@ -4,7 +4,9 @@
  * The file stores meaning (entities, fields, keys, relationships with
  * cardinality on both ends) plus each entity's x/y position; see
  * desktop/core/src/schemas.json "erd". Edges on the canvas are derived from
- * relationships, so moving an entity never changes the model.
+ * relationships, so moving an entity never changes the model. Their way around
+ * the tables (erdRoute.mjs) and the size of a table (erdLayout.mjs) are worked
+ * out here every time and not stored.
  *
  * Canvas: drag from a field's side dot to another entity's field to create a
  * many-to-one relationship (the source field becomes a foreign key). Ends are
@@ -17,7 +19,7 @@
  */
 import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
-  ReactFlow, ReactFlowProvider, Background, Controls, Handle, Position, ConnectionMode, getSmoothStepPath,
+  ReactFlow, ReactFlowProvider, Background, Controls, Handle, Position, ConnectionMode,
   useNodesState, useReactFlow, type Node, type Edge, type NodeProps, type EdgeProps, type Connection, type NodeChangeset,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
@@ -29,7 +31,8 @@ import { CannotEdit, ConflictBanner, DeletedBanner } from './Conflict'
 import { FIT, Overview, useUndo, useDebounced, exportDiagram, download } from './flowShared'
 import { Icon } from '../icons'
 import { erdToMysql, indexName } from './erdSql.mjs'
-import { layoutErd } from './erdLayout.mjs'
+import { footText, layoutErd, placesOf, tableSize } from './erdLayout.mjs'
+import { routeErd, type Route } from './erdRoute.mjs'
 import type { ErdImport } from './erdImport.mjs'
 import { ImportSqlDialog, count } from '../shell/ImportSql'
 
@@ -41,7 +44,7 @@ type Rel = { id: string; name?: string; note?: string; from: End; to: End; [k: s
 type ErdMeta = { formatVersion: number; id: string; type: 'erd'; title: string; description?: string; status?: string; [k: string]: unknown }
 type Erd = ErdMeta & { entities: Entity[]; relationships: Rel[] }
 type ENode = Node<{ raw: Entity; selField?: string }, 'entity'>
-type REdge = Edge<{ rel: Rel }, 'rel'>
+type REdge = Edge<{ rel: Rel; route: Route }, 'rel'>
 
 const TYPES = ['bigint unsigned', 'bigint', 'int', 'smallint', 'tinyint(1)', 'varchar(255)', 'char(36)', 'text', 'longtext', 'boolean', 'date', 'datetime', 'timestamp', 'decimal(10,2)', 'float', 'json', 'uuid', 'enum(...)', 'blob']
 const SNAP: [number, number] = [10, 10]
@@ -67,6 +70,7 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
   const [rels, setRels] = useState<Rel[]>([])
   const [meta, setMeta] = useState<ErdMeta>({} as ErdMeta)
   const [sel, setSel] = useState<{ entity?: string; field?: string; rel?: string }>({})
+  const [hovered, setHovered] = useState<string>()
   const [importing, setImporting] = useState(false)
   const [changes, setChanges] = useState(0)
   const lastSnap = useRef<Erd | null>(null)
@@ -87,7 +91,8 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
   const applyData = useCallback((d: Erd) => {
     const { entities: es = [], relationships = [], ...rest } = d
     setMeta(rest as ErdMeta)
-    setNodes(es.map((e, i) => ({ id: e.id, type: 'entity', position: { x: e.x ?? (i % 4) * 280, y: e.y ?? Math.floor(i / 4) * 260 }, data: { raw: e } })))
+    const at = placesOf(es, relationships)
+    setNodes(es.map((e) => ({ id: e.id, type: 'entity', position: at.get(e.id)!, data: { raw: e } })))
     setRels(relationships)
   }, [setNodes])
 
@@ -168,21 +173,18 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
     commit()
   }, [entById, updateEntity, commit])
 
-  const edges: REdge[] = useMemo(() => {
-    const pos = new Map(nodes.map((n) => [n.id, n.position.x + (n.measured?.width ?? 220) / 2]))
-    return rels.filter((r) => pos.has(r.from.entity) && pos.has(r.to.entity)).map((r) => {
-      const self = r.from.entity === r.to.entity
-      const right = self || pos.get(r.from.entity)! <= pos.get(r.to.entity)!
-      const sSide = right ? 'r' : 'l', tSide = self ? 'r' : right ? 'l' : 'r'
-      const hasField = (end: End) => end.field && entById.get(end.entity)?.fields.some((f) => f.id === end.field)
-      return {
-        id: r.id, type: 'rel', source: r.from.entity, target: r.to.entity,
-        sourceHandle: hasField(r.from) ? `${r.from.field}-${sSide}` : `h-${sSide}`,
-        targetHandle: hasField(r.to) ? `${r.to.field}-${tSide}` : `h-${tSide}`,
-        selected: sel.rel === r.id, data: { rel: r },
-      }
-    })
-  }, [rels, nodes, entById, sel.rel])
+  const boxes = useMemo(() => new Map(nodes.map((n) => [n.id, { ...n.position, ...tableSize(n.data.raw) }])), [nodes])
+  const routes = useMemo(() => routeErd(entities, rels, boxes), [entities, rels, boxes])
+  const edges: REdge[] = useMemo(() => rels.filter((r) => routes.has(r.id)).map((r) => {
+    const route = routes.get(r.id)!
+    const near = [hovered, sel.entity].some((id) => id && (r.from.entity === id || r.to.entity === id))
+    const handle = (end: End, side: number) => `${end.field && entById.get(end.entity)?.fields.some((f) => f.id === end.field) ? end.field : 'h'}-${side > 0 ? 'r' : 'l'}`
+    return {
+      id: r.id, type: 'rel', source: r.from.entity, target: r.to.entity,
+      sourceHandle: handle(r.from, route.from.side), targetHandle: handle(r.to, route.to.side),
+      selected: sel.rel === r.id, className: near ? 'near' : undefined, zIndex: near ? 1 : 0, data: { rel: r, route },
+    }
+  }), [rels, routes, entById, sel.rel, sel.entity, hovered])
 
   const deleteRel = (id: string) => { setRels((rs) => rs.filter((r) => r.id !== id)); setSel({}); commit() }
 
@@ -262,6 +264,8 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
 
   const onNodeClick = useCallback((_e: unknown, n: ENode) => setSel((s) => (s.entity === n.id ? s : { entity: n.id })), [])
   const onEdgeClick = useCallback((_e: unknown, ed: REdge) => setSel((s) => (s.rel === ed.id ? s : { rel: ed.id })), [])
+  const onNodeMouseEnter = useCallback((_e: unknown, n: ENode) => setHovered(n.id), [])
+  const onNodeMouseLeave = useCallback(() => setHovered(undefined), [])
   const onPaneClick = useCallback(() => setSel((s) => (s.entity || s.rel ? {} : s)), [])
   const nodeTypes = useMemo(() => ({ entity: EntityNode }), [])
   const edgeTypes = useMemo(() => ({ rel: RelEdge }), [])
@@ -306,6 +310,7 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
               id={flowId}
               nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
               onNodesChange={onNodesChange} onConnect={onConnect}
+              onNodeMouseEnter={onNodeMouseEnter} onNodeMouseLeave={onNodeMouseLeave}
               onNodeClick={onNodeClick} onEdgeClick={onEdgeClick} onPaneClick={onPaneClick}
               connectionMode={ConnectionMode.Loose} deleteKeyCode={DELETE_KEYS}
               forceColorMode={app.theme} minZoom={0.1} maxZoom={2.5} snapToGrid snapGrid={SNAP}
@@ -344,50 +349,47 @@ function ErdInner({ tab }: { tab: Tab; active: boolean }) {
 
 const EntityNode = memo(function EntityNode({ data, id }: NodeProps<ENode>) {
   const ctx = useContext(ErdCtx)
-  const e = data.raw
+  const e = data.raw, { w, foot, lines } = tableSize(e)
   const head = e.color ? { background: `color-mix(in srgb, ${e.color} 30%, var(--node))` } : undefined
   return (
-    <div className="ent" style={e.color ? { borderColor: e.color } : undefined}>
+    <div className="ent" style={{ width: w, borderColor: e.color }}>
       <div className={`ehead${head ? ' tinted' : ''}`} style={head}>
-        <span>{e.name}</span><span className="cnt">{e.fields.length}</span>
+        <span className="t" title={e.name}>{e.name}</span><span className="cnt">{e.fields.length}</span>
         <Handle id="h-l" type="source" position={Position.Left} />
         <Handle id="h-r" type="source" position={Position.Right} />
       </div>
       {e.fields.map((f) => (
         <div key={f.id} className={`frow${data.selField === f.id ? ' sel' : ''}`} onClick={() => ctx.selectField(id, f.id)}>
           <span className={`key${f.references && !f.pk ? ' fk' : ''}`}>{f.pk ? 'PK' : f.references ? 'FK' : f.unique ? 'UQ' : ''}</span>
-          <span className={`nm${f.nullable === false && !f.pk ? ' nn' : ''}${f.unique ? ' uq' : ''}`}>{f.name}</span>
-          <span className="ty">{f.type || ''}</span>
+          <span className={`nm${f.nullable === false && !f.pk ? ' nn' : ''}${f.unique ? ' uq' : ''}`} title={f.name}>{f.name}</span>
+          <span className="ty" title={f.type}>{f.type || ''}</span>
           <Handle id={`${f.id}-l`} type="source" position={Position.Left} />
           <Handle id={`${f.id}-r`} type="source" position={Position.Right} />
         </div>
       ))}
-      {e.description && <div className="efoot">{e.description}</div>}
+      {e.description && <div className="efoot" style={{ height: foot }} title={e.description}><span style={{ WebkitLineClamp: lines }}>{footText(e)}</span></div>}
     </div>
   )
 })
 
 /** Relationship line with crow's-foot ends drawn directly in the edge SVG (so exports include them). */
-function RelEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, selected }: EdgeProps<REdge>) {
-  const [path, lx, ly] = getSmoothStepPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition, offset: 24, borderRadius: 6 })
-  const r = data!.rel
+function RelEdge({ id, data, selected }: EdgeProps<REdge>) {
+  const { rel: r, route: { path, label: [lx, ly], from, to } } = data!
   const color = selected ? 'var(--focus)' : 'var(--edge)'
-  const dir = (p: Position) => (p === Position.Left ? [-1, 0] : p === Position.Right ? [1, 0] : p === Position.Top ? [0, -1] : [0, 1])
-  const glyph = (x: number, y: number, p: Position, end: End) => {
-    const [dx, dy] = dir(p), [px, py] = [-dy, dx]
-    const at = (d: number, s = 0) => `${x + dx * d + px * s},${y + dy * d + py * s}`
+  const glyph = ({ x, y, side }: Route['from'], end: End) => {
+    const at = (d: number, s = 0) => `${x + side * d},${y + s}`
     const bar = (d: number) => <path d={`M${at(d, -7)}L${at(d, 7)}`} />
-    const ring = (d: number) => <circle cx={x + dx * d} cy={y + dy * d} r={4.5} fill="var(--canvas)" />
+    const ring = (d: number) => <circle cx={x + side * d} cy={y} r={4.5} fill="var(--canvas)" />
     return end.cardinality === 'many'
       ? <g stroke={color} strokeWidth={2} fill="none"><path d={`M${at(14)}L${at(0, -8)}M${at(14)}L${at(0, 8)}M${at(14)}L${at(0)}`} />{end.optional ? ring(22) : bar(19)}</g>
       : <g stroke={color} strokeWidth={2} fill="none">{bar(9)}{end.optional ? ring(19) : bar(15)}</g>
   }
   return (
-    <g>
+    <g className="rel">
       <path id={id} d={path} fill="none" stroke={color} strokeWidth={selected ? 3 : 2} className="react-flow__edge-path" />
       <path d={path} fill="none" stroke="transparent" strokeWidth={18} className="react-flow__edge-interaction" />
-      {glyph(sourceX, sourceY, sourcePosition, r.from)}
-      {glyph(targetX, targetY, targetPosition, r.to)}
+      {glyph(from, r.from)}
+      {glyph(to, r.to)}
       {r.name && <g transform={`translate(${lx},${ly})`}><rect x={-r.name.length * 3.4 - 6} y={-10} width={r.name.length * 6.8 + 12} height={20} rx={4} fill="var(--canvas)" stroke="var(--border)" /><text textAnchor="middle" dominantBaseline="central" fontSize={11} fill="var(--text)">{r.name}</text></g>}
     </g>
   )

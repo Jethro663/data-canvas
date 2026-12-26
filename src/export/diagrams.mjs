@@ -20,14 +20,14 @@
  * piece id to put on that element, or null.
  */
 import { getSmoothStepPath } from "@xyflow/react";
+import { footText, placesOf, tableSize } from "../editors/erdLayout.mjs";
+import { routeErd } from "../editors/erdRoute.mjs";
 
 /** Size of a graph card. Keep in step with layoutGraph in src/graphLayout.ts. */
 const CARD_W = 190, CARD_H = 48;
 /** Default size per board shape. Keep in step with KINDS in BoardEditor.tsx. */
 const SHAPE_SIZE = { box: [160, 70], service: [160, 80], database: [150, 90], client: [160, 80], queue: [160, 60], storage: [150, 80], external: [160, 70], actor: [120, 60], decision: [130, 100], note: [180, 110], text: [180, 40], group: [360, 240], boundary: [420, 280], doc: [200, 90] };
 const CONTAINERS = new Set(["group", "boundary"]);
-/** Row heights of an ERD table. Fixed here and in style.mjs, because lines end at a row's middle. */
-const HEAD_H = 28, ROW_H = 22;
 /** Free space around a diagram, enough for lines that loop around the outside. */
 const PAD = 50;
 
@@ -156,17 +156,8 @@ const keyOf = (f) => (f.pk ? "PK" : f.references ? "FK" : f.unique ? "UQ" : "");
 export function erdDiagram(erd, mark = unmarked) {
   const entities = list(erd.entities);
   if (!entities.length) return "";
-  const byId = new Map(entities.map((e) => [e.id, e]));
-  const boxes = new Map(entities.map((e, i) => {
-    const fields = list(e.fields);
-    // Nothing is measured here, so allow generous letter widths (12 px text, 11 px monospace types).
-    const w = Math.ceil(Math.max(210, String(e.name).length * 8 + 60, ...fields.map((f) => 60 + String(f.name).length * 7 + String(f.type ?? "").length * 6.8)));
-    const foot = e.description ? Math.ceil((String(e.description).length * 6) / (w - 20)) * 16 + 8 : 0;
-    return [e.id, { x: num(e.x, (i % 4) * 280), y: num(e.y, Math.floor(i / 4) * 260), w, h: HEAD_H + fields.length * ROW_H + foot + 3 }];
-  }));
-
-  /** Where a relationship meets a table: at its field's row, or at the heading when no field is named. */
-  const rowY = (end) => { const i = list(byId.get(end.entity).fields).findIndex((f) => f.id === end.field); return boxes.get(end.entity).y + (i < 0 ? HEAD_H / 2 : HEAD_H + (i + 0.5) * ROW_H + 1); };
+  const relationships = list(erd.relationships), places = placesOf(entities, relationships);
+  const boxes = new Map(entities.map((e) => [e.id, { ...places.get(e.id), ...tableSize(e) }]));
   /** Crow's foot: fork = many, bar = one, circle = optional. `d` points away from the table. */
   const foot = (x, y, d, end) => {
     const bar = (at) => `<path class="ln" d="M${x + d * at},${y - 7}v14"/>`, ring = (at) => `<circle class="ring" cx="${x + d * at}" cy="${y}" r="4.5"/>`;
@@ -175,21 +166,18 @@ export function erdDiagram(erd, mark = unmarked) {
       : `${bar(9)}${end.optional ? ring(19) : bar(15)}`;
   };
   const lines = [], labels = [];
-  for (const r of list(erd.relationships)) {
-    const a = boxes.get(r.from?.entity), b = boxes.get(r.to?.entity);
-    if (!a || !b) continue;
-    const self = a === b, right = self || a.x + a.w / 2 <= b.x + b.w / 2;
-    const ds = right ? 1 : -1, dt = self ? 1 : -ds;
-    const sourceX = ds > 0 ? a.x + a.w : a.x, targetX = dt > 0 ? b.x + b.w : b.x, sourceY = rowY(r.from), targetY = rowY(r.to);
-    const side = (d) => (d > 0 ? "right" : "left");
-    const [path, lx, ly] = getSmoothStepPath({ sourceX, sourceY, sourcePosition: side(ds), targetX, targetY, targetPosition: side(dt), offset: 24, borderRadius: 6 });
-    lines.push(`<g ${attrs("rel", mark(`relationships/${r.id}`))}><path class="ln" d="${path}"/>${foot(sourceX, sourceY, ds, r.from)}${foot(targetX, targetY, dt, r.to)}</g>`);
-    if (r.name) labels.push(lineLabel(r.name, lx, ly, mark(`relationships/${r.id}`)));
+  const routes = routeErd(entities, relationships, boxes);
+  for (const r of relationships) {
+    const way = routes.get(r.id);
+    if (!way) continue;
+    const { from, to } = way;
+    lines.push(`<g ${attrs("rel", mark(`relationships/${r.id}`))}><path class="ln" d="${way.path}"/>${foot(from.x, from.y, from.side, r.from)}${foot(to.x, to.y, to.side, r.to)}</g>`);
+    if (r.name) labels.push(lineLabel(r.name, ...way.label, mark(`relationships/${r.id}`)));
   }
   const tables = entities.map((e) => {
     const c = color(e.color);
-    const rows = list(e.fields).map((f) => `<div ${attrs("frow", mark(`fields/${e.id}/${f.id}`))}><span class="key${f.references && !f.pk ? " fk" : ""}">${keyOf(f)}</span><span class="nm">${esc(f.name)}${f.nullable === false && !f.pk ? '<b class="nn">*</b>' : ""}</span><span class="ty">${esc(f.type)}</span></div>`).join("");
-    return { box: boxes.get(e.id), html: (at) => `<div ${attrs("ent", mark(`entities/${e.id}`))} style="${at}${c ? `border-color:${c}` : ""}"><div class="ehead"${c ? ` style="background:color-mix(in srgb, ${c} 30%, var(--node))"` : ""}>${esc(e.name)}</div>${rows}${e.description ? `<div class="efoot">${esc(e.description)}</div>` : ""}</div>` };
+    const rows = list(e.fields).map((f) => `<div ${attrs("frow", mark(`fields/${e.id}/${f.id}`))}><span class="key${f.references && !f.pk ? " fk" : ""}">${keyOf(f)}</span><span class="nm" title="${esc(f.name)}">${esc(f.name)}${f.nullable === false && !f.pk ? '<b class="nn">*</b>' : ""}</span><span class="ty">${esc(f.type)}</span></div>`).join("");
+    return { box: boxes.get(e.id), html: (at) => `<div ${attrs("ent", mark(`entities/${e.id}`))} style="${at}${c ? `border-color:${c}` : ""}"><div class="ehead"${c ? ` style="background:color-mix(in srgb, ${c} 30%, var(--node))"` : ""}>${esc(e.name)}</div>${rows}${e.description ? `<div class="efoot" style="height:${boxes.get(e.id).foot}px" title="${esc(e.description)}"><span style="-webkit-line-clamp:${boxes.get(e.id).lines}">${esc(footText(e))}</span></div>` : ""}</div>` };
   });
   return frame([...boxes.values()], `Diagram: ${erd.title ?? "ERD"}. The same content is listed as text below.`, { lines, nodes: tables, labels });
 }
