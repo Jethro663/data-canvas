@@ -41,6 +41,7 @@
 .rv-details del { color: var(--err); } .rv-details ins { color: var(--ok); text-decoration: none; }
 .rv-warn { display: flex; gap: 6px; align-items: flex-start; margin-top: 4px; font-size: 13px; color: var(--warn); }
 .rv-warn svg { flex-shrink: 0; margin-top: 2px; }
+.rv-head .rv-warn { max-width: 75ch; }
 .rv-diff { margin: 8px 0 0; padding: 8px 0; border-radius: 5px; background: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
 .rv-diff span { padding: 0 12px; }
 .review .seg button:disabled { opacity: .45; cursor: default; }
@@ -65,7 +66,7 @@
 
 /* What is under review stands out; the rest steps back. */
 .rv-dia [data-piece] { cursor: pointer; }
-.rv-dia .rv-added { --rv: var(--ok); } .rv-dia .rv-removed { --rv: var(--err); } .rv-dia .rv-changed { --rv: var(--warn); }
+.rv-dia .rv-added { --rv: var(--ok); } .rv-dia .rv-removed { --rv: var(--err); } .rv-dia .rv-changed, .rv-dia .rv-moved { --rv: var(--warn); }
 .rv-dia .jn[class*=' rv-'], .rv-dia .ent[class*=' rv-'] { box-shadow: 0 0 0 3px var(--canvas), 0 0 0 6px var(--rv), 0 0 22px 6px color-mix(in srgb, var(--rv) 45%, transparent); overflow: visible; }
 .rv-dia .frow[class*=' rv-'], .rv-dia .ent .frow[class*=' rv-']:nth-child(even) { background: color-mix(in srgb, var(--rv) 24%, var(--node)); box-shadow: inset 4px 0 0 var(--rv); }
 .rv-dia path.ln[class*=' rv-'], .rv-dia .rel[class*=' rv-'] .ln, .rv-dia .rel[class*=' rv-'] .ring { stroke: var(--rv); stroke-width: 3; }

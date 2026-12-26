@@ -267,6 +267,14 @@
                 "both",
                 "none"
               ]
+            },
+            "fromHandle": {
+              "type": "string",
+              "description": "Side of the \"from\" shape where the line is attached: t (top), r (right), b (bottom) or l (left). Leave it out and the app picks the best side."
+            },
+            "toHandle": {
+              "type": "string",
+              "description": "Side of the \"to\" shape where the line is attached: t (top), r (right), b (bottom) or l (left). Leave it out and the app picks the best side."
             }
           }
         }
