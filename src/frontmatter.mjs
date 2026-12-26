@@ -5,6 +5,8 @@
  * of re-serialising the whole YAML block, which would reorder keys and drop
  * comments, `setFrontmatterKeys` replaces or appends only the lines for the
  * keys it changes. Everything else in the file stays byte-for-byte the same.
+ * The service does the same in desktop/core/src/frontmatter.rs, and
+ * tests/workspace.test.mjs checks that both give the same result.
  */
 
 // A byte-order mark may come first (Notepad and PowerShell on Windows add one).

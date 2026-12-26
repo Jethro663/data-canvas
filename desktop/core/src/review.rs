@@ -11,8 +11,9 @@
 //! last answer, for the agent). What the person keeps becomes one entry on the
 //! timeline (`timeline.rs`). Files the agent has not touched follow the real
 //! ones. A file both sides changed is merged by the app
-//! (`src/review/pieces.mjs`), so the merge rules exist once. Same format and
-//! answers as `server/review.mjs`; change the two together.
+//! (`src/review/pieces.mjs`), so the merge rules exist once.
+//!
+//! What it cannot do: stop a program that edits the real files directly.
 
 use crate::timeline::add_entry;
 use crate::util::*;

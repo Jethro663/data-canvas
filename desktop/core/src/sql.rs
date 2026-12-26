@@ -1,5 +1,6 @@
 //! MySQL DDL export for ERD files, for `jdc item sql`. The rules and the
-//! reasons for them are in `server/erd-sql.mjs`, which the ERD editor uses.
+//! reasons for them are in `src/editors/erdSql.mjs`, which the ERD editor uses.
+//! `tests/erd-indexes.test.mjs` checks that both write the same.
 
 use crate::util::{cut, is_true, list, some_text, text};
 use regex::{Captures, Regex};

@@ -9,7 +9,7 @@
  * On an empty canvas the differences are "there is no ERD yet" and so on, and
  * their draft is a whole ERD, API list and board. Later they are single tables,
  * columns, routes and parts. Nothing here writes a file: the person reviews the
- * draft like an agent's (server/review.mjs, `propose`).
+ * draft like an agent's (desktop/core/src/review.rs, `propose`).
  *
  * How it stays honest, which matters more than finding everything:
  *   - What only the canvas has is never ticked by itself. It may be planned,
@@ -24,7 +24,7 @@
  * It runs in the page, so both services share it (as with the MySQL import).
  */
 import { layoutErd } from "../editors/erdLayout.mjs";
-import { setFrontmatterKeys, splitFrontmatter } from "../../server/frontmatter.mjs";
+import { setFrontmatterKeys, splitFrontmatter } from "../frontmatter.mjs";
 import { withoutComments } from "./text.mjs";
 import { loose, readTables } from "./tables.mjs";
 import { plainPath, readRoutes, routeKey } from "./routes.mjs";

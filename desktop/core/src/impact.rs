@@ -1,6 +1,17 @@
 //! Impact check: "if I change this, what do I read again, what may break, and
-//! which tests do I run?" What it follows, and what it cannot see, is
-//! explained in `server/impact.mjs`.
+//! which tests do I run?" Works for a canvas item or for a code file.
+//!
+//! It follows what is written down: typed links, mentions, pinned code, and the
+//! import lines of code files (see `code.rs`). Each result says why it is listed.
+//! It cannot see code that is loaded another way, so an empty list is no proof.
+//! Archived items are left out.
+//!
+//!   reRead     what the item rests on: its pinned code, and the items it
+//!              requires, implements, was decided by, and so on
+//!   mayBreak   what rests on it: items that link to it, directly or through
+//!              others, items that share its code, and code that imports it
+//!   tests      test files that are pinned, import the code, or are named after
+//!              it; and test plans linked to it
 
 use crate::code::{ImportFinder, is_test};
 use crate::pins::{pin_files, pins_of, stale_ids};

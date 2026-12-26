@@ -1,7 +1,7 @@
 /**
  * Project export: collects the open workspace through the API and returns it
  * as one HTML file (built by page.mjs). It runs in the UI, not in the service,
- * so the desktop app and the Node version share one implementation.
+ * so the service needs no code for it.
  *
  * What goes in: every document, board and ERD, the images documents show, the
  * links between items, the graph and the traceability report.
@@ -15,7 +15,7 @@
 import { api, fileUrl, type Entry, type ItemDetail } from '../api'
 import { layoutGraph } from '../graphLayout'
 import { renderMarkdown } from '../markdown'
-import { erdToMysql } from '../../server/erd-sql.mjs'
+import { erdToMysql } from '../editors/erdSql.mjs'
 import { esc } from './diagrams.mjs'
 import { addressesFor, buildPage, type ExportItem } from './page.mjs'
 

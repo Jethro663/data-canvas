@@ -1,11 +1,21 @@
 //! Timeline: what changed in the workspace, when and why, in words.
 //!
-//! One Markdown file per entry, `timeline/YYYY-MM-DD-HHMMSS-<title>.md` (UTC).
-//! The app writes one when the person keeps an agent's changes (source
-//! "review"), when the person asks for a note ("note"), or when an agent adds
-//! one while review is off ("agent"). Entries are a record: the app adds notes
-//! to the end and refuses every other change. Same files and answers as
-//! `server/timeline.mjs`, which describes the format; change the two together.
+//! One Markdown file per entry, `timeline/YYYY-MM-DD-HHMMSS-<title>.md` (UTC), so
+//! two entries never fight over one file, the folder sorts itself, and it reads
+//! well in Git or any editor. There are three sources:
+//!   review  the app writes it when the person keeps an agent's changes. The app
+//!           fills in what changed; the agent gave the why (`jdc review submit`).
+//!   note    the person asked for it, with "New note" in the Timeline tab.
+//!   agent   an agent wrote it with `jdc timeline add` while review was off.
+//!
+//! Frontmatter: id, title, type: timeline, at, source, by (the agent), items (ids
+//! of the documents, boards and ERDs it is about). The body starts with the
+//! title and a line with the time, then sections; see `compose`. An entry is not
+//! a "doc": it can be searched, but it is not in the graph, the item list, the
+//! traceability report or the export.
+//!
+//! Entries are a record: the app adds notes to the end, and refuses every other
+//! change (`refuse_entry`, used by the write path in `workspace.rs`).
 
 use crate::frontmatter::{self, yaml_scalar};
 use crate::util::*;

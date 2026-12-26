@@ -31,12 +31,12 @@ export interface Entry {
 
 export interface LinkRow { id?: string; from: string; to: string; type: string; note?: string; explicit?: boolean; implicit?: boolean; toTitle?: string | null; fromTitle?: string | null }
 
-/** Workspace graph from GET /api/graph (see Workspace.graph in server/workspace.mjs). */
+/** Workspace graph from GET /api/graph (see `Workspace::graph` in desktop/core/src/workspace.rs). */
 export interface GraphNode { key: string; id: string | null; path: string | null; type: 'doc' | 'board' | 'erd' | 'missing'; title: string; kind: string | null; status: string | null; tags: string[]; problemCount: number; degree: number; missing?: boolean; distance?: number }
 export interface GraphEdge { key: string; from: string; to: string; type: string; explicit?: boolean; implicit?: boolean; linkId?: string | null; note?: string; count?: number; via?: string[] }
 export interface Graph { nodes: GraphNode[]; edges: GraphEdge[]; focus?: string; depth?: number }
 
-/** Traceability report from GET /api/traceability (rules in server/traceability.mjs). */
+/** Traceability report from GET /api/traceability (rules in desktop/core/src/trace.rs). */
 export interface TraceItem { id: string; title: string; path: string | null; type: GraphNode['type']; kind: string | null; status: string | null; missing?: boolean }
 export interface TraceRequirement extends TraceItem {
   tags: string[]; criteria: { done: number; total: number }; implemented: boolean; tested: boolean
@@ -50,7 +50,7 @@ export interface TraceReport {
   gaps: { code: 'not_implemented' | 'not_tested' | 'criteria_open' | 'unlinked' | 'broken_link'; item: TraceItem; message: string }[]
 }
 
-/** One file of an agent's proposal (Review.changes in server/review.mjs). The three texts come only with `full`. */
+/** One file of an agent's proposal (`changes` in desktop/core/src/review.rs). The three texts come only with `full`. */
 export interface ReviewChange {
   path: string; from: string | null; change: 'added' | 'modified' | 'deleted' | 'moved'; type: ItemType; id: string | null; title: string
   draftRev: string | null; liveRev: string | null
@@ -61,19 +61,19 @@ export interface ReviewInfo {
   proposal: { id: string; by?: 'scan'; status: 'working' | 'ready' | 'sent_back'; title: string | null; message: string | null; why?: string; decisions?: string; risks?: string; agent?: string; startedAt: string; updatedAt: string; changes: ReviewChange[] } | null
   decision: { action: 'finished' | 'sent_back'; at: string; title: string | null; note: string | null; kept: string[]; rejected: { label: string; path: string; note?: string }[] } | null
 }
-/** What GET /api/timeline returns (server/timeline.mjs). `items` are ids; some may be deleted by now. */
+/** What GET /api/timeline returns (desktop/core/src/timeline.rs). `items` are ids; some may be deleted by now. */
 export interface TimelineEntry { id: string; path: string; title: string; at: string; source: 'review' | 'note' | 'agent'; by: string | null; items: string[]; body: string }
 type ReviewSummary = { note?: string; kept: string[]; rejected: { label: string; path: string; note?: string }[] }
 
-/** Code pinned to an item (states are explained in server/pins.mjs). */
+/** Code pinned to an item (states are explained in desktop/core/src/pins.rs). */
 export interface Pins {
   item: string; title: string | null; path: string | null; type: ItemType | null; stale: boolean
   files: { path: string; state: 'ok' | 'changed' | 'moved' | 'missing'; now?: string; checked: string | null; by: string | null }[]
 }
-/** What a change touches (server/impact.mjs). */
+/** What a change touches (desktop/core/src/impact.rs). */
 export interface ImpactRow { path: string; title?: string; why: string }
 export interface Impact { reRead: { items: ImpactRow[]; code: ImpactRow[] }; mayBreak: { items: ImpactRow[]; code: ImpactRow[] }; tests: { files: ImpactRow[]; plans: ImpactRow[] }; more: number }
-/** One Markdown file for an agent (server/pack.mjs). */
+/** One Markdown file for an agent (desktop/core/src/pack.rs). */
 export interface Pack {
   mode: 'build' | 'fix' | 'review'; budget: number; tokens: number; secretsRemoved: number; text: string
   included: { section: string; path: string; title: string | null; why: string | null; how: 'full' | 'cut' | 'outline'; tokens: number }[]

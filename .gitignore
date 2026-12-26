@@ -34,3 +34,6 @@ examples/**/AGENTS.md
 desktop/target
 desktop/app/bin
 desktop/app/gen
+
+# The service and the jdc command, put here by desktop/service.mjs
+/bin/

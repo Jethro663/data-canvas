@@ -1,6 +1,6 @@
 /**
  * Short ways to write the diagrams of a lesson. They return the app's own file
- * formats (server/schemas.mjs), so what the Library shows is what "Use this"
+ * formats (desktop/core/src/schemas.json), so what the Library shows is what "Use this"
  * writes into a project.
  *
  * Diagrams are at most 460 wide and run from top to bottom: that is the widest

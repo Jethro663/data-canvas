@@ -1,8 +1,9 @@
 /**
  * MySQL DDL export for ERD files (*.erd.json).
  *
- * Shared by the ERD editor ("Export… > SQL DDL"), the CLI (`jdc item sql`) and
- * the tests, so every route produces the same SQL. The output is a starting
+ * Used by the ERD editor ("Export… > SQL DDL") and the HTML export. `jdc item sql`
+ * has the same rules in desktop/core/src/sql.rs, and tests/erd-indexes.test.mjs
+ * checks that both write the same SQL. The output is a starting
  * point for a schema, not a migration: review it before running it.
  *
  * What it writes for each entity, in this order:

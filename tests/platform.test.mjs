@@ -4,8 +4,7 @@
 // backslashes, reserved names, byte-order marks, folders deleted while open).
 //
 // The service and CLI are copied to a temporary folder with a space in its
-// name first. That checks quoting, and it keeps your own .jdc-local settings
-// (recent workspaces) untouched. No build and no node_modules are needed.
+// name first. That checks quoting. No build of the UI and no node_modules are needed.
 // Run with: npm test
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -14,18 +13,13 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { Workspace } from "../server/workspace.mjs";
-import { parseFrontmatter, setFrontmatterKeys, splitFrontmatter } from "../server/frontmatter.mjs";
-import { cliCommandFor, slugify } from "../server/util.mjs";
+import { programs } from "../desktop/service.mjs";
+import { parseFrontmatter, setFrontmatterKeys, splitFrontmatter } from "../src/frontmatter.mjs";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WIN = process.platform === "win32";
+const EXE = WIN ? ".exe" : "";
 const RM = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 };
-
-// JDC_TEST_RUST=<folder with jdc and jdc-server> runs the same tests on the
-// desktop app's Rust service and command instead of the Node ones.
-const RUST = process.env.JDC_TEST_RUST && path.resolve(process.env.JDC_TEST_RUST);
-const program = (name, app) => (RUST ? [path.join(RUST, `${name === "main" ? "jdc-server" : "jdc"}${WIN ? ".exe" : ""}`)] : [process.execPath, path.join(app, name === "main" ? "server/main.mjs" : "bin/jdc.mjs")]);
 
 let base, wsDir, child, status, env;
 let log = "";
@@ -43,8 +37,7 @@ async function until(check, what, ms = 15000) {
 
 /** Run the CLI without a shell and return { code, json }. */
 function jdc(...args) {
-  const [command, ...first] = program("jdc", path.join(base, "My Apps"));
-  const r = spawnSync(command, [...first, ...args], { env, encoding: "utf8" });
+  const r = spawnSync(path.join(base, "My Apps", "bin", `jdc${EXE}`), args, { env, encoding: "utf8" });
   let json;
   try { json = JSON.parse(r.stdout); } catch { assert.fail(`Not JSON (exit ${r.status}): ${r.stdout}\n${r.stderr}`); }
   return { code: r.status, json, stderr: r.stderr };
@@ -53,15 +46,15 @@ function jdc(...args) {
 before(async () => {
   base = await fs.mkdtemp(path.join(os.tmpdir(), "jdc platform "));
   const app = path.join(base, "My Apps");
-  for (const name of ["server", "bin", "jdc", "jdc.cmd", "package.json"]) await fs.cp(path.join(REPO, name), path.join(app, name), { recursive: true });
+  for (const file of Object.values(await programs())) await fs.cp(file, path.join(app, "bin", path.basename(file)));
+  for (const name of ["jdc", "jdc.cmd"]) await fs.cp(path.join(REPO, name), path.join(app, name));
   wsDir = path.join(base, "Design Café");
   await fs.mkdir(wsDir);
   // These tests check the files right after `jdc`, so agent review must not hold the changes.
   await fs.mkdir(path.join(base, "state"));
   await fs.writeFile(path.join(base, "state", "state.json"), '{ "agentReview": false }');
   env = { ...process.env, JDC_RUNTIME_DIR: path.join(base, "runtime"), JDC_STATE_DIR: path.join(base, "state") };
-  const [command, ...first] = program("main", app);
-  child = spawn(command, [...first, wsDir, "--init", ...(RUST ? ["--state-dir", path.join(base, "state")] : ["--no-open"]), "--port", "4960"], { env });
+  child = spawn(path.join(app, "bin", `jdc-server${EXE}`), [wsDir, "--init", "--no-open", "--port", "4960"], { env });
   child.stdout.on("data", (d) => { log += d; });
   child.stderr.on("data", (d) => { log += d; });
   await until(() => log.includes("Press Ctrl+C"), "the service to start");
@@ -89,12 +82,9 @@ const shells = WIN
   : [{ name: "sh", run: (c) => spawnSync("sh", ["-c", c], { env, encoding: "utf8" }) }];
 for (const shell of shells) {
   test(`the jdc command runs in ${shell.name}`, (t) => {
-    // A quoted path is only text to PowerShell unless "&" comes first, and Git
-    // Bash cannot start a .cmd file with a space in its path, so it uses the sh
-    // script next to it. The AGENTS.md written on Windows says both.
-    let cli = status.cli;
-    if (shell.powershell) cli = `& ${cli}`;
-    if (shell.name === "Git Bash") cli = cli.replace('.cmd"', '"');
+    // A quoted path is only text to PowerShell unless "&" comes first. The
+    // AGENTS.md written on Windows says so.
+    const cli = shell.powershell ? `& ${status.cli}` : status.cli;
     const r = shell.run(`${cli} item create --type doc --title "Made in ${shell.name}"`);
     if (r.error?.code === "ENOENT") return t.skip(`${shell.name} is not installed`);
     assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
@@ -102,14 +92,13 @@ for (const shell of shells) {
   });
 }
 
-if (WIN) {
-  test("an install path without spaces needs no quotes, so it runs the same in every shell", () => {
-    const cli = cliCommandFor(REPO);
-    if (cli.startsWith('"')) return;
-    for (const shell of shells) {
-      const r = shell.run(`${cli} search "two words"`);
-      if (r.error?.code !== "ENOENT") assert.ok(Array.isArray(JSON.parse(r.stdout)), `${shell.name}: ${r.stdout}${r.stderr}`);
-    }
+for (const shell of shells) {
+  test(`the older path of the command, which existing AGENTS.md files name, runs in ${shell.name}`, (t) => {
+    // Git Bash cannot start a .cmd file with a space in its path, so it uses the sh script next to it.
+    const file = path.join(base, "My Apps", "jdc").replaceAll("\\", "/");
+    const r = shell.run(`${shell.powershell ? "& " : ""}"${file}${WIN && shell.name !== "Git Bash" ? ".cmd" : ""}" search "two words"`);
+    if (r.error?.code === "ENOENT") return t.skip(`${shell.name} is not installed`);
+    assert.ok(Array.isArray(JSON.parse(r.stdout)), `${r.stdout}${r.stderr}`);
   });
 }
 
@@ -121,8 +110,7 @@ test("CLI errors are JSON with exit code 1, and nothing crashes on the way out",
 });
 
 test("CLI reports a closed app with exit code 2", () => {
-  const [command, ...first] = program("jdc", path.join(base, "My Apps"));
-  const r = spawnSync(command, [...first, "status"], { env: { ...env, JDC_RUNTIME_DIR: path.join(base, "nowhere") }, encoding: "utf8" });
+  const r = spawnSync(path.join(base, "My Apps", "bin", `jdc${EXE}`), ["status"], { env: { ...env, JDC_RUNTIME_DIR: path.join(base, "nowhere") }, encoding: "utf8" });
   assert.equal(JSON.parse(r.stdout).error.code, "APP_UNAVAILABLE");
   assert.equal(r.status, 2);
 });
@@ -193,7 +181,7 @@ test("a folder that is deleted and made again is still watched", async () => {
 
 test("fast saves succeed while another program keeps reading the file", async () => {
   let doc = jdc("item", "create", "--type", "doc", "--title", "Busy").json;
-  const ws = await new Workspace(wsDir).open();
+  const { url, agentToken } = JSON.parse(await fs.readFile(path.join(base, "runtime", "runtime.json"), "utf8"));
   let stop = false;
   const file = path.join(wsDir, doc.path);
   // Two readers that open and close the file all the time, like a virus scanner
@@ -206,8 +194,13 @@ test("fast saves succeed while another program keeps reading the file", async ()
     }
   });
   try {
-    for (let i = 0; i < 150; i++) doc = await ws.updateItem(doc.id, { ifRevision: doc.rev, content: `# Busy\n\n${i}\n` }, "ui").then((x) => ({ ...x, id: doc.path }));
-  } finally { stop = true; await Promise.all(readers); ws.close(); }
+    for (let i = 0; i < 150; i++) {
+      const res = await fetch(`${url}/api/items/${doc.id}`, { method: "PUT", headers: { "X-JDC-Token": agentToken }, body: JSON.stringify({ ifRevision: doc.rev, content: `# Busy\n\n${i}\n` }) });
+      const saved = await res.json();
+      assert.equal(res.status, 200, JSON.stringify(saved));
+      doc = saved;
+    }
+  } finally { stop = true; await Promise.all(readers); }
   assert.match(await fs.readFile(file, "utf8"), /149/);
   assert.deepEqual((await fs.readdir(path.dirname(file))).filter((n) => n.includes("jdc-tmp")), []);
 });
@@ -247,8 +240,8 @@ test("names Windows cannot store are refused on Windows", { skip: !WIN && "only 
 });
 
 test("titles never turn into file names reserved on Windows", () => {
-  for (const t of ["Con", "AUX", "nul", "COM1", "lpt9"]) assert.doesNotMatch(slugify(t), /^(con|prn|aux|nul|com\d|lpt\d)$/i);
-  assert.equal(slugify("Console"), "console");
+  for (const t of ["Con", "AUX", "nul", "COM1", "lpt9"]) assert.doesNotMatch(path.basename(jdc("item", "create", "--type", "doc", "--title", t).json.path, ".md"), /^(con|prn|aux|nul|com\d|lpt\d)$/i);
+  assert.equal(jdc("item", "create", "--type", "doc", "--title", "Console").json.path, "docs/console.md");
 });
 
 test("files with a byte-order mark or Windows line endings keep them", async () => {

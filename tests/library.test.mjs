@@ -1,13 +1,13 @@
 // The Library's content (src/library/lessons) and what "Use this" copies into a project.
 import assert from "node:assert/strict";
-import { promises as fs } from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { test } from "node:test";
-import { checkSemantics, SCHEMAS, validate } from "../server/schemas.mjs";
-import { Workspace } from "../server/workspace.mjs";
+import { after, before, test } from "node:test";
 import { diagramItems, guideMarkdown } from "../src/library/copy.mjs";
 import { LESSONS } from "../src/library/lessons/index.mjs";
+import { openWorkspace } from "./service.mjs";
+
+let ws;
+before(async () => { ws = await openWorkspace(); });
+after(() => ws.done());
 
 /** Widest drawing that is still readable on a phone (see lessons/shared.mjs). Tables may be a little wider. */
 const MAX_WIDTH = 470, MAX_ERD_WIDTH = 540;
@@ -20,11 +20,10 @@ const absolute = (nodes) => {
 test("lesson ids are unique", () => assert.equal(new Set(LESSONS.map((l) => l.id)).size, LESSONS.length));
 
 for (const l of LESSONS) {
-  test(`${l.id}: the diagrams are valid, narrow and tidy`, () => {
+  test(`${l.id}: the diagrams are valid, narrow and tidy`, async () => {
     for (const d of [l.board, l.flow]) {
       const file = { formatVersion: 1, id: "x", type: "board", title: "x", ...d };
-      assert.deepEqual(validate(SCHEMAS.board, file), []);
-      assert.deepEqual(checkSemantics("board", file), []);
+      assert.deepEqual(await ws.check("board", file), { errors: [], problems: [] });
       const boxes = absolute(d.nodes);
       const width = Math.max(...boxes.map((b) => b.x + b.width)) - Math.min(...boxes.map((b) => b.x));
       assert(width <= MAX_WIDTH, `${width} wide`);
@@ -40,8 +39,7 @@ for (const l of LESSONS) {
     }
     if (l.erd) {
       const file = { formatVersion: 1, id: "x", type: "erd", ...l.erd };
-      assert.deepEqual(validate(SCHEMAS.erd, file), []);
-      assert.deepEqual(checkSemantics("erd", file), []);
+      assert.deepEqual(await ws.check("erd", file), { errors: [], problems: [] });
       assert(Math.max(...l.erd.entities.map((e) => e.x + 210)) <= MAX_ERD_WIDTH);
     }
   });
@@ -61,12 +59,7 @@ for (const l of LESSONS) {
   });
 }
 
-test("a copy becomes ordinary files without problems, twice under the same name", async (t) => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "jdc-library-"));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
-  const ws = new Workspace(root);
-  t.after(() => ws.close?.());
-  await ws.init("t");
+test("a copy becomes ordinary files without problems, twice under the same name", async () => {
   for (const l of [...LESSONS, LESSONS[0]]) {
     const ids = {};
     for (const { role, ...item } of diagramItems(l, l.title)) ids[role] = (await ws.createItem(item, "ui")).id;
@@ -74,5 +67,5 @@ test("a copy becomes ordinary files without problems, twice under the same name"
     for (const id of Object.values(ids)) { assert(guide.content.includes(`[[${id}]]`)); await ws.addLink({ from: id, type: "documents", to: guide.id }, "ui"); }
     assert(!guide.content.includes("undefined"));
   }
-  assert.deepEqual(ws.problems(), []);
+  assert.deepEqual(await ws.problems(), []);
 });

@@ -2,7 +2,7 @@ import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
 // `npm run dev` serves the UI with hot reload on :5173 and forwards /api to
-// the J-D-C service (start it separately: node server/main.mjs --no-open).
+// the J-D-C service (start it separately: npm start -- --no-open).
 // The proxy drops the Origin header so the service's same-origin check passes.
 export default defineConfig({
   plugins: [react()],

@@ -1,6 +1,18 @@
 //! Pinned code: which code files belong to a canvas item, and whether they
-//! changed since someone last checked the item. The file format and the four
-//! states are explained in `server/pins.mjs`.
+//! changed since someone last checked that the item still fits them.
+//!
+//! Each item with pins has one small file, pins/<item id>.json, so two people or
+//! agents working on different items never edit the same file:
+//!   { "formatVersion": 1, "item": "doc-login", "files": [
+//!     { "id": "pin-…", "path": "src/login.ts", "fingerprint": "…", "checked": "<time>", "by": "ui" } ] }
+//! `fingerprint` is the content at the last check (see `fingerprint` in `code.rs`).
+//!
+//! The state of a pin is worked out each time and never stored, so nobody can
+//! forget to update it:
+//!   ok       the file is as it was at the last check
+//!   changed  its content differs: the item is stale until someone checks it
+//!   moved    the path is gone, but one file with the same content exists: `now`
+//!   missing  the path is gone: the item is stale
 
 use crate::code::{fingerprint, is_secret_file};
 use crate::schemas::FORMAT_VERSION;

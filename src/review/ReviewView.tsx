@@ -19,7 +19,7 @@ import { TIMELINE_PATH } from '../graphNav'
 import { Icon, fileIcon } from '../icons'
 import { renderMarkdown } from '../markdown'
 import { boardDiagram, erdDiagram } from '../export/diagrams.mjs'
-import { splitFrontmatter } from '../../server/frontmatter.mjs'
+import { splitFrontmatter } from '../frontmatter.mjs'
 import { buildReview, decide, defaults, outcome, overlay, type Piece, type ReviewFile } from './pieces.mjs'
 import './review.css'
 

@@ -1,7 +1,7 @@
 /**
  * Timeline tab: what changed in the workspace, when and why, newest first.
  *
- * Entries are Markdown files that the service writes (server/timeline.mjs says
+ * Entries are Markdown files that the service writes (desktop/core/src/timeline.rs says
  * when and in what format). This tab shows their sections in the order that
  * matters to a reader: the reason first, decisions and risks side by side, and
  * the list of changes folded away. With `only`, it shows the one entry a person

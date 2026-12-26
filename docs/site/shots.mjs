@@ -16,6 +16,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { programs } from "../../desktop/service.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "..", "..");
@@ -31,9 +32,10 @@ await fs.mkdir(OUT, { recursive: true });
 
 // Its own state and runtime folders, so a copy of the app you have open is left alone.
 const env = { ...process.env, JDC_RUNTIME_DIR: path.join(base, "runtime"), JDC_STATE_DIR: path.join(base, "state") };
-const app = spawn(process.execPath, [path.join(REPO, "server", "main.mjs"), ws, "--no-open", "--port", String(PORT)], { env, stdio: "ignore" });
+const ready = await programs();
+const app = spawn(ready.service, [ws, "--no-open", "--port", String(PORT), "--dist", path.join(REPO, "dist")], { env, stdio: "ignore" });
 const jdc = (...args) => {
-  const r = spawnSync(process.execPath, [path.join(REPO, "bin", "jdc.mjs"), ...args], { env, encoding: "utf8" });
+  const r = spawnSync(ready.jdc, args, { env, encoding: "utf8" });
   if (r.status !== 0) throw new Error(`jdc ${args[0]} ${args[1]}: ${r.stdout || r.stderr}`);
   return JSON.parse(r.stdout);
 };

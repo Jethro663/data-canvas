@@ -1,4 +1,4 @@
-// Type declarations so the browser UI can share the MySQL DDL export with the CLI and tests.
+// Type declarations so the browser UI can use the MySQL DDL export.
 type SqlField = { id: string; name: string; type?: string; nullable?: boolean; pk?: boolean; unique?: boolean; default?: string; references?: { entity: string; field?: string } }
 type SqlIndex = { id: string; name?: string; fields: string[]; unique?: boolean; type?: 'index' | 'fulltext' }
 type SqlEntity = { id: string; name: string; fields: SqlField[]; indexes?: SqlIndex[] }

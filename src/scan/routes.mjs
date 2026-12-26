@@ -2,7 +2,7 @@
  * Finds the API routes that code answers.
  *
  * The services already find the plain ones, such as app.get("/users")
- * (server/code-rules.json, used by packs too). This file adds what one line
+ * (desktop/core/src/code-rules.json, used by packs too). This file adds what one line
  * cannot show:
  *   - the address in front: app.use("/api", users), APIRouter(prefix=…),
  *     @Controller("users"), [Route("api/[controller]")], Laravel's api.php

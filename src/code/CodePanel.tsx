@@ -2,7 +2,7 @@
  * The side of an item that is code. The panel shows the files pinned to the
  * open item, whether they changed since the item was last checked, and what a
  * change here would touch. For an open code file it shows the items that
- * describe it. The rules are in server/pins.mjs and server/impact.mjs.
+ * describe it. The rules are in desktop/core/src/pins.rs and desktop/core/src/impact.rs.
  *
  * StaleBanner is the message above an item whose pinned code changed.
  */

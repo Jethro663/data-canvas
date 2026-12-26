@@ -363,7 +363,6 @@ pub fn safe_resolve(root: &Path, rel: &str) -> Result<PathBuf> {
 // --------------------------------------------------------------- this machine
 
 /// Folder of the runtime file, which tells `jdc` where the running app is.
-/// The Node service and CLI use the same place, so either CLI finds either app.
 pub fn runtime_dir() -> PathBuf {
     env::var_os("JDC_RUNTIME_DIR").filter(|v| !v.is_empty()).map_or_else(|| env::temp_dir().join(format!("jdc-{}", whoami::username())), PathBuf::from)
 }

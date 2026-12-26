@@ -3,7 +3,7 @@
  * what tests it, its acceptance criteria and its decisions, then a list of
  * gaps. Opens from the activity bar or the command palette (TRACE_PATH).
  *
- * The service builds the report (rules in server/traceability.mjs), so this
+ * The service builds the report (rules in desktop/core/src/trace.rs), so this
  * tab, `jdc trace` and the exported files always agree. Read-only: coverage
  * changes by adding typed links in the Links panel. The report reloads when
  * any file changes.

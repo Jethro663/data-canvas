@@ -2,7 +2,7 @@
  * Splits an agent's proposal into pieces the person can keep or reject one by
  * one, and builds the files that result. Pure: text in, text out, so tests run it.
  *
- * Every changed file comes with three versions (server/review.mjs):
+ * Every changed file comes with three versions (desktop/core/src/review.rs):
  *   base   what the agent started from
  *   draft  what the agent made of it
  *   live   what the real file holds now; the person may have edited it too

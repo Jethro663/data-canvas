@@ -14,7 +14,7 @@
  *   HTTP      a page mentions an address that another part answers: a dashed
  *             line, because it is only matching text
  */
-import rules from "../../server/code-rules.json" with { type: "json" };
+import rules from "../../desktop/core/src/code-rules.json" with { type: "json" };
 import { baseOf, dirOf, extOf } from "./text.mjs";
 import { plainPath } from "./routes.mjs";
 

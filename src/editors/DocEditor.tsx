@@ -20,7 +20,7 @@ import { Code, type CodeHandle } from './Code'
 import { Rich, roundTrip, normalizeMd } from './Rich'
 import { CannotEdit, ConflictBanner, DeletedBanner } from './Conflict'
 import { renderMarkdown, type Heading } from '../markdown'
-import { splitFrontmatter, parseFrontmatter, setFrontmatterKeys } from '../../server/frontmatter.mjs'
+import { splitFrontmatter, parseFrontmatter, setFrontmatterKeys } from '../frontmatter.mjs'
 import { Icon } from '../icons'
 
 /** What Write mode would turn this Markdown into, or null when it says the same. */

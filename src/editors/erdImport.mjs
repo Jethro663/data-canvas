@@ -4,7 +4,7 @@
  *
  * It runs in the page, so the browser version and the desktop app share it and
  * neither service needs to know SQL. Nothing is executed and no database is
- * contacted. The opposite direction is server/erd-sql.mjs.
+ * contacted. The opposite direction is src/editors/erdSql.mjs.
  *
  * What it understands, in MySQL and MariaDB spelling:
  *   - whole dumps (mysqldump, phpMyAdmin) and pasted SHOW CREATE TABLE output,
