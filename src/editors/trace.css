@@ -1,0 +1,72 @@
+/*
+ * Traceability tab (TraceView.tsx). The page, rail and cards are the Timeline's
+ * (timeline/timeline.css); this file adds the meters and the track of stops.
+ * --state is the colour of a stop or a card. It never stands alone: a gap is
+ * also dashed and empty, and says so in words.
+ */
+.trace { --gap: 22px; }
+.tr-done { --state: var(--ok); }
+.tr-part { --state: var(--warn); }
+.tr-hole { --state: var(--err); }
+.tr-none { --state: var(--input-border); }
+.trace .tl-head select { width: 110px; }
+.trace .tl-card > .tl-dot { background: var(--state); color: var(--bg); }
+.trace p { margin: 0; }
+
+.tr-meters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; max-width: 860px; padding: 4px 0 8px; }
+.tr-meter { background: var(--soft); border-radius: 8px; padding: 10px 14px 12px; display: grid; align-content: start; }
+.tr-meter b { font-size: 22px; line-height: 1.2; color: var(--text-strong); }
+.tr-meter b small { font-size: 13px; font-weight: 400; color: var(--muted); }
+.tr-meter.gaps b { color: var(--err); }
+.tr-bar { display: block; height: 6px; border-radius: 3px; margin-top: 8px; background: color-mix(in srgb, var(--muted) 30%, transparent); overflow: hidden; }
+.tr-bar i { display: block; height: 100%; border-radius: 3px; background: var(--ok); transition: width var(--ease); }
+
+.tr-req { display: flex; gap: 8px; align-items: flex-start; }
+.tr-req h4 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.tr-req h4 button { background: none; border: 0; padding: 0; font-weight: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.tr-req h4 button:hover { color: var(--link); text-decoration: underline; }
+.tr-req .chip { background: var(--bg); }
+.tr-req p { color: var(--state); font-weight: 600; margin-top: 3px; }
+
+/* The track. A line runs from each ring to the next one; it is dashed where it leaves a gap. */
+.trace .tr-track { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.tr-track li { position: relative; padding-right: 14px; display: grid; align-content: start; gap: 8px; }
+.tr-track li:not(:last-child)::before { content: ''; position: absolute; left: calc(var(--gap) + 4px); right: 4px; top: calc(var(--gap) / 2 - 1px); border-top: 2px solid var(--state); }
+.tr-track .tr-hole::before { border-top-style: dashed !important; }
+.tr-ring { width: var(--gap); height: var(--gap); border-radius: 50%; border: 2px solid var(--state); display: grid; place-items: center; }
+.tr-done > .tr-ring { background: var(--state); color: var(--bg); }
+.tr-part:not(.tr-empty) > .tr-ring { background: linear-gradient(90deg, var(--state) 50%, transparent 50%); }
+.tr-hole > .tr-ring, .tr-none > .tr-ring { border-style: dashed; }
+.tr-track li > div { display: grid; gap: 6px; justify-items: start; min-width: 0; }
+.tr-track h5 { font-size: 13px; }
+.tr-track .tr-bar { width: 100%; margin-top: 0; }
+.tr-track .tr-part .tr-bar i { background: var(--state); }
+.tr-nothing, .tr-gone { border: 1.5px dashed var(--err); color: var(--err); border-radius: 4px; padding: 3.5px 11px; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+
+.tr-more { margin: 0; padding-top: 10px; border-top: 1px solid var(--border); display: grid; gap: 6px; }
+.tr-more > div { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 8px; align-items: center; }
+.tr-more dt { color: var(--muted); font-size: 12px; font-weight: 600; }
+.tr-more dd { margin: 0; }
+.trace .tl-items button { overflow-wrap: anywhere; }
+
+/* A loose end: the item, then a dashed line that ends in an empty ring. */
+.tr-dangling button { position: relative; margin-right: 44px; }
+.tr-dangling button::before { content: ''; position: absolute; left: 100%; width: 20px; top: calc(50% - 1px); border-top: 2px dashed var(--warn); }
+.tr-dangling button::after { content: ''; position: absolute; left: calc(100% + 20px); top: calc(50% - 7px); width: 14px; height: 14px; border: 2px dashed var(--warn); border-radius: 50%; }
+.tr-broken { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.tr-broken > button { display: inline-flex; align-items: center; gap: 6px; background: var(--bg); border: 0; border-radius: 4px; padding: 5px 13px 5px 10px; cursor: pointer; font-weight: 600; color: var(--text-strong); text-align: left; }
+.tr-broken > button > span { display: grid; }
+.tr-wire { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.tr-wire::before, .tr-wire::after { content: ''; width: 16px; border-top: 2px dashed var(--err); }
+.trace .tr-rules { max-width: 80ch; padding-top: 14px; }
+
+/* Narrow: the track turns and runs down the card. */
+@container (max-width: 560px) {
+  .trace .tl-head .input { width: 110px; }
+  .trace .tr-track { grid-template-columns: minmax(0, 1fr); }
+  .tr-track li { grid-template-columns: var(--gap) minmax(0, 1fr); gap: 12px; padding: 0 0 16px; }
+  .tr-track li:last-child { padding-bottom: 0; }
+  .tr-track li:not(:last-child)::before { left: calc(var(--gap) / 2 - 1px); right: auto; top: calc(var(--gap) + 3px); bottom: 3px; border-top: 0; border-left: 2px solid var(--state); }
+  .tr-track .tr-hole::before { border-left-style: dashed !important; }
+  .tr-more > div { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+}

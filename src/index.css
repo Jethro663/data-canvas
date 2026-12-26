@@ -571,23 +571,6 @@ button, .tree-row, .tab, .palette li, .input, .btn, .chip { transition: backgrou
 .glink .chip.implicit { box-shadow: none; outline: 1.5px dashed var(--input-border); outline-offset: -1.5px; }
 .gdot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
 
-/* ---------- traceability report (editors/TraceView.tsx) ---------- */
-.trace-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.trace-body { flex: 1; overflow: auto; padding: 8px 20px 40px; }
-.trace-body table { border-collapse: separate; border-spacing: 0; width: 100%; }
-.trace-body th, .trace-body td { border-bottom: 1px solid var(--border); padding: 9px 12px; text-align: left; vertical-align: top; min-width: 70px; }
-.trace-body thead th { background: var(--soft); border: 0; font-weight: 600; white-space: nowrap; }
-.trace-body thead th:first-child { border-radius: 6px 0 0 6px; } .trace-body thead th:last-child { border-radius: 0 6px 6px 0; }
-.trace-body tbody th { min-width: 180px; font-weight: 600; }
-.trace-req { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; }
-.trace-link { display: block; background: none; border: 0; padding: 0; color: var(--link); text-align: left; cursor: pointer; font-weight: inherit; }
-.trace-link:hover { text-decoration: underline; }
-.trace-body td > * + * { margin-top: 4px; }
-.trace-body h3 { font-weight: 600; font-size: 19px; margin: 26px 0 8px; color: var(--text-strong); }
-.trace-body ul { list-style: none; margin: 0; padding: 0; }
-.trace-body li { display: flex; gap: 8px; flex-wrap: wrap; padding: 4px 0; }
-.trace-body p { max-width: 80ch; }
-
 /* ---------- phones ----------
  * One thing at a time: the side panel covers the editor, the bars scroll
  * sideways, and a canvas has its inspector below it. The menu is left out,

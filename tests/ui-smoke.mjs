@@ -198,6 +198,20 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     const files = await fs.readdir(path.join(ws, "jdc", "timeline"));
     if (!files.some((f) => f.endsWith(`-noted-${name}.md`))) throw new Error(`No file for the note: ${files}`);
   });
+  await step(`[${name}] shows a gap in the traceability report until a link closes it`, async () => {
+    const id = `doc-gap-${name}`;
+    await fs.writeFile(path.join(ws, "jdc", "docs", `gap-${name}.md`), `---\nid: ${id}\ntitle: Gap ${name}\ntype: requirement\n---\n# Gap ${name}\n`);
+    await page.locator(".views").getByRole("button", { name: "Traceability report" }).click();
+    const card = page.getByRole("article", { name: `Gap ${name}` });
+    await card.getByText("Nothing implements or tests it.").waitFor();
+    await shot("traceability");
+    const file = path.join(ws, "jdc", "links.json");
+    const links = JSON.parse(await fs.readFile(file, "utf8"));
+    links.links.push({ id: `lnk-gap-${name}`, from: "doc-api01", type: "implements", to: id });
+    await fs.writeFile(file, JSON.stringify(links, null, 2) + "\n");
+    await card.getByText("Nothing tests it.").waitFor();
+    await card.getByRole("button", { name: "Sign-in API" }).waitFor();
+  });
   await step(`[${name}] walks through a Library example and copies it into the project`, async () => {
     await page.locator(".views").getByRole("button", { name: "Library", exact: true }).click();
     await page.getByRole("button", { name: /Background jobs/ }).click();
