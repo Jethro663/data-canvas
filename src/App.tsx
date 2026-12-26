@@ -30,6 +30,7 @@ import { TraceView } from './editors/TraceView'
 import { ReviewView } from './review/ReviewView'
 import { LibraryView } from './library/LibraryView'
 import { ScanView } from './scan/ScanView'
+import { ScanOffer } from './scan/ScanOffer'
 import { useScan } from './scan/useScan'
 import { TimelineView } from './timeline/TimelineView'
 import { GRAPH_PATH, LIBRARY_PATH, REVIEW_PATH, SCAN_PATH, TIMELINE_PATH, TRACE_PATH, WORKSPACE_VIEWS, noteThis } from './graphNav'
@@ -591,6 +592,7 @@ export default function App() {
                     return <div className="breadcrumbs">{parts.map((p, i) => <span key={i} style={{ display: 'contents' }}>{i > 0 && <span className="sep">›</span>}<span>{p}</span></span>)}{entries.get(t.path)?.id && !entries.get(t.path)!.id!.startsWith('path:') && <span className="mono" style={{ marginLeft: 'auto', opacity: .7 }}>{entries.get(t.path)!.id}</span>}{item?.id && t.view === 'item' && ['doc', 'board', 'erd'].includes(item.type) && <button className="btn secondary small note-this" title="Write a timeline entry about this" onClick={() => noteThis(openPath, item.id!)}>Note this</button>}</div>
                   })()}
                   <div className="editor-host">
+                    {gi === 0 && !proposal && g.active !== SCAN_PATH && <ScanOffer />}
                     {!g.tabs.length && <Welcome recent={status.recent} cli={status.cli} hasWorkspace onImport={() => setImporting(true)} onScan={openScan} onNew={(t) => newItem(t, t === 'doc' ? 'docs' : t === 'board' ? 'boards' : 'models')} onPick={() => setPicker(true)} onOpenRecent={(p) => openFolder(p).catch((e) => toast(e.message, 'error'))} />}
                     {g.tabs.map((t) => <div key={t.uid} className={`pane${g.active === t.key ? '' : ' hidden'}`}>{t.view === 'item' && proposal?.changes.some((c) => (c.from ?? c.path) === t.path) && <div className="banner info"><Icon name="robot" size={18} /><span className="grow">{proposal.by === 'scan' ? 'The code scan wants to change this.' : 'An agent wants to change this.'} What you see here is the current version.</span><button className="btn small" onClick={openReview}>Review</button></div>}{t.view === 'item' && entries.get(t.path)?.stale && <StaleBanner path={t.path} onShow={() => setPanel('code')} />}{renderEditor(t, g.active === t.key && gi === focused)}</div>)}
                   </div>

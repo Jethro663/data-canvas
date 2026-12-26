@@ -15,7 +15,9 @@
  *   - What only the canvas has is never ticked by itself. It may be planned,
  *     and the scan may have missed it. The exception is what an earlier scan
  *     drew (it carries a `code` key with the path it came from): that one was
- *     in the code, so when it is gone, it is gone.
+ *     in the code, so when it is gone, it is gone. A table drawn from a SQLite
+ *     file is only gone when that file was read and does not have it: Git
+ *     usually leaves such files out, so another computer may not have it.
  *   - An area with nothing in the code is not compared, instead of calling the
  *     whole ERD outdated.
  *   - What is uncertain is written on the item itself: a dashed line, a remark
@@ -26,7 +28,7 @@
 import { layoutErd } from "../editors/erdLayout.mjs";
 import { setFrontmatterKeys, splitFrontmatter } from "../frontmatter.mjs";
 import { withoutComments } from "./text.mjs";
-import { loose, readTables } from "./tables.mjs";
+import { loose, readTables, SQLITE } from "./tables.mjs";
 import { plainPath, readRoutes, routeKey } from "./routes.mjs";
 import { connections, isProgram, partOf, readParts } from "./parts.mjs";
 
@@ -43,17 +45,17 @@ const list = (v) => (Array.isArray(v) ? v : []);
 
 // ------------------------------------------------------------------ what the code holds
 
-/** @param {{ files: object[], cut: number, truncated: boolean }} code  the answer of GET /api/code */
+/** @param {{ files: object[], databases?: object[], cut: number, truncated: boolean }} code  the answer of GET /api/code */
 export function scanCode(code) {
   const notes = [];
   const left = code.files.filter((f) => !f.test && NOT_THE_APP.test(f.path)).length;
   const files = code.files.filter((f) => !f.test && f.text !== null && !NOT_THE_APP.test(f.path)).map((f) => ({ ...f, code: withoutComments(f.path, f.text) }));
   if (left) notes.push(`${plural(left, "file")} in example, sample and mock folders were not read.`);
   if (code.cut || code.truncated) notes.push("The project is very large, so a part of it was not read. Anything can be missing.");
-  const tables = readTables(files), routes = readRoutes(files);
+  const tables = readTables(files, (code.databases ?? []).filter((d) => !d.test && !NOT_THE_APP.test(d.path))), routes = readRoutes(files);
   const context = { routes: routes.routes, calls: routes.calls, engine: tables.engine };
   const parts = readParts(files, context);
-  return { files, context, tables: tables.tables, routes: routes.routes, ...parts, notes: { general: notes, tables: tables.notes, routes: routes.notes, parts: parts.notes } };
+  return { files, databases: tables.databases, context, tables: tables.tables, routes: routes.routes, ...parts, notes: { general: notes, tables: tables.notes, routes: routes.notes, parts: parts.notes } };
 }
 
 // ------------------------------------------------------------------ the comparison
@@ -128,11 +130,16 @@ function compareTables(found, { erds }, add) {
   // Compare only ERDs that are about this database: one with no table of the code may be a plan for later.
   for (const { item, e } of drawn) {
     if (met.has(e) || !home.has(item)) continue;
+    const now = found.databases.find((d) => d.path === e.code);
+    if (isDatabase(e.code) && (!now || now.tables.some((n) => loose(n) === loose(e.name)))) continue;
     const scanned = typeof e.code === "string";
     add({ id: `erd/gone/${e.id}`, area: "erd", change: "remove", on: scanned, item, entity: e.id, label: e.name, detail: scanned ? `An earlier scan read it from ${e.code}. It is not in the code now` : "On the canvas, not found in the code. Planned, or gone?" });
   }
   return { state: "compared", items: [...home.keys()], count: tables.length };
 }
+
+/** Was a table of an ERD read from a SQLite file? The same endings as in desktop/core/src/sqlite.rs. */
+export const isDatabase = (path) => typeof path === "string" && /\.(sqlite3?|db3?|s3db)$/i.test(path);
 
 /** "None" and "none that I can read" are different things. */
 const noTables = ({ outside }) => { const db = outside.filter((o) => o.kind === "database").map((o) => o.label); return db.length ? `The code uses a database${db[0] === "Database" ? "" : ` (${db.join(", ")})`}, but the scan could not read how its tables are defined. Draw them yourself, or ask an agent to.` : "The scan found no table definitions in the code."; };
@@ -319,9 +326,12 @@ export function buildDraft(rows, found, taken, { today }) {
     if (best.length) pins.push({ item, add: best });
   };
 
+  /** Files to pin for tables. Not a database file: it changes with every row, which says nothing about the ERD. */
+  const sources = (tables) => tables.filter((t) => t.how !== SQLITE).map((t) => t.file);
+
   // Whole new items.
   const ids = {};
-  if (has.has("erd/new")) { ids.erd = freeId("erd-code"); put(freePath("models/code", ".erd.json"), json(newErd(found, ids.erd))); pin(ids.erd, found.tables.map((t) => t.file)); }
+  if (has.has("erd/new")) { ids.erd = freeId("erd-code"); put(freePath("models/code", ".erd.json"), json(newErd(found, ids.erd))); pin(ids.erd, sources(found.tables)); }
   if (has.has("api/new")) { ids.api = freeId("doc-code-routes"); put(freePath("docs/code-routes", ".md"), newApi(found.routes, ids.api)); pin(ids.api, found.routes.map((r) => r.file)); }
   if (has.has("board/new")) { ids.board = freeId("board-code"); put(freePath("boards/code", ".board.json"), json(newBoard(found, ids.board, ids.erd))); }
   if (ids.erd || ids.api || ids.board) put(freePath("docs/code-scan", ".md"), newNotes(found, freeId("doc-code-scan"), ids, today));
@@ -342,7 +352,7 @@ export function buildDraft(rows, found, taken, { today }) {
     const data = structuredClone(item.data);
     if (own[0].area === "erd") patchErd(data, own); else patchBoard(data, own, has);
     put(item.path, json(data), item.rev);
-    if (own[0].area === "erd") pin(item.id, own.filter((r) => r.table).map((r) => r.table.file));
+    if (own[0].area === "erd") pin(item.id, sources(own.filter((r) => r.table).map((r) => r.table)));
   }
   // Routes for a canvas whose API documents are all written by hand: a list of their own.
   const loners = ticked.filter((r) => r.area === "api" && r.change === "add" && !r.item).map((r) => r.route);

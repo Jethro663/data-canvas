@@ -233,6 +233,27 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await page.getByText(`${table}.colour`, { exact: true }).waitFor();
     await page.getByRole("button", { name: "Ignore" }).first().waitFor();
   });
+  await step(`[${name}] offers to draw a folder that has code and no canvas`, async () => {
+    const shop = path.join(base, `shop-${name}`);
+    await fs.mkdir(path.join(shop, "database"), { recursive: true });
+    await fs.writeFile(path.join(shop, "database", "schema.sql"), "CREATE TABLE baskets (id int PRIMARY KEY);\n");
+    const open = (folder) => page.evaluate(async (path) => {
+      const { token } = await (await fetch("/api/session")).json();
+      const res = await fetch("/api/workspace/open", { method: "POST", headers: { "X-JDC-Token": token }, body: JSON.stringify({ path }) });
+      if (!res.ok) throw new Error(await res.text());
+    }, folder);
+    const offer = page.getByRole("region", { name: "Draft from the code" });
+    if (await offer.count()) throw new Error("The sample has a board and an ERD, so there is nothing to offer");
+    await open(shop);
+    await offer.getByText(/found 1 table/).waitFor();
+    await shot("offer");
+    await offer.getByRole("button", { name: "Review the draft" }).click();
+    await page.getByRole("button", { name: /^Apply/ }).click();
+    await until(async () => (await fs.readFile(path.join(shop, "models", "code.erd.json"), "utf8").catch(() => "")).includes("baskets"), "the ERD on disk");
+    await offer.waitFor({ state: "detached" });
+    await open(ws);
+    await page.getByText("Sign-in requirement").first().waitFor();
+  });
   await step(`[${name}] makes a new document with Option+N as a Mac sends it`, async () => {
     await macOption("KeyN", "Dead");
     await page.getByRole("dialog", { name: "New document" }).waitFor({ timeout: 3000 });

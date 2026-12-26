@@ -1,9 +1,11 @@
 // Type declarations so the screens can use the code scan (plain JS so tests can run it).
-export interface ScannedCode { files: { path: string; lines: number; test: boolean; imports: string[]; routes: string[]; text: string | null }[]; cut: number; truncated: boolean }
+export interface ScannedCode { files: { path: string; lines: number; test: boolean; imports: string[]; routes: string[]; text: string | null }[]; databases: { path: string; test: boolean; sql: string[] | null; behind: boolean }[]; cut: number; truncated: boolean }
 export type Area = 'erd' | 'api' | 'board'
 export interface Part { path: string; label: string; kind: string; text: string }
 export interface Found {
   files: { path: string }[]
+  /** SQLite files that were read completely, with their table names. */
+  databases: { path: string; tables: string[] }[]
   tables: { name: string; file: string; how: string }[]
   routes: { method: string; path: string; file: string; sure: boolean; why?: string }[]
   parts: Part[]
@@ -18,6 +20,7 @@ export interface Row { id: string; area: Area; change: 'new' | 'add' | 'change' 
 /** How an area was compared. `why` says why it was not. */
 export interface AreaState { state: 'none' | 'unknown' | 'new' | 'compared'; why?: string; items?: CanvasItem[]; count?: number }
 export interface Draft { files: { path: string; content: string; ifRevision?: string }[]; pins: { item: string; add: string[] }[] }
+export function isDatabase(path: unknown): boolean
 export function scanCode(code: ScannedCode): Found
 export function compare(found: Found, canvas: Canvas): { rows: Row[]; areas: Record<Area, AreaState> }
 export function buildDraft(rows: Row[], found: Found, taken: { ids: Set<string>; paths: Set<string> }, options: { today: string }): Draft

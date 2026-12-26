@@ -7,6 +7,7 @@ import { withoutComments } from "../src/scan/text.mjs";
 const read = (files) => readTables(Object.entries(files).map(([path, text]) => ({ path, text, code: withoutComments(path, text) })));
 /** Short form of a field: "name type flags >table.field". */
 const short = (f) => [f.name, f.type ?? "-", f.pk && "pk", f.unique && "unique", f.nullable && "null", f.ref && `>${f.ref.table}.${f.ref.field}`].filter(Boolean).join(" ");
+const database = (sql, more = {}) => ({ path: "app.sqlite", sql, behind: false, ...more });
 const shape = (r) => Object.fromEntries(r.tables.map((t) => [t.name, t.fields.map(short)]));
 
 test("SQL: migrations of several files, PostgreSQL and SQL Server spelling, undone parts left out", () => {
@@ -115,4 +116,30 @@ test("the same table in a schema and in a migration counts once; what cannot be 
 test("odd input does not stop it", () => {
   const nasty = ["CREATE TABLE a (", "model X {", "Schema::create('x', function ($t) {", "class A(models.Model):\n    x = models.CharField(", "@Entity()\nclass X {\n @Column(", "'", '"""', "`", "table! {", "pgTable('a', {", "create_table \"x\" do |t|"];
   for (const ext of [".sql", ".py", ".ts", ".php", ".cs", ".rb", ".rs", ".prisma", ".java"]) for (const s of nasty) read({ [`x${ext}`]: `django drizzle-orm sqlalchemy\n${s}` });
+});
+
+test("a SQLite database: its tables when the code has none, without what tools and SQLite keep for themselves", () => {
+  const r = readTables([], [database([
+    'CREATE TABLE "migrations" ("id" integer primary key, "migration" varchar)',
+    'CREATE TABLE "users" ("id" integer primary key autoincrement not null, "email" varchar not null, "school_id" integer, foreign key("school_id") references "schools"("id"))',
+    'CREATE UNIQUE INDEX "users_email_unique" on "users" ("email")',
+    "CREATE TABLE schools (id INTEGER PRIMARY KEY, owner REFERENCES users, twice AS (id * 2))",
+    "CREATE VIRTUAL TABLE notes USING fts5(body)", "CREATE TABLE 'notes_data'(id INTEGER PRIMARY KEY, block BLOB)",
+  ])]);
+  assert.deepEqual(shape(r), { users: ["id integer pk", "email varchar unique", "school_id integer null >schools.id"], schools: ["id integer pk", "owner integer null >users.id", "twice - null"] });
+  assert.equal(r.engine, "SQLite");
+  assert.deepEqual(r.notes, []);
+});
+
+test("a SQLite database next to code: the code counts, and leftovers are named but not drawn", () => {
+  const files = [{ path: "db.sql", text: "CREATE TABLE users (id int, name text); CREATE TABLE posts (id int); CREATE TABLE tags (id int);" }].map((f) => ({ ...f, code: f.text }));
+  const old = readTables(files, [database(["CREATE TABLE users (id int)", "CREATE TABLE posts (id int)", "CREATE TABLE old_badges (id int)"])]);
+  assert.deepEqual(old.tables.map((t) => t.name), ["users", "posts", "tags"]);
+  assert.equal(old.tables[0].fields.length, 2);
+  assert.match(old.notes.join(), /1 table that the code does not define: old_badges/);
+  // The code defines only a small part of it, so the database says more.
+  const most = readTables(files, [database(["CREATE TABLE users (id int)", "CREATE TABLE a (id int)", "CREATE TABLE b (id int)"])]);
+  assert.deepEqual(most.tables.map((t) => t.name), ["users", "posts", "tags", "a", "b"]);
+  const bad = readTables(files, [database(null), database(["CREATE TABLE users (id int)"], { path: "live.db", behind: true })]);
+  assert.match(bad.notes.join(), /app\.sqlite could not be read.*live\.db has changes/);
 });

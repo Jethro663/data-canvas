@@ -7,7 +7,7 @@
  * The order in READERS is the order of trust: when two readers find the same
  * table, the first one counts, because a schema file says more than a query.
  *
- * It reads definitions, not a database. What a reader leaves out goes to
+ * It reads definitions, not the rows of a database. What a reader leaves out goes to
  * `notes`, in words for the person: a gap that is named is fine, a guess that
  * looks like a fact is not.
  */
@@ -453,6 +453,17 @@ function jpa(files) {
   return out;
 }
 
+/** Tables in which tools keep track of their own work. They are not part of a design. */
+const BOOKKEEPING = new Set(["migrations", "django_migrations", "_prisma_migrations", "knex_migrations", "knex_migrations_lock", "schema_migrations", "ar_internal_metadata", "alembic_version", "__efmigrationshistory", "__efmigrationslock", "__drizzle_migrations", "flyway_schema_history", "sequelizemeta", "_sqlx_migrations", "__diesel_schema_migrations", "goose_db_version"]);
+export const SQLITE = "SQLite database";
+
+/** Tables of one SQLite file, from the definitions the service read out of it. */
+function sqliteTables(db) {
+  // A virtual table (full-text search) comes with helper tables that nobody designed.
+  const virtual = db.sql.map((s) => /^\s*create\s+virtual\s+table\s+(?:if\s+not\s+exists\s+)?["`[]?(\w+)/i.exec(s)?.[1]).filter(Boolean);
+  return fromSql(db.sql.join("\n;\n"), SQLITE, () => db.path).tables.filter((t) => !BOOKKEEPING.has(t.name.toLowerCase()) && !virtual.some((v) => t.name === v || t.name.startsWith(`${v}_`)));
+}
+
 const READERS = [prisma, rails, diesel, drizzle, sqlFiles, laravel, knex, django, sqlalchemy, efCore, typeorm, jpa, objectModels, sqlInCode];
 
 /** Ways to define tables that no reader above understands. Finding one is worth saying. */
@@ -463,9 +474,16 @@ const UNREAD = [
 
 /**
  * All tables of the code, with their references settled.
+ *
+ * A SQLite file comes last. The code says how a table should be, and a database
+ * on one computer can be older than that or hold leftovers. So when the code
+ * defines most of its tables, the others are only named in the notes. When it
+ * does not, the database is the better source and its tables are drawn.
  * @param {{ path: string, text: string, code: string }[]} files  text as written, and `code` without comments
+ * @param {{ path: string, sql: string[] | null, behind: boolean }[]} databases  SQLite files
+ * @returns `databases` has, for each file that was read completely, its path and all its table names
  */
-export function readTables(files) {
+export function readTables(files, databases = []) {
   const notes = [], tables = [], byLoose = new Map();
   let twice = 0;
   for (const read of READERS) {
@@ -478,6 +496,15 @@ export function readTables(files) {
     }
     // Names within one reader are taken as they are: "user" and "users" may both exist there.
     for (const [t, , own] of batch.values()) { tables.push(t); for (const k of own) if (!byLoose.has(k)) byLoose.set(k, t); }
+  }
+  const complete = [];
+  for (const db of databases) {
+    if (!db.sql) { notes.push(`${db.path} could not be read as a SQLite database.`); continue; }
+    if (db.behind) notes.push(`${db.path} has changes that SQLite has not written into the file yet. Its newest tables can be missing. Close the program that uses it and scan again.`);
+    const own = sqliteTables(db), extra = own.filter((t) => !byLoose.has(loose(t.name)));
+    if (!db.behind) complete.push({ path: db.path, tables: own.map((t) => t.name) });
+    if (extra.length && extra.length < own.length / 2) { notes.push(`${db.path} also has ${plural(extra.length, "table")} that the code does not define: ${extra.slice(0, 8).map((t) => t.name).join(", ")}${extra.length > 8 ? " and more" : ""}. Not drawn, because they may be left over.`); continue; }
+    for (const t of extra) { tables.push(t); byLoose.set(loose(t.name), t); }
   }
   if (twice) notes.push(`${plural(twice, "table")} ${twice === 1 ? "is" : "are"} defined in more than one place. The schema that says most was used.`);
   for (const [what, ext, re] of UNREAD) { const n = files.filter((f) => extOf(f.path) === ext && re.test(f.text)).length; if (n) notes.push(`${what} were found in ${plural(n, "file")}, and the scan cannot read those.`); }
@@ -503,7 +530,7 @@ export function readTables(files) {
   const mixed = notes.map(changed).filter(Boolean);
   if (mixed.length) notes.splice(0, notes.length, ...notes.filter((n) => !changed(n)), `${mixed.join(", ")}: built in more than one way, and the scan did not put all changes together. Columns can be missing or old.`);
   if (lost) notes.push(`${plural(lost, "column")} ${lost === 1 ? "points" : "point"} at a table that the scan did not find. The column's note says which.`);
-  return { tables, notes, engine: engineOf(files) };
+  return { tables, notes, databases: complete, engine: engineOf(files) ?? (tables.some((t) => t.how === SQLITE) ? "SQLite" : null) };
 }
 
 /** The kind of database, when a schema file says it. */
