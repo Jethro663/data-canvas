@@ -97,7 +97,7 @@ export interface WorkspaceInfo { root: string; name: string; initialized: boolea
 export interface LayoutPlan { moves: { from: string; to: string }[]; stays: { path: string; why: string }[]; edits: string[] }
 export interface Status { app: string; version: string; agentAccess: boolean; agentReview: boolean; workspace: WorkspaceInfo | null; recent: string[]; cli: string; platform: string; url: string; desktop?: boolean }
 export interface Tree { dirs: string[]; files: Entry[] }
-export interface ServerEvent { type: 'hello' | 'changed' | 'removed' | 'moved' | 'tree' | 'workspace' | 'access' | 'close-request' | 'open-request' | 'download' | 'review'; status?: string; ok?: boolean; path?: string; id?: string; rev?: string; actor?: 'ui' | 'agent' | 'outside' | 'app' | 'review' | 'timeline'; from?: string; to?: string; enabled?: boolean; at?: string }
+export interface ServerEvent { type: 'hello' | 'changed' | 'removed' | 'moved' | 'tree' | 'workspace' | 'access' | 'close-request' | 'open-request' | 'download' | 'review' | 'window'; maximized?: boolean; fullscreen?: boolean; status?: string; ok?: boolean; path?: string; id?: string; rev?: string; actor?: 'ui' | 'agent' | 'outside' | 'app' | 'review' | 'timeline'; from?: string; to?: string; enabled?: boolean; at?: string }
 
 export class ApiError extends Error {
   code: string
@@ -181,7 +181,7 @@ export const api = {
   addTimelineNote: (id: string, text: string) => call('POST', `/api/timeline/${enc(id)}/notes`, { text }),
   activity: () => call<ServerEvent[]>('GET', '/api/activity'),
   /** The desktop app's own window; refused in a browser. close: false means "wait, the person is being asked". */
-  window: (body: { close: boolean } | { zoom: number }) => call('POST', '/api/window', body),
+  window: (body: { close: boolean } | { zoom: number } | { do: 'close' | 'minimize' | 'maximize' | 'drag' | 'tell' }) => call('POST', '/api/window', body),
   schemas: () => call<{ types: string[]; enums: { statuses: string[]; docKinds: string[]; nodeKinds: string[]; linkTypes: string[] } }>('GET', '/api/schemas'),
 }
 

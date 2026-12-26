@@ -8,8 +8,9 @@
  * accented letter in its name, which is where paths usually break) and starts
  * the app on it with separate app data. Close other copies of the app first.
  * How it looks into the window depends on the system's browser engine:
- *   Linux    WebKitWebDriver (package webkit2gtk-driver); needs a screen, so
- *            run it under xvfb-run on a server
+ *   Linux    WebKitWebDriver (package webkit2gtk-driver), wmctrl and xdotool;
+ *            needs a screen with a window manager, so run it under xvfb-run
+ *            with openbox on a server
  *   Windows  WebView2's debugging port 9339, which must be switched on first by
  *            the policy in desktop.yml; needs Node 22+ (built-in WebSocket)
  *   macOS    nothing can drive WKWebView, so only the checks from outside run
@@ -158,6 +159,33 @@ try {
     await until("the zoom to reset", async () => (await page.evaluate("innerWidth")) === width, 5000);
     step("zoom keys work");
 
+    // The window has no title bar from the system: the page draws it (src/shell/WindowBar.tsx).
+    assert.equal(await page.evaluate("document.querySelectorAll('.winbtns button').length"), 3);
+    const full = "document.documentElement.dataset.full";
+    await click(".winbtns button[title=Maximize]");
+    await until("the window to be maximized", () => page.evaluate(`${full} === 'maximized'`), 5000);
+    await click(".winbtns button[title=Restore]");
+    await until("the window to be its old size", () => page.evaluate(`!${full} && innerWidth === ${width}`), 5000);
+    step("the page's own buttons maximize and restore the window");
+    if (platform === "linux") {
+      const mouse = (...args) => execFileSync("xdotool", args.map(String));
+      const place = () => execFileSync("wmctrl", ["-lG"], { encoding: "utf8" }).split("\n").find((l) => l.endsWith("Data Canvas")).split(/\s+/).slice(2, 6).map(Number);
+      const id = execFileSync("xdotool", ["search", "--name", "^Data Canvas$"], { encoding: "utf8" }).trim().split("\n").pop();
+      const bare = await page.evaluate("(() => { const s = document.querySelector('.titlebar .search').getBoundingClientRect(); return [Math.round(s.left - 12), Math.round(s.top + 10)] })()");
+      const from = place();
+      mouse("mousemove", "--window", id, ...bare, "mousedown", 1);
+      for (let i = 0; i < 8; i++) { mouse("mousemove_relative", 5, 4); await sleep(60); }
+      mouse("mouseup", 1);
+      await until("the window to move with the mouse", () => place()[0] > from[0] + 10, 5000);
+      assert.deepEqual(place().slice(2), from.slice(2), "dragging must not change the size");
+      mouse("mousemove", "--window", id, ...bare, "click", "--repeat", 2, "--delay", 80, 1);
+      await until("a double-click to maximize", () => page.evaluate(`${full} === 'maximized'`), 5000);
+      await sleep(1500); // or the next one counts as a third click
+      mouse("mousemove", "--window", id, ...bare, "click", "--repeat", 2, "--delay", 80, 1);
+      await until("a double-click to restore", () => page.evaluate(`!${full}`), 5000);
+      step("the title bar moves the window, and a double-click maximizes it");
+    }
+
     // A diagram exported to SQL is a file made by the page itself (a blob).
     await page.evaluate("void (() => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['select 1;'])); a.download = 'smoke test.sql'; a.click() })()");
     const saved = await until("the download", () => page.evaluate("/Saved (.+\\.sql)/.exec(document.body.innerText)?.[1]"), 10_000);
@@ -221,7 +249,7 @@ try {
     await until("the text editor", () => page.evaluate(`(() => { const s = document.querySelector('.cm-content'); if (!s) [...document.querySelectorAll('.sidebar *')].find((e) => !e.children.length && e.textContent === 'Unsaved')?.click(); return !!s })()`), 20_000);
     await page.evaluate("void (document.querySelector('.cm-content').focus(), document.execCommand('insertText', false, 'kept words '))");
     await shows("1 unsaved");
-    close();
+    await click(".winbtns button.shut");
     await shows("Close Data Canvas?");
     await click(".btn", "Cancel");
     await sleep(500);

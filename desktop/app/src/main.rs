@@ -6,6 +6,9 @@
 //! service over 127.0.0.1, exactly as in a browser, so the UI has one way to
 //! reach data and no access to Tauri's own commands.
 //!
+//! The UI draws the title bar too (src/shell/WindowBar.tsx), so the window has
+//! none of its own. On macOS the system's round buttons stay, on top of the UI.
+//!
 //! Usage:  data-canvas [workspace-folder]
 //!
 //! App data (recent folders, window size, the `jdc` command) lives in the
@@ -148,7 +151,7 @@ fn create_window(app: &AppHandle, url: &str, state_file: PathBuf) -> AnyResult<(
     let size = |key: &str, least: f64, usual: f64| saved[key].as_f64().filter(|v| *v >= least).unwrap_or(usual);
     let home: Url = url.parse()?;
     let own_origin = home.origin();
-    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(home))
+    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(home))
         .title("Data Canvas")
         .inner_size(size("width", 640.0, 1280.0), size("height", 480.0, 800.0))
         .min_inner_size(640.0, 480.0)
@@ -174,9 +177,19 @@ fn create_window(app: &AppHandle, url: &str, state_file: PathBuf) -> AnyResult<(
             }
             true
         })
-        .build()?;
+        // Tells the UI, before it starts, that it has to draw a title bar, and for which system.
+        .initialization_script(format!("window.jdcWindow = {:?}", jdc_core::util::PLATFORM));
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.decorations(false);
+    // The round buttons sit in the middle of the UI's bar, which is 42 high (.app in src/index.css).
+    #[cfg(target_os = "macos")]
+    let builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true).traffic_light_position(tauri::LogicalPosition::new(14.0, 21.0));
+    let window = builder.build()?;
     let win = window.clone();
     window.on_window_event(move |event| {
+        if let WindowEvent::Resized(_) = event {
+            tell_state(&win, false);
+        }
         if let WindowEvent::CloseRequested { api, .. } = event {
             save_window(&win, &state_file);
             // The UI knows what is unsaved, so it decides. If it does not
@@ -203,7 +216,45 @@ fn window_request(request: WindowRequest) {
             *CLOSE_ASKED.lock().unwrap() = None;
             Ok(())
         }
+        WindowRequest::AskClose => window.close(),
+        WindowRequest::Minimize => window.minimize(),
+        WindowRequest::Maximize => window.is_maximized().and_then(|m| if m { window.unmaximize() } else { window.maximize() }),
+        WindowRequest::Drag => drag(window),
+        WindowRequest::Tell => {
+            tell_state(&window, true);
+            Ok(())
+        }
     };
+}
+
+/// Hand the window to the system, which moves it until the mouse button is up.
+fn drag(window: WebviewWindow) -> tauri::Result<()> {
+    // The request takes a moment. If the button is up by now, Linux would
+    // glue the window to the mouse until the next click.
+    #[cfg(target_os = "linux")]
+    return window.clone().run_on_main_thread(move || {
+        use gtk::prelude::*;
+        let held = || {
+            let inner = window.gtk_window().ok()?.window()?;
+            let mouse = inner.display().default_seat()?.pointer()?;
+            Some(inner.device_position(&mouse).3.contains(gtk::gdk::ModifierType::BUTTON1_MASK))
+        };
+        if held() == Some(true) {
+            let _ = window.start_dragging();
+        }
+    });
+    #[cfg(not(target_os = "linux"))]
+    window.start_dragging()
+}
+
+/// Tell the UI whether the window is maximized or full screen, when that changed or with `always`.
+fn tell_state(window: &WebviewWindow, always: bool) {
+    static LAST: Mutex<Option<(bool, bool)>> = Mutex::new(None);
+    let now = (window.is_maximized().unwrap_or(false), window.is_fullscreen().unwrap_or(false));
+    let changed = LAST.lock().unwrap().replace(now) != Some(now);
+    if let (true, Some(service)) = (changed || always, SERVICE.get()) {
+        service.emit(json!({ "type": "window", "maximized": now.0, "fullscreen": now.1 }));
+    }
 }
 
 /// Remember the size for the next start. The size of a maximized window is not worth keeping.

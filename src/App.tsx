@@ -17,6 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, connectEvents, holdWrites, initToken, onEvent, type Entry, type Problem, type ReviewInfo, type Status, type Tree } from './api'
 import { Ctx, pendingAnchor, useApp, type AppCtx, type AskOptions, type Group, type Tab, type Toast } from './state'
 import { Icon, fileIcon, folderIcon } from './icons'
+import { WindowBar, WindowButtons } from './shell/WindowBar'
 import { ContextMenu, MenuBar, type MenuItem } from './shell/Menu'
 import { Explorer, SearchPanel, LinksPanel, ProblemsPanel, AgentsPanel, TrashPanel } from './shell/Panels'
 import { ImportSqlDialog, count } from './shell/ImportSql'
@@ -498,7 +499,7 @@ export default function App() {
   const desktop = status?.desktop === true
   useEffect(() => {
     if (!desktop) return
-    const set = (z: number) => { localStorage.setItem('jdc:zoom', String(z)); api.window({ zoom: z }).catch(() => {}) }
+    const set = (z: number) => { localStorage.setItem('jdc:zoom', String(z)); document.documentElement.style.setProperty('--zoom', String(z)); api.window({ zoom: z }).catch(() => {}) }
     const now = () => Number(localStorage.getItem('jdc:zoom')) || 1
     if (now() !== 1) set(now())
     const onKey = (e: KeyboardEvent) => {
@@ -528,7 +529,7 @@ export default function App() {
   }
 
   if (bootError) return <div className="welcome"><h1>J-D-C</h1><p className="sev-error">Cannot reach the local J-D-C service: {bootError}</p><p>Start it with <code>start.sh</code> (Linux/macOS) or <code>start.bat</code> (Windows) and reload this page.</p></div>
-  if (!status) return <div className="welcome"><p className="muted">Starting…</p></div>
+  if (!status) return <div className="app"><WindowBar><span className="center" /><WindowButtons /></WindowBar><div className="welcome"><p className="muted">Starting…</p></div></div>
 
   const ctx: AppCtx = { status, tree, entries, byId, groups, focused, dirty, theme, openPath, closeTab, setDirty, registerSaver, toast, ask, refresh, runCommand: (id) => commands.find((c) => c.id === id)?.run(), newItem, makePack: setPacking, scan }
   const ws = status.workspace
@@ -647,7 +648,7 @@ export default function App() {
   return (
     <Ctx.Provider value={ctx}>
       <div className="app">
-        <header className="titlebar">
+        <WindowBar>
           <div className="brand"><img src="/logo.png" alt="" /><span>J-D-C</span></div>
           <MenuBar menus={menus} />
           <div className="center"><button className="search" title="Open a file by name (Ctrl+P)" onClick={() => setPalette('files')}><Icon name="search" />{ws ? ws.name : 'J-D-C'} <span className="key" style={{ opacity: .7 }}>Ctrl+P</span></button></div>
@@ -660,7 +661,8 @@ export default function App() {
           <span className="rule" />
           <button className="icon-btn" title="All commands (Ctrl+Shift+P)" aria-label="Commands" onClick={() => setPalette('commands')}><Icon name="palette" /></button>
           <button className="icon-btn" title={`Switch to the ${theme === 'dark' ? 'light' : 'dark'} theme`} aria-label="Toggle theme" onClick={toggleTheme}><Icon name={theme === 'dark' ? 'sun' : 'moon'} /></button>
-        </header>
+          <WindowButtons />
+        </WindowBar>
 
         {!ws ? (
           <div className="no-folder"><Welcome recent={status.recent} cli={status.cli} hasWorkspace={false} onPick={() => setPicker(true)} onOpenRecent={(p) => openFolder(p).catch((e) => toast(e.message, 'error'))} /></div>

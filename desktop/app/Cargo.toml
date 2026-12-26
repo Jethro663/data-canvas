@@ -18,6 +18,9 @@ tauri = { version = "2", features = [] }
 tauri-plugin-single-instance = "2"
 tokio = { version = "1", features = ["signal"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18" # the same one Tauri uses
+
 [features]
 # Set by `tauri build`: use the UI that is built into the program.
 custom-protocol = ["tauri/custom-protocol"]

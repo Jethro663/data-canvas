@@ -53,6 +53,15 @@ pub enum WindowRequest {
     Zoom(f64),
     /// Do not close yet: the UI is asking the person about unsaved changes.
     Asking,
+    /// The person pressed the UI's own close button; the same as closing the window from outside.
+    AskClose,
+    Minimize,
+    /// Maximize, or go back to the size before.
+    Maximize,
+    /// The mouse went down on the title bar and moves: from here on the system moves the window.
+    Drag,
+    /// Send a "window" event with how the window is now. One also comes with every change.
+    Tell,
 }
 
 pub struct Options {
@@ -355,12 +364,17 @@ impl Service {
                 ui_only("Only the app UI can control its window.")?;
                 let window = self.options.window.as_ref().ok_or_else(|| err("INVALID_INPUT", "The UI runs in a browser, not in the app's window."))?;
                 let body = call.json()?;
-                match (body["close"].as_bool(), body["zoom"].as_f64()) {
-                    (Some(true), _) => window(WindowRequest::Close),
-                    (Some(false), _) => window(WindowRequest::Asking),
-                    (_, Some(zoom)) => window(WindowRequest::Zoom(zoom.clamp(0.5, 3.0))),
-                    _ => return Err(err("INVALID_INPUT", "Pass close or zoom.")),
-                }
+                window(match (body["close"].as_bool(), body["zoom"].as_f64(), body["do"].as_str()) {
+                    (Some(true), ..) => WindowRequest::Close,
+                    (Some(false), ..) => WindowRequest::Asking,
+                    (_, Some(zoom), _) => WindowRequest::Zoom(zoom.clamp(0.5, 3.0)),
+                    (.., Some("close")) => WindowRequest::AskClose,
+                    (.., Some("minimize")) => WindowRequest::Minimize,
+                    (.., Some("maximize")) => WindowRequest::Maximize,
+                    (.., Some("drag")) => WindowRequest::Drag,
+                    (.., Some("tell")) => WindowRequest::Tell,
+                    _ => return Err(err("INVALID_INPUT", "Pass close, zoom or do (close, minimize, maximize, drag, tell).")),
+                });
                 return ok(&json!({}));
             }
             "/api/fs/list" if get => {
