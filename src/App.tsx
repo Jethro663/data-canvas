@@ -163,6 +163,8 @@ export default function App() {
     }
     if (s.workspace) {
       const [t, p, r] = await Promise.all([api.tree(), api.problems(), api.review()])
+      // Another folder was opened meanwhile. Its tabs would be closed for not being in this list of files.
+      if (layoutLoaded.current !== root) return
       setTree(t)
       setProblems(p)
       setProposal(r.proposal)
@@ -187,12 +189,14 @@ export default function App() {
     if (e.type === 'workspace' || e.type === 'access') {
       // Until refresh knows which folder it is, nothing may be saved into it.
       if (e.type === 'workspace' && dirtyNow.current.size && !switching.current) holdWrites(true)
+      if (refreshTimer.current) clearTimeout(refreshTimer.current) // refresh reads the files too
       refresh().catch(() => {})
       return
     }
     if (['tree', 'changed', 'removed', 'moved'].includes(e.type)) {
       if (refreshTimer.current) clearTimeout(refreshTimer.current)
-      refreshTimer.current = setTimeout(() => { Promise.all([api.tree(), api.problems()]).then(([t, p]) => { setTree(t); setProblems(p) }).catch(() => {}) }, 120)
+      const folder = layoutLoaded.current
+      refreshTimer.current = setTimeout(() => { Promise.all([api.tree(), api.problems()]).then(([t, p]) => { if (layoutLoaded.current !== folder) return; setTree(t); setProblems(p) }).catch(() => {}) }, 120)
     }
     if (e.type === 'moved' && e.from && e.to) {
       const move = (p: string) => (p === e.from ? e.to! : p.startsWith(e.from + '/') ? e.to + p.slice(e.from!.length) : p)
