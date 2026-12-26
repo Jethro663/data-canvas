@@ -1,7 +1,7 @@
 /** Splitting a proposal into pieces and merging the kept ones (src/review/pieces.mjs). */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildReview, decide, defaults, outcome, overlay } from "../src/review/pieces.mjs";
+import { buildReview, decide, defaults, outcome, overlaps, overlay } from "../src/review/pieces.mjs";
 import { lineDiff } from "../src/lineDiff.mjs";
 
 const text = (v) => (v === null || typeof v === "string" ? v : JSON.stringify(v, null, 2) + "\n");
@@ -157,4 +157,53 @@ test("decisions survive an agent's edit elsewhere in the document", () => {
   const base = "a\n1\nb\n2\nc", first = buildReview([change("a.md", "doc", base, "a\n1\nb\nTWO\nc")]);
   const second = buildReview([change("a.md", "doc", base, "a\nONE\nand\nb\nTWO\nc")]);
   assert.equal(second.pieces[1].id, first.pieces[0].id);
+});
+
+test("what a shape says and where it stands are two pieces", () => {
+  const base = board([node("ui", { label: "UI" }), node("api", { x: 300 })]);
+  const draft = board([node("ui", { label: "3D client", x: 0, y: 300, width: 200 }), node("api", { x: 300, y: 5 })]);
+  const r = buildReview([change("b.board.json", "board", base, draft)]);
+  assert.deepEqual(r.pieces.map((p) => [p.slot, p.change, p.details.map((d) => d.key)]), [["nodes/ui", "changed", ["label"]], ["place/nodes/ui", "moved", ["position", "size"]], ["place/nodes/api", "moved", ["position"]]]);
+  const text = result(r, "b.board.json#place/nodes/ui").nodes[0], place = result(r, "b.board.json#nodes/ui").nodes[0];
+  assert.deepEqual([text.label, text.y, text.width], ["3D client", 0, undefined]);
+  assert.deepEqual([place.label, place.y, place.width], ["UI", 300, 200]);
+  // One shape in the drawing for both; a rejected move is drawn where the shape stays.
+  const move = piece(r, "b.board.json#place/nodes/ui"), drawn = overlay(r.files[0], new Set([move.id]));
+  assert.deepEqual([move.drawnAs, drawn.marks.get("nodes/ui").slot, drawn.data.nodes[0].y, overlay(r.files[0]).data.nodes[0].y], ["b.board.json#nodes/ui", "nodes/ui", 0, 300]);
+});
+
+test("a place is taken as a whole, and only a move needs the new group", () => {
+  const r = buildReview([change("b.board.json", "board", board([node("a"), node("b")]), board([node("a", { label: "New", parent: "g", x: 5 }), node("b", { x: 9 }), node("g", { kind: "group" })]), board([node("a"), node("b", { y: 7 })]))]);
+  const no = decide(r.pieces, new Set(), piece(r, "b.board.json#nodes/g").id, false);
+  assert.deepEqual([...no].map((id) => id.split("#")[1]).sort(), ["nodes/g", "place/nodes/a"]);
+  // The person moved b down, the agent moved it right: half of each is a place nobody chose.
+  assert.ok(piece(r, "place/nodes/b").conflict);
+  const kept = JSON.parse(outcome(r.files[0], new Set()).content).nodes[1];
+  assert.deepEqual([kept.x, kept.y], [9, 0]);
+});
+
+test("a changed shape that the person deleted is one piece", () => {
+  const r = buildReview([change("b.board.json", "board", board([node("a")]), board([node("a", { label: "New", x: 5 })]), board([]))]);
+  assert.deepEqual(r.pieces.map((p) => p.slot), ["nodes/a"]);
+  assert.equal(JSON.parse(outcome(r.files[0], new Set()).content).nodes[0].x, 5);
+});
+
+test("choices that put shapes on top of each other are pointed out", () => {
+  // The agent moves "ui" away and puts "api" where it stood. "old" and "pile" already overlap.
+  const old = [node("old", { x: 900 }), node("pile", { x: 910 }), node("g", { kind: "group", x: -50, y: -50 })];
+  const r = buildReview([change("b.board.json", "board", board([node("ui"), node("api", { x: 300 }), ...old]), board([node("ui", { y: 300, label: "3D client" }), node("api", { x: 20 }), ...old]))]);
+  assert.deepEqual(overlaps(r.files[0], new Set()), []);
+  const move = piece(r, "place/nodes/ui").id;
+  assert.deepEqual(overlaps(r.files[0], new Set([move])), [{ ids: ["ui", "api"], names: ["3D client", "API"], pieces: [move, piece(r, "place/nodes/api").id] }]);
+  assert.deepEqual(overlaps(r.files[0], new Set(r.pieces.map((p) => p.id))), []);
+});
+
+test("shapes in groups and tables of an ERD are compared too", () => {
+  const g = (x) => node("g", { kind: "group", x });
+  const grouped = buildReview([change("b.board.json", "board", board([g(0), node("in", { parent: "g" }), node("out", { x: 600 })]), board([g(600), node("in", { parent: "g" }), node("out", { x: 1200 })]))]);
+  assert.deepEqual(overlaps(grouped.files[0], new Set([piece(grouped, "place/nodes/out").id])).map((o) => o.ids), [["in", "out"]]);
+  const t = (id, x, more = {}) => ({ id, name: id, x, y: 0, fields: [field("id")], ...more });
+  const tables = buildReview([change("e.erd.json", "erd", erd([t("a", 0), t("b", 500)]), erd([t("a", 500, { name: "accounts" }), t("b", 1000)]))]);
+  assert.deepEqual(tables.pieces.map((p) => p.slot), ["entities/a", "place/entities/a", "place/entities/b"]);
+  assert.deepEqual(overlaps(tables.files[0], new Set([piece(tables, "place/entities/b").id])).map((o) => o.names), [["accounts", "b"]]);
 });

@@ -20,7 +20,7 @@ import { Icon, fileIcon } from '../icons'
 import { renderMarkdown } from '../markdown'
 import { boardDiagram, erdDiagram } from '../export/diagrams.mjs'
 import { splitFrontmatter } from '../frontmatter.mjs'
-import { buildReview, decide, defaults, outcome, overlay, type Piece, type ReviewFile } from './pieces.mjs'
+import { buildReview, decide, defaults, outcome, overlaps, overlay, type Piece, type ReviewFile } from './pieces.mjs'
 import './review.css'
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
@@ -84,6 +84,7 @@ export function ReviewView() {
     kept: pieces.filter((p) => !rejected.has(p.id)).map(sentence),
     rejected: pieces.filter((p) => rejected.has(p.id)).map((p) => ({ label: sentence(p), path: p.path, ...(notes[p.id]?.trim() ? { note: notes[p.id].trim() } : {}) })),
   })
+  const covering = useMemo(() => files.map((file) => ({ file, pairs: overlaps(file, rejected) })).filter((c) => c.pairs.length), [files, rejected])
   const keeping = pieces.filter((p) => !rejected.has(p.id)).length
 
   const run = async (send: () => Promise<ReviewInfo>, done: string, action?: Toast['action']) => {
@@ -104,7 +105,8 @@ export function ReviewView() {
   /** Select a piece and bring its row, or its place in the drawing, into view. */
   const select = (id: string, from: 'row' | 'drawing') => {
     setFocus(id)
-    requestAnimationFrame(() => document.querySelector(`${from === 'row' ? '.rv-dia' : '.rv-rows'} [data-piece="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }))
+    const target = from === 'row' ? pieces.find((p) => p.id === id)?.drawnAs ?? id : id
+    requestAnimationFrame(() => document.querySelector(`${from === 'row' ? '.rv-dia' : '.rv-rows'} [data-piece="${CSS.escape(target)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }))
   }
 
   if (error) return <div className="banner err">{error}</div>
@@ -122,6 +124,13 @@ export function ReviewView() {
           {proposal.message && <p>{proposal.message}</p>}
           {(['why', 'decisions', 'risks'] as const).filter((k) => proposal[k]).map((k) => <p key={k} className="rv-reason"><b>{{ why: 'Why', decisions: 'Decisions', risks: 'Risks' }[k]}:</b> {proposal[k]}</p>)}
           <p className="muted">{plural(pieces.length, 'change')} in {plural(files.length, 'file')}. Your files stay as they are until you apply.{scanned && ' Close this tab to decide later.'}</p>
+          <div role="status">
+            {covering.map(({ file, pairs }) => (
+              <div key={file.path} className="rv-warn"><Icon name="warning" size={15} />
+                <span>In {file.title}, your choices put {pairs.slice(0, 3).map(({ names: [a, b] }) => `“${a}” and “${b}”`).join(', ')}{pairs.length > 3 && `, and ${plural(pairs.length - 3, 'more pair')},`} on top of each other.</span>
+              </div>
+            ))}
+          </div>
         </div>
         <div className="rv-actions">
           {!scanned && <button className="btn secondary" disabled={busy} onClick={() => setReply((r) => (r === null ? '' : null))}>Send back…</button>}
@@ -140,7 +149,7 @@ export function ReviewView() {
       <div className="rv-body">
         <svg className="rv-defs" aria-hidden="true"><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" /></marker></defs></svg>
         {files.map((f) => (
-          <FileCard key={f.path} file={f} scanned={scanned} rejected={rejected} focus={focus} notes={notes} pieces={pieces}
+          <FileCard key={f.path} file={f} scanned={scanned} rejected={rejected} focus={focus} notes={notes} pieces={pieces} pairs={covering.find((c) => c.file === f)?.pairs ?? NONE}
             onSelect={select} onChoose={choose} onNote={(id, text) => remember(rejected, { ...notes, [id]: text })} />
         ))}
       </div>
@@ -163,14 +172,19 @@ function Nothing({ info }: { info: ReviewInfo }) {
   )
 }
 
+/** Stable, so a card without overlaps gets the same list each time. */
+const NONE: ReturnType<typeof overlaps> = []
+
 interface CardProps {
+  /** Shapes that would cover each other with the present choices. */
+  pairs: ReturnType<typeof overlaps>
   file: ReviewFile; scanned: boolean; pieces: Piece[]; rejected: Set<string>; focus: string | null; notes: Record<string, string>
   onSelect: (id: string, from: 'row' | 'drawing') => void
   onChoose: (list: Piece[], keep: boolean) => void
   onNote: (id: string, text: string) => void
 }
 
-function FileCard({ file, scanned, pieces, rejected, focus, notes, onSelect, onChoose, onNote }: CardProps) {
+function FileCard({ file, scanned, pieces, pairs, rejected, focus, notes, onSelect, onChoose, onNote }: CardProps) {
   const app = useApp()
   const icon = file.type === 'links' ? { name: 'link', color: 'var(--c-graph)' } : fileIcon(file.path, file.type)
   const kept = file.pieces.filter((p) => !rejected.has(p.id)).length
@@ -197,6 +211,10 @@ function FileCard({ file, scanned, pieces, rejected, focus, notes, onSelect, onC
                   <b>{p.label}</b> {p.what !== 'text' && <span className="muted small">{p.what}</span>}
                   {p.details.length > 0 && <ul className="rv-details">{p.details.map((d, i) => <li key={i}><span className="muted">{d.key}</span> {d.before !== undefined && <><del>{d.before}</del> <span aria-hidden="true">→</span> </>}<ins>{d.after}</ins></li>)}</ul>}
                   {(p.blocked || p.conflict) && <div className="rv-warn"><Icon name="warning" size={15} />{p.blocked ?? p.conflict}</div>}
+                  {pairs.filter((c) => c.pieces.includes(p.id)).map(({ ids, names }) => {
+                    const at = p.edit?.id === ids[0] ? 1 : 0
+                    return <div key={ids.join()} className="rv-warn"><Icon name="warning" size={15} />{no ? 'Left where it is, it' : 'Here it'} would overlap “{names[at]}”.</div>
+                  })}
                   {lost.map((q) => <div key={q.id} className="rv-warn"><Icon name="warning" size={15} />Mentions “{q.label}”, which you rejected.</div>)}
                 </div>
                 <div className="seg" role="group" aria-label={sentence(p)} onClick={(e) => e.stopPropagation()}>
@@ -219,9 +237,12 @@ function Drawing({ file, rejected, focus, onSelect }: { file: ReviewFile; reject
   const app = useApp()
   const box = useRef<HTMLDivElement>(null)
   const { entries, byId } = app
+  // The drawing is only made again when a move is kept or rejected. The other choices set classes on it.
+  const stay = JSON.stringify(file.pieces.filter((p) => p.slot.startsWith('place/') && rejected.has(p.id)).map((p) => p.id))
+  const scroll = useRef({ left: 0, top: 0 })
   const html = useMemo(() => {
     if (file.type === 'board' || file.type === 'erd') {
-      const drawn = overlay(file)
+      const drawn = overlay(file, new Set<string>(JSON.parse(stay)))
       if (!drawn) return null
       const mark = (slot: string) => {
         const p = drawn.marks.get(slot) ?? (file.mode === 'whole' ? file.pieces.find((x) => x.slot === 'file') : undefined)
@@ -231,7 +252,7 @@ function Drawing({ file, rejected, focus, onSelect }: { file: ReviewFile; reject
     }
     if (file.type === 'doc' && file.mode === 'whole' && !file.binary) return renderMarkdown(splitFrontmatter(file.draft ?? file.base ?? '').body, file.path, (p) => entries.has(p), (id) => byId.get(id)?.title ?? null).html
     return null
-  }, [file, entries, byId])
+  }, [file, stay, entries, byId])
 
   // Shrink a wide drawing to the card, but not below what can be read; then it scrolls.
   useEffect(() => {
@@ -245,6 +266,10 @@ function Drawing({ file, rejected, focus, onSelect }: { file: ReviewFile; reject
       ;(size.firstElementChild as HTMLElement).style.transform = `scale(${scale})`
     }
     fit()
+    // A new drawing starts at its top left corner: go back to what the person was looking at.
+    dia.scrollTo(scroll.current)
+    const keep = () => { scroll.current = { left: dia.scrollLeft, top: dia.scrollTop } }
+    dia.addEventListener('scroll', keep)
     // `fit` changes the height of what is watched, so it waits for the next frame: inside the
     // observer's own callback that is a "ResizeObserver loop" error.
     let frame = 0
@@ -255,11 +280,14 @@ function Drawing({ file, rejected, focus, onSelect }: { file: ReviewFile; reject
 
   // Choices change often, the drawing does not: only set classes on it.
   useEffect(() => {
+    // A shape with new text and a new place has two pieces. It is only greyed out when both are rejected.
+    const open = new Set(file.pieces.filter((p) => !rejected.has(p.id)).map((p) => p.drawnAs ?? p.id))
+    const shown = file.pieces.find((p) => p.id === focus)?.drawnAs ?? focus
     for (const el of box.current?.querySelectorAll<HTMLElement>('[data-piece]') ?? []) {
-      el.classList.toggle('rv-no', rejected.has(el.dataset.piece!))
-      el.classList.toggle('rv-focus', el.dataset.piece === focus)
+      el.classList.toggle('rv-no', !open.has(el.dataset.piece!))
+      el.classList.toggle('rv-focus', el.dataset.piece === shown)
     }
-  }, [html, rejected, focus])
+  }, [html, file, rejected, focus])
 
   if (!html) return null
   const doc = file.type === 'doc'

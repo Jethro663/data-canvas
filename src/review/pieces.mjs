@@ -8,7 +8,8 @@
  *   live   what the real file holds now; the person may have edited it too
  * A piece is one difference between base and draft: a table, a field, a board
  * shape, a connection, a link, or a run of lines in a document. Keeping it
- * applies that difference to *live*, so the person's own edits stay.
+ * applies that difference to *live*, so the person's own edits stay. Where a
+ * shape or table stands, and how big it is, is a piece apart from what it says.
  *
  * Rules:
  *   - If the person changed the same thing, the piece has a `conflict` text and
@@ -17,8 +18,11 @@
  *     shape a new connection ends at. `decide` keeps the choice consistent.
  *   - `blocked` pieces can never be kept, because the person deleted what they point at.
  *   - JSON that is broken or has no usable ids is one piece: the whole file.
+ *   - A mix of choices can put one shape on top of another. `overlaps` finds those.
  */
 
+import { boxesOf, CONTAINERS } from "../export/diagrams.mjs";
+import { placesOf, tableSize } from "../editors/erdLayout.mjs";
 import { lineDiff } from "../lineDiff.mjs";
 
 /** Order-independent comparison of JSON values. */
@@ -71,6 +75,12 @@ const COLLECTIONS = {
   links: [{ key: "links", what: "link" }],
   pins: [{ key: "files", what: "pinned file" }],
 };
+/** Lists whose elements stand somewhere in the drawing. */
+const PLACED = new Set(["nodes", "entities"]);
+/** Keys that say where an element stands. They only mean something together: x and y count from the parent. */
+const SPOT = ["x", "y", "parent"], SIZE = ["width", "height"];
+/** The side of a shape where a line is attached, in the reader's words. */
+const SIDES = { t: "top", r: "right", b: "bottom", l: "left" }, KEY_NAMES = { fromHandle: "leaves from", toHandle: "arrives at", parent: "group" };
 /** Keys that are not a change of their own. */
 const FIXED = new Set(["id", "type", "formatVersion"]);
 
@@ -133,6 +143,7 @@ function namer(versions, itemTitle) {
     if (k === "ref") return itemTitle(v) ?? v;
     if (k === "from" || k === "to") return typeof v === "string" ? node(v) : `${end(v)} (${v.optional ? "optional " : ""}${v.cardinality ?? "?"})`;
     if (k === "references") return end(v);
+    if (k === "fromHandle" || k === "toHandle") return SIDES[v] ?? String(v);
     return typeof v === "object" ? JSON.stringify(v) : String(v);
   };
   return { label, show, table };
@@ -140,6 +151,8 @@ function namer(versions, itemTitle) {
 
 /** Ids of the elements both versions have, in each version's order. */
 const commonOrder = (a, b) => { const inA = new Set(a.map((e) => e.id)), inB = new Set(b.map((e) => e.id)); return [a.filter((e) => inB.has(e.id)).map((e) => e.id), b.filter((e) => inA.has(e.id)).map((e) => e.id)]; };
+/** Did the person change one of these keys too, and differently? */
+const clashes = (keys, base, draft, live) => keys.some((k) => !same(live[k], base[k])) && keys.some((k) => !same(live[k], draft[k]));
 const YOURS = "You changed this too. Keeping it replaces your version.";
 
 function jsonPieces(file, base, draft, live, itemTitle) {
@@ -173,12 +186,17 @@ function jsonPieces(file, base, draft, live, itemTitle) {
       const keys = changedKeys(type, l.key, from, el);
       if (!keys.length) continue;
       const own = mine.get(el.id);
-      const moved = keys.filter((k) => ["x", "y"].includes(k)), sized = keys.filter((k) => ["width", "height"].includes(k));
-      const details = l.key === "files" ? [{ key: "checked", after: keys.includes("path") ? `still fits, now at ${el.path}` : "still fits the code as it is now" }] : keys.filter((k) => !moved.includes(k) && !sized.includes(k)).map((k) => ({ key: k, before: show(k, from[k]), after: show(k, el[k]) }));
-      if (moved.length) details.push({ key: "position", after: "moved" });
-      if (sized.length) details.push({ key: "size", after: "resized" });
-      const clash = own ? keys.some((k) => !same(own[k], from[k]) && !same(own[k], el[k])) : true;
-      add({ slot: s, change: "changed", what: l.what, label: label(l.key, l.owner, el), details, edit: { ...at, keys }, conflict: !clash ? null : own ? YOURS : "You deleted this. Keeping the change brings it back.", refs: refsOf(l.key, l.owner, el), oldRefs: refsOf(l.key, l.owner, from) });
+      const moved = PLACED.has(l.key) && keys.some((k) => SPOT.includes(k)), sized = PLACED.has(l.key) && keys.some((k) => SIZE.includes(k));
+      const place = [...(moved ? SPOT : []), ...(sized ? SIZE : [])], says = keys.filter((k) => !place.includes(k));
+      const detail = (k) => ({ key: KEY_NAMES[k] ?? k, before: show(k, from[k]), after: show(k, el[k]) });
+      const details = l.key === "files" ? [{ key: "checked", after: keys.includes("path") ? `still fits, now at ${el.path}` : "still fits the code as it is now" }] : says.map(detail);
+      const placing = [...(keys.includes("parent") ? [detail("parent")] : []), ...(moved ? [{ key: "position", after: "moved" }] : []), ...(sized ? [{ key: "size", after: "resized" }] : [])];
+      const changed = { change: "changed", what: l.what, label: label(l.key, l.owner, el), refs: refsOf(l.key, l.owner, el), oldRefs: refsOf(l.key, l.owner, from) };
+      // The person deleted it: the only question is whether it comes back, so that is one piece.
+      if (!own) { add({ ...changed, slot: s, details: [...details, ...placing], edit: { ...at, keys }, conflict: "You deleted this. Keeping the change brings it back." }); continue; }
+      const isGroup = (r) => r.startsWith("nodes/"), ofPlace = (refs) => (l.key === "nodes" ? refs.filter(isGroup) : []), ofText = (refs) => (l.key === "nodes" ? refs.filter((r) => !isGroup(r)) : refs);
+      if (says.length) add({ ...changed, slot: s, details, edit: { ...at, keys: says }, conflict: says.some((k) => clashes([k], from, el, own)) ? YOURS : null, refs: ofText(changed.refs), oldRefs: ofText(changed.oldRefs) });
+      if (place.length) add({ ...changed, slot: `place/${s}`, drawnAs: `${file.path}#${says.length ? s : `place/${s}`}`, change: moved ? "moved" : "changed", details: placing, edit: { ...at, keys: place }, conflict: (moved && clashes(SPOT, from, el, own)) || (sized && SIZE.some((k) => clashes([k], from, el, own))) ? YOURS : null, refs: ofPlace(changed.refs), oldRefs: ofPlace(changed.oldRefs) });
     }
     for (const el of was.items) {
       if (l.items.some((e) => e.id === el.id)) continue;
@@ -210,7 +228,7 @@ function mergeJson(live, draft, chosen) {
       continue;
     }
     const source = listAt(draft, edit.key, edit.owner), el = source.find((e) => e.id === edit.id);
-    if (change === "changed" && at >= 0) {
+    if (change !== "added" && at >= 0) {
       for (const k of edit.keys) if (el[k] === undefined) delete items[at][k]; else items[at][k] = structuredClone(el[k]);
     } else if (at >= 0) items[at] = structuredClone(el);
     else {
@@ -270,7 +288,7 @@ export function buildReview(changes, titleOf = () => null) {
     if (COLLECTIONS[c.type]) {
       const [base, draft, live] = [c.base, c.draft, c.live].map(parse);
       if (![base, draft, live].every((d) => wellFormed(c.type, d))) { whole(); return file; }
-      Object.assign(file, { mode: "json", data: { base, draft, live }, pieces: [...file.pieces, ...jsonPieces(c, base, draft, live, itemTitle)] });
+      Object.assign(file, { mode: "json", itemTitle, data: { base, draft, live }, pieces: [...file.pieces, ...jsonPieces(c, base, draft, live, itemTitle)] });
       // Only the spelling of the file changed, such as its spaces or the order of keys.
       if (!file.pieces.length) { whole(); file.mode = "whole"; }
       return file;
@@ -384,11 +402,42 @@ function merged(file, edits) {
   return JSON.stringify(mergeJson(file.data.live, file.data.draft, edits), null, 2) + "\n";
 }
 
+/** Place and size of the shapes or tables that must not cover each other, by id. Groups are left out: they are there to lie under others. */
+function solidBoxes(type, data) {
+  if (type === "board") return new Map([...boxesOf(list(data.nodes))].filter(([, b]) => !CONTAINERS.has(b.kind)));
+  const entities = list(data.entities), places = placesOf(entities, list(data.relationships));
+  return new Map(entities.map((e) => [e.id, { ...places.get(e.id), ...tableSize(e) }]));
+}
+
 /**
- * A board or ERD to draw: the real file with every change of the agent in it and
- * removed things still there. `marks` tells which piece each element belongs to.
+ * Shapes or tables that would cover each other if the person applied these
+ * choices. Pairs that already do in the real file are left out: that is no news.
+ * @returns {{ ids: string[], names: string[], pieces: string[] }[]}  `pieces`: the choices about where the two stand
  */
-export function overlay(file) {
+export function overlaps(file, rejected) {
+  if (file.mode !== "json" || (file.type !== "board" && file.type !== "erd")) return [];
+  const { live, draft } = file.data, kept = file.pieces.filter((p) => p.edit && !rejected.has(p.id));
+  if (!kept.length) return [];
+  const data = mergeJson(live, draft, kept), now = solidBoxes(file.type, live), next = [...solidBoxes(file.type, data)];
+  const cover = (a, b) => !!a && !!b && a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  const { label } = namer([data], file.itemTitle), key = file.type === "board" ? "nodes" : "entities", out = [];
+  const name = (id) => label(key, null, data[key].find((e) => e.id === id));
+  next.forEach(([a, boxA], i) => {
+    for (const [b, boxB] of next.slice(i + 1)) {
+      if (!cover(boxA, boxB) || cover(now.get(a), now.get(b))) continue;
+      const about = file.pieces.filter((p) => p.edit?.key === key && [a, b].includes(p.edit.id) && (p.change === "added" || p.slot.startsWith("place/")));
+      out.push({ ids: [a, b], names: [name(a), name(b)], pieces: about.map((p) => p.id) });
+    }
+  });
+  return out;
+}
+
+/**
+ * A board or ERD to draw: the real file with the changes of the agent in it and
+ * removed things still there. A shape whose move is rejected stands where it
+ * would stay. `marks` tells which piece each element belongs to.
+ */
+export function overlay(file, rejected = new Set()) {
   const marks = new Map();
   if (file.mode === "whole") {
     const data = parse(file.draft ?? file.base ?? "");
@@ -396,8 +445,8 @@ export function overlay(file) {
   }
   if (file.mode !== "json") return null;
   const { live, draft } = file.data;
-  const edits = file.pieces.filter((p) => p.edit && p.change !== "removed" && !p.blocked);
+  const edits = file.pieces.filter((p) => p.edit && p.change !== "removed" && !p.blocked && !(p.slot.startsWith("place/") && rejected.has(p.id)));
   const data = mergeJson(live, draft, edits);
-  for (const p of file.pieces) if (p.edit?.id !== undefined) marks.set(slot(p.edit.key, p.edit.owner, p.edit.id), p);
+  for (const p of file.pieces) if (p.edit?.id !== undefined && (p.drawnAs ?? p.id) === p.id) marks.set(slot(p.edit.key, p.edit.owner, p.edit.id), p);
   return { data, marks };
 }

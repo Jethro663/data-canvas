@@ -223,7 +223,8 @@ The **Library** button at the top right opens eight architecture examples: layer
 
 Review is on by default. What an agent changes with `jdc` goes to a draft, and your files stay as they are. The agent itself sees its draft, so it can keep building on its own changes. The **Review** button at the top right shows how many files are waiting.
 
-- **Keep or reject each piece.** A piece is one shape, one line on a board, one field, one table, one link or one passage of text. Pieces that need each other move together: reject a table and the relationship to it goes too.
+- **Keep or reject each piece.** A piece is one shape, one line on a board, one field, one table, one link or one passage of text. What a shape says and where it stands are two pieces, so you can keep the new text and reject the move. Pieces that need each other move together: reject a table and the relationship to it goes too.
+- **Overlaps.** When your choices would put one shape or table on top of another, Review says which ones before you apply.
 - **Apply** writes what you kept, through the same history as every other save. What you rejected is dropped.
 - **Send back** writes nothing. The agent reads your note and the reasons you gave, corrects its draft and submits again.
 - **You keep working meanwhile.** Your own edits to the same file are merged. If you both changed the same thing, that piece is marked and starts as rejected, so your version stays unless you say otherwise.

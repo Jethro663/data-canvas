@@ -49,5 +49,8 @@ Use "-" as a file name to read from stdin. Patch ops:
   {"op":"set","key":"title","value":"..."}
   {"op":"add","collection":"nodes","value":{"kind":"service","label":"API","x":100,"y":80}}
   {"op":"update","collection":"entities/<entityId>/fields","id":"<fieldId>","set":{"nullable":false}}
+  {"op":"update","collection":"edges","id":"<edgeId>","set":{"fromHandle":"b","toHandle":"t"}}
+                                               sides of the shapes where a line leaves and arrives: t, r, b or l
+                                               (null, or left out in a new line: the app picks the best side)
   {"op":"remove","collection":"edges","id":"<edgeId>"}
   {"op":"add","collection":"entities/<entityId>/indexes","value":{"name":"users_email_idx","fields":["<fieldId>"],"unique":true}}
