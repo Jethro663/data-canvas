@@ -129,7 +129,7 @@ export function TraceView() {
               </ol>
             </section>
           )}
-          {!onlyGaps && complete.length > 0 && <section><h3>Complete ({complete.length})</h3><ol>{complete.map((c) => <Card key={c.r.id} {...c} />)}</ol></section>}
+          {!onlyGaps && complete.length > 0 && <section><h3>Without gaps ({complete.length})</h3><ol>{complete.map((c) => <Card key={c.r.id} {...c} />)}</ol></section>}
           {nothing && (
             <div className="tl-none">
               <Icon name="trace" size={44} />
