@@ -96,7 +96,9 @@ const key = (init) => page.evaluate(`void document.body.dispatchEvent(new Keyboa
 /** Addresses this app and its browser processes are connected to, from the system's own tables. */
 function connections(pid) {
   if (windows) {
-    const script = `$all = Get-CimInstance Win32_Process; $ids = @(${pid}); do { $n = $ids.Count; $ids = @($ids + ($all | Where-Object { $ids -contains $_.ParentProcessId }).ProcessId | Select-Object -Unique) } while ($ids.Count -gt $n); Get-NetTCPConnection | Where-Object { $ids -contains $_.OwningProcess -and $_.State -ne 'Listen' } | ForEach-Object { $_.RemoteAddress }`;
+    // Windows gives the number of a stopped process to a new one, and the children of the old one still name it as
+    // their parent. A real child is younger than its parent; without that rule, half the system can look like the app.
+    const script = `$all = Get-CimInstance Win32_Process; $born = @{}; $all | ForEach-Object { $born[$_.ProcessId] = $_.CreationDate }; $ids = @(${pid}); do { $n = $ids.Count; $ids = @($ids + ($all | Where-Object { $ids -contains $_.ParentProcessId -and $_.CreationDate -ge $born[$_.ParentProcessId] }).ProcessId | Select-Object -Unique) } while ($ids.Count -gt $n); Get-NetTCPConnection | Where-Object { $ids -contains $_.OwningProcess -and $_.State -ne 'Listen' } | ForEach-Object { $_.RemoteAddress }`;
     return execFileSync("powershell.exe", ["-NoProfile", "-Command", script], { encoding: "utf8" }).split(/\s+/).filter(Boolean);
   }
   if (platform === "darwin") {
