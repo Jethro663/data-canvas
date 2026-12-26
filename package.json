@@ -43,7 +43,7 @@
     "vite": "^8.4.3"
   },
   "license": "MIT",
-  "description": "J-D-C (Jethro's Data Canvas): local-first design documents, system diagrams and ERDs in one portable folder, with a CLI for coding agents.",
+  "description": "J-D-C (Joint Data Canvas): local-first design documents, system diagrams and ERDs in one portable folder, with a CLI for coding agents.",
   "engines": {
     "node": ">=20"
   }

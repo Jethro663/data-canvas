@@ -648,7 +648,7 @@ export default function App() {
     <Ctx.Provider value={ctx}>
       <div className="app">
         <header className="titlebar">
-          <div className="brand"><Icon name="logo" /><span>J-D-C</span></div>
+          <div className="brand"><img src="/logo.png" alt="" /><span>J-D-C</span></div>
           <MenuBar menus={menus} />
           <div className="center"><button className="search" title="Open a file by name (Ctrl+P)" onClick={() => setPalette('files')}><Icon name="search" />{ws ? ws.name : 'J-D-C'} <span className="key" style={{ opacity: .7 }}>Ctrl+P</span></button></div>
           {ws && <nav className="views" aria-label="Project views">

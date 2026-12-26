@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/banner.svg" alt="J-D-C: Jethro's Data Canvas" width="640">
+  <img src="docs/assets/banner.svg" alt="J-D-C: Joint Data Canvas" width="640">
 </p>
 
 ```
@@ -267,7 +267,7 @@ Settings you might change: default port (`--port` or `JDC_PORT`), where the runt
   └──────────────────────────────────────────────────────────────┘
 ```
 
-See [the product plan and roadmap](J-D-C%20-%20Jethros%20Data%20Canvas%20-%20Complete%20Product%20and%20Engineering%20Plan.md) for feature status and next steps. MIT licensed; see [CONTRIBUTING.md](CONTRIBUTING.md). The front page in `docs/site/` uses VT323 and IBM Plex Mono, under the SIL Open Font License 1.1, like the app's own fonts, [Inter](https://github.com/rsms/inter) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono). The icons are [Material Symbols](https://github.com/google/material-design-icons) (Apache 2.0) and [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) (MIT); their licenses are in `public/licenses/`. The colors follow [Material Theme](https://material-theme.com/docs/reference/color-palette/).
+See [the product plan and roadmap](J-D-C%20-%20Joint%20Data%20Canvas%20-%20Complete%20Product%20and%20Engineering%20Plan.md) for feature status and next steps. MIT licensed; see [CONTRIBUTING.md](CONTRIBUTING.md). The front page in `docs/site/` uses VT323 and IBM Plex Mono, under the SIL Open Font License 1.1, like the app's own fonts, [Inter](https://github.com/rsms/inter) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono). The icons are [Material Symbols](https://github.com/google/material-design-icons) (Apache 2.0) and [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) (MIT); their licenses are in `public/licenses/`. The colors follow [Material Theme](https://material-theme.com/docs/reference/color-palette/).
 
 ```
  C:/Home> Bye.

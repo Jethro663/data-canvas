@@ -9,7 +9,6 @@ import { FILES, UI } from './art'
 
 /** Our own, for which neither set has a picture. */
 const OWN: Record<string, ReactElement> = {
-  logo: <><path d="M240-840h160q50 0 85 35t35 85v160q0 50-35 85t-85 35H240q-50 0-85-35t-35-85v-160q0-50 35-85t85-35Z" /><path opacity=".6" d="M680-400h40q50 0 85 35t35 85v40q0 50-35 85t-85 35h-40q-50 0-85-35t-35-85v-40q0-50 35-85t85-35Z" /></>,
   dot: <circle cx="480" cy="-480" r="170" />,
 }
 
