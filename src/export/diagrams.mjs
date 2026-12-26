@@ -26,7 +26,7 @@ import { routeErd } from "../editors/erdRoute.mjs";
 const CARD_W = 190, CARD_H = 48;
 /** Default size per board shape. Keep in step with KINDS in BoardEditor.tsx. */
 const SHAPE_SIZE = { box: [160, 70], service: [160, 80], database: [150, 90], client: [160, 80], queue: [160, 60], storage: [150, 80], external: [160, 70], actor: [120, 60], decision: [130, 100], note: [180, 110], text: [180, 40], group: [360, 240], boundary: [420, 280], doc: [200, 90] };
-const CONTAINERS = new Set(["group", "boundary"]);
+export const CONTAINERS = new Set(["group", "boundary"]);
 /** Free space around a diagram, enough for lines that loop around the outside. */
 const PAD = 50;
 
@@ -58,7 +58,7 @@ const lineLabel = (text, x, y, m) => { const w = String(text).length * 6.6 + 10;
 // ---------------------------------------------------------------- boards
 
 /** Where each shape is on the board, by id. */
-function boxesOf(nodes) {
+export function boxesOf(nodes) {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   /** A child's x/y count from its parent; `seen` stops a parent loop in a broken file. */
   const place = (n, seen = new Set()) => {

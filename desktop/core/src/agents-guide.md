@@ -10,7 +10,7 @@ People edit it in the J-D-C app; coding agents may read and change it too.
 | --- | --- |
 | `{{home}}jdc.json` | Workspace manifest. Do not change `id` or `formatVersion`. |
 | `{{home}}docs/*.md` | Documents. Frontmatter: `id`, `title`, `type` (doc, requirement, decision, api, test-plan, ui-plan, note, glossary, meeting), `status` (draft, proposed, approved, implemented, outdated, archived), `tags`. |
-| `{{home}}boards/*.board.json` | System design canvases: `nodes` (id, kind, label, x, y, width?, height?, parent?, ref?) and `edges` (id, from, to, label?). |
+| `{{home}}boards/*.board.json` | System design canvases: `nodes` (id, kind, label, x, y, width?, height?, parent?, ref?) and `edges` (id, from, to, label?, style? solid|dashed, arrow? end|both|none, fromHandle?, toHandle?). |
 | `{{home}}models/*.erd.json` | ERDs: `entities` (id, name, fields[], x, y) with fields (id, name, type, pk, nullable, unique, default, references{entity, field}), optional `indexes` (id, name?, fields[] = field ids in column order, unique?, type? "fulltext") and `relationships` (from/to: entity, field?, cardinality one|many, optional). |
 | `{{home}}links.json` | Typed links between item ids: requires, depends_on, implements, documents, tests, uses, references, decided_by, related_to. |
 | `{{home}}pins/*.json` | Code files pinned to an item, one file per item. Change them with `jdc pin`. |
@@ -60,6 +60,15 @@ Patch ops for boards and ERDs: `set` {key, value}; `add` {collection, value};
 `update` {collection, id, set}; `remove` {collection, id}. Collections:
 `nodes`, `edges`, `entities`, `relationships`, `entities/<entityId>/fields`,
 `entities/<entityId>/indexes`. Removing a field also removes it from its entity's indexes.
+In `update`, a value of `null` removes that key.
+
+Lines on a board: `fromHandle` and `toHandle` are the sides of the shapes where a
+line leaves and arrives: `t` (top), `r` (right), `b` (bottom) or `l` (left). Leave
+them out in new lines and the app picks the best sides. A line that has them keeps
+them, so after you move a shape, look at its lines and set better sides, or `null`
+to let the app choose. In a review, the text of a shape and its place are separate
+choices, so leave enough space around shapes that you do not move.
+
 `{{jdc}} item sql <erd-id>` prints MySQL DDL for an ERD, indexes included.
 
 If the app is closed (`APP_UNAVAILABLE`), you may edit the files directly.
