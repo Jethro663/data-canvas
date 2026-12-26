@@ -23,6 +23,7 @@
 
 use crate::code::{Ignores, ImportFinder, is_code, is_secret_file, is_test, lines_of, routes_of};
 use crate::frontmatter;
+use crate::parts::Part;
 use crate::{impact, layout, pack, pins, sqlite};
 use crate::schemas::{self, FORMAT_VERSION, SCHEMAS, check_semantics, validate};
 use crate::timeline::{is_entry_path, parse_entry, refuse_entry};
@@ -37,7 +38,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{self, AtomicUsize};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, LazyLock, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use std::io::{self, ErrorKind, Write};
 use std::{fs, thread};
@@ -211,6 +212,9 @@ pub struct Tree<'a> {
     files: Vec<Row<'a>>,
 }
 
+/// Parts of a file with their fingerprints.
+pub type FoundParts = Arc<[(Part, String)]>;
+
 /// What the index knows about one file.
 pub struct Entry {
     pub path: String,
@@ -237,13 +241,15 @@ pub struct Entry {
     pub bytes: Option<Arc<[u8]>>,
     /// See `code::fingerprint`. Worked out when a pin asks for it.
     pub fingerprint: OnceLock<String>,
+    /// Parts that pins asked for, with their fingerprints (see `found` in pins.rs), so an unchanged file is read once.
+    pub parts: Mutex<HashMap<String, FoundParts>>,
 }
 
 impl Entry {
     fn blank(rel: &str) -> Entry {
         Entry {
             path: rel.into(), kind_of_file: item_type_of(rel), id: None, taken_id: None, title: base_name(rel).into(), rev: String::new(), mtime: 0.0, size: 0,
-            kind: None, status: None, tags: Vec::new(), refs: Vec::new(), links: Vec::new(), errors: Vec::new(), problems: Vec::new(), criteria: (0, 0), haystack: String::new(), bytes: None, fingerprint: OnceLock::new(),
+            kind: None, status: None, tags: Vec::new(), refs: Vec::new(), links: Vec::new(), errors: Vec::new(), problems: Vec::new(), criteria: (0, 0), haystack: String::new(), bytes: None, fingerprint: OnceLock::new(), parts: Mutex::default(),
         }
     }
 
@@ -1345,6 +1351,11 @@ impl Workspace {
         databases.sort_by_key(|(path, _)| *path);
         let databases: Vec<Value> = databases.into_iter().map(|(_, v)| v).collect();
         json!({ "files": files, "databases": databases, "cut": cut, "truncated": self.truncated })
+    }
+
+    /// The named parts of a code file that a pin can point at (parts.rs).
+    pub fn parts(&self, path: &str) -> Result<Value> {
+        pins::list_parts(self, path)
     }
 
     /// Pinned code: of one item, or of every item that has pins (rules in pins.rs).

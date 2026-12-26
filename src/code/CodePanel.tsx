@@ -1,13 +1,13 @@
 /**
- * The side of an item that is code. The panel shows the files pinned to the
- * open item, whether they changed since the item was last checked, and what a
+ * The side of an item that is code. The panel shows the code pinned to the
+ * open item, whole files or parts of them, whether it changed since the item was last checked, and what a
  * change here would touch. For an open code file it shows the items that
  * describe it. The rules are in desktop/core/src/pins.rs and desktop/core/src/impact.rs.
  *
  * StaleBanner is the message above an item whose pinned code changed.
  */
 import { useEffect, useState } from 'react'
-import { api, type Impact, type ImpactRow, type Pins } from '../api'
+import { api, placeOf, type Impact, type ImpactRow, type PinnedCode, type Pins } from '../api'
 import { useApp } from '../state'
 import { Icon, fileIcon } from '../icons'
 import { SCAN_PATH } from '../graphNav'
@@ -16,9 +16,10 @@ import '../scan/scan.css'
 
 const PINNABLE = ['doc', 'board', 'erd']
 const STATES = {
-  ok: { label: 'checked', about: 'This file is as it was when the item was last checked.' },
-  changed: { label: 'changed', about: 'This file changed since the item was last checked.' },
-  moved: { label: 'moved', about: 'The same file is now somewhere else. "Still right" follows it.' },
+  ok: { label: 'checked', about: 'This code is as it was when the item was last checked.' },
+  changed: { label: 'changed', about: 'This code changed since the item was last checked.' },
+  moved: { label: 'moved', about: 'The same code is now somewhere else. "Still right" follows it.' },
+  lost: { label: 'lost', about: 'This part is not in the file any more. It may have a new name.' },
   missing: { label: 'missing', about: 'This file does not exist any more. Remove the pin, or pin the file that replaced it.' },
 }
 
@@ -32,6 +33,7 @@ export function CodePanel() {
   const [found, setFound] = useState<{ path: string; pins: Pins | null; impact: Impact } | null>(null)
   const [error, setError] = useState('')
   const [typed, setTyped] = useState({ path: '', text: '' })
+  const [narrowing, setNarrowing] = useState('')
 
   useEffect(() => {
     if (!shown) return
@@ -45,13 +47,14 @@ export function CodePanel() {
   // What was typed belongs to one item.
   const find = typed.path === shown ? typed.text : ''
   const setFind = (text: string) => setTyped({ path: shown ?? '', text })
-  const change = (body: { add?: string[]; remove?: string[]; check?: true | string[] }) =>
-    api.changePins({ item: shown!, ...body }).then((pins) => { setFound((f) => (f?.path === shown ? { ...f, pins } : f)); setFind('') }).catch((e) => app.toast((e as Error).message, 'error'))
+  const change = (body: { add?: string[]; remove?: string[]; check?: true | string[]; move?: { from: string; to: string } }) =>
+    api.changePins({ item: shown!, ...body }).then((pins) => { setFound((f) => (f?.path === shown ? { ...f, pins } : f)); setFind(''); setNarrowing('') }).catch((e) => app.toast((e as Error).message, 'error'))
 
   if (!shown) return <StaleList />
   const now = found?.path === shown ? found : null
   const files = now?.pins?.files ?? []
   const pinned = new Set(files.map((f) => f.path))
+  const open = (f: PinnedCode) => f.state !== 'missing' && app.openPath(f.now ?? f.path, f.lines && { anchor: `L${f.lines[0]}` })
   const term = find.trim().toLowerCase()
   const matches = term ? app.tree.files.filter((f) => f.type === 'file' && !pinned.has(f.path) && f.path.toLowerCase().includes(term)).slice(0, 8) : []
   return (
@@ -66,14 +69,21 @@ export function CodePanel() {
         {error && <div className="pad sev-error">{error}</div>}
         {pinnable && <>
           <div className="section-head">Pinned code ({files.length})</div>
-          {now && !files.length && <div className="empty">Pin the files that build this item. When one of them changes, the item is marked, so its text does not go out of date unseen.</div>}
-          {files.map((f) => (
-            <div key={f.path} className="tree-row" title={`${f.path}\n${STATES[f.state].about}${f.now ? `\nNow: ${f.now}` : ''}`} onClick={() => f.state !== 'missing' && app.openPath(f.now ?? f.path)}>
-              <FileName path={f.now ?? f.path} />
-              <span className={`chip${f.state === 'ok' ? '' : ' stale'}`}>{STATES[f.state].label}</span>
-              <button className="icon-btn" title="Remove this pin" aria-label={`Remove the pin of ${f.path}`} onClick={(e) => { e.stopPropagation(); change({ remove: [f.path] }) }}><Icon name="close" /></button>
-            </div>
-          ))}
+          {now && !files.length && <div className="empty">Pin the files that build this item, or only the functions. When one of them changes, the item is marked, so its text does not go out of date unseen.</div>}
+          {files.map((f) => {
+            const place = placeOf(f), choosing = f.state === 'lost' || narrowing === place
+            return (
+              <div key={place}>
+                <div className={`tree-row${f.part ? ' two' : ''}`} title={`${place}\n${STATES[f.state].about}${f.now ? `\nNow: ${placeOf({ path: f.now, part: f.partNow ?? f.part })}` : ''}`} onClick={() => open(f)}>
+                  <PinName pin={f} />
+                  <span className={`chip${f.state === 'ok' ? '' : ' stale'}`}>{STATES[f.state].label}</span>
+                  {!f.part && f.state !== 'missing' && <button className={`icon-btn${choosing ? ' on' : ''}`} title="Pin only a part of this file" aria-label={`Pin only a part of ${f.path}`} aria-expanded={choosing} onClick={(e) => { e.stopPropagation(); setNarrowing(choosing ? '' : place) }}><Icon name="codeBlock" /></button>}
+                  <button className="icon-btn" title="Remove this pin" aria-label={`Remove the pin of ${place}`} onClick={(e) => { e.stopPropagation(); change({ remove: [place] }) }}><Icon name="close" /></button>
+                </div>
+                {choosing && <PartPicker pin={f} path={f.now ?? f.path} onPick={(part) => change({ move: { from: place, to: `${f.now ?? f.path} @ ${part}` } })} />}
+              </div>
+            )
+          })}
           {files.some((f) => f.state === 'changed' || f.state === 'moved') && <div className="pad"><button className="btn small" title="Mark the item as checked against its code as it is now" onClick={() => change({ check: true })}>Still right</button></div>}
           <div className="pad"><input className="input" placeholder="Pin a file: type part of its name" aria-label="Pin a file" value={find} onChange={(e) => setFind(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && matches[0]) change({ add: [matches[0].path] }); if (e.key === 'Escape') setFind('') }} /></div>
@@ -83,6 +93,47 @@ export function CodePanel() {
         {now && <ImpactLists impact={now.impact} listed={pinned} />}
       </div>
     </>
+  )
+}
+
+/** A pinned file, or a pinned part with its file below it. */
+function PinName({ pin }: { pin: PinnedCode }) {
+  const path = pin.now ?? pin.path
+  if (!pin.part) return <FileName path={path} />
+  const ic = fileIcon(path, 'file')
+  return <><span className="ficon" style={{ color: ic.color }}><Icon name={ic.name} /></span><span className="name">{pin.partNow ?? pin.part}<small className="muted">{path.split('/').pop()}{pin.lines && `, lines ${pin.lines[0]} to ${pin.lines[1]}`}</small></span></>
+}
+
+/**
+ * Chooses a function, class or block of a file: to pin less than the whole file,
+ * or to say where a lost part went. Names come from the service. What has no
+ * name can be found by typing a piece of its first line.
+ */
+function PartPicker({ pin, path, onPick }: { pin: PinnedCode; path: string; onPick: (part: string) => void }) {
+  const app = useApp()
+  const [parts, setParts] = useState<{ name: string; lines: [number, number] }[] | null>(null)
+  const [text, setText] = useState('')
+  useEffect(() => {
+    let current = true
+    api.parts(path).then((r) => { if (current) setParts(r.parts) }).catch(() => { if (current) setParts([]) })
+    return () => { current = false }
+  }, [path, app.tree])
+  const term = text.trim(), low = term.toLowerCase(), maybe = pin.maybe ?? []
+  // The likely new names come first. A name can be there twice; then only a piece of its line tells which.
+  const known = (parts ?? []).filter((p, i, all) => all.findIndex((q) => q.name === p.name) === i)
+  const rows = [...known.filter((p) => maybe.includes(p.name)), ...known.filter((p) => !maybe.includes(p.name))].filter((p) => p.name.toLowerCase().includes(low))
+  const lost = pin.state === 'lost'
+  return (
+    <div className="part-picker">
+      {lost && <p>{maybe.length ? `"${pin.part}" is now called "${maybe[0]}", it seems. Is that right?` : `"${pin.part}" is not in this file any more. Where did it go?`}</p>}
+      <input className="input" placeholder="Name, or a piece of its first line" aria-label={lost ? `Where ${pin.part} went` : 'Part to pin'} value={text} onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && term) onPick(rows[0]?.name ?? term); if (e.key === 'Escape') setText('') }} />
+      <div className="rows">
+        {rows.map((p) => <button key={p.name} className="tree-row" onClick={() => onPick(p.name)}><span className="name">{p.name}</span>{maybe.includes(p.name) && <span className="chip">same code</span>}<span className="meta">{p.lines[0]} to {p.lines[1]}</span></button>)}
+        {term && !rows.some((p) => p.name === term) && <button className="tree-row" onClick={() => onPick(term)}><span className="name">Find the line with &quot;{term}&quot;</span></button>}
+        {parts && !parts.length && !term && <div className="empty">No names were found in this file. Type a piece of the line where the part starts.</div>}
+      </div>
+    </div>
   )
 }
 
@@ -158,18 +209,18 @@ export function StaleBanner({ path, onShow }: { path: string; onShow: () => void
   const app = useApp()
   const [pins, setPins] = useState<Pins | null>(null)
   useEffect(() => { let current = true; api.pins(path).then((p) => { if (current) setPins(p) }).catch(() => {}); return () => { current = false } }, [path, app.tree])
-  const names = (state: string) => (pins?.files ?? []).filter((f) => f.state === state).map((f) => f.path.split('/').pop())
-  const changed = names('changed'), missing = names('missing')
-  if (!changed.length && !missing.length) return null
+  const names = (state: string) => (pins?.files ?? []).filter((f) => f.state === state).map((f) => { const file = f.path.split('/').pop()!; return f.part ? `${f.part} in ${file}` : file })
+  const changed = names('changed'), missing = names('missing'), lost = names('lost')
+  if (!changed.length && !missing.length && !lost.length) return null
   // The scan can answer part of the question, for the items it compares.
   const rows = app.scan.result?.rows.filter((r) => r.item?.path === path && !app.scan.ignored.has(ignoreKey(r))).length ?? 0
   const say = (list: (string | undefined)[], verb: string) => (list.length ? `${list.slice(0, 3).join(', ')}${list.length > 3 ? ` and ${list.length - 3} more` : ''} ${verb}` : '')
   return (
     <div className="banner warn">
       <Icon name="code" size={18} />
-      <span className="grow">{[say(changed, 'changed'), say(missing, missing.length > 1 ? 'are missing' : 'is missing')].filter(Boolean).join('; ')} since this was last checked. {rows ? `The code scan found ${rows} difference${rows > 1 ? 's' : ''}.` : 'Does it still fit?'}</span>
+      <span className="grow">{[say(changed, 'changed'), say(missing, missing.length > 1 ? 'are missing' : 'is missing'), say(lost, lost.length > 1 ? 'are not there any more' : 'is not there any more')].filter(Boolean).join('; ')} since this was last checked. {rows ? `The code scan found ${rows} difference${rows > 1 ? 's' : ''}.` : 'Does it still fit?'}</span>
       <button className="btn secondary small" onClick={rows ? () => app.openPath(SCAN_PATH, { view: 'scan' }) : onShow}>Show</button>
-      {!missing.length && !rows && <button className="btn small" title="Mark this item as checked against its code as it is now" onClick={() => api.changePins({ item: path, check: true }).then((p) => { setPins(p); app.toast('Marked as checked.') }).catch((e) => app.toast((e as Error).message, 'error'))}>Still right</button>}
+      {!missing.length && !lost.length && !rows && <button className="btn small" title="Mark this item as checked against its code as it is now" onClick={() => api.changePins({ item: path, check: true }).then((p) => { setPins(p); app.toast('Marked as checked.') }).catch((e) => app.toast((e as Error).message, 'error'))}>Still right</button>}
     </div>
   )
 }

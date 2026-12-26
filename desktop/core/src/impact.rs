@@ -14,7 +14,7 @@
 //!              it; and test plans linked to it
 
 use crate::code::{ImportFinder, is_test};
-use crate::pins::{pin_files, pins_of, stale_ids};
+use crate::pins::{Pin, pin_files, pins_of, stale_ids};
 use crate::util::*;
 use crate::workspace::{Workspace, is_item};
 use indexmap::{IndexMap, IndexSet};
@@ -83,14 +83,9 @@ pub fn build(ws: &Workspace, id_or_path: &str) -> Result<Value> {
     let live = |k: &str| nodes.get(k).is_some_and(|n| !is_true(n, "missing") && text(n, "status") != "archived");
     let title = |k: &str| nodes.get(k).map_or("", |n| text(n, "title"));
     let stale = stale_ids(ws);
-    let pins: IndexMap<String, Vec<String>> = pin_files(ws)
-        .into_keys()
-        .filter(|id| live(id) || *id == own)
-        .map(|id| {
-            let files = pins_of(ws, &id).iter().filter_map(|p| p.place().map(String::from)).collect();
-            (id, files)
-        })
-        .collect();
+    let places: IndexMap<String, Vec<Pin>> = pin_files(ws).into_keys().filter(|id| live(id) || *id == own).map(|id| (id.clone(), pins_of(ws, &id))).collect();
+    let files_of = |pins: &Vec<Pin>| pins.iter().filter_map(Pin::place).map(String::from).collect::<IndexSet<_>>().into_iter().collect();
+    let pins: IndexMap<String, Vec<String>> = places.iter().map(|(id, pins)| (id.clone(), files_of(pins))).collect();
     let pinned_to = |file: &str| -> Vec<String> { pins.iter().filter(|(_, files)| files.iter().any(|f| f == file)).map(|(id, _)| id.clone()).collect() };
 
     // Who imports whom, from every code file.
@@ -163,7 +158,10 @@ pub fn build(ws: &Workspace, id_or_path: &str) -> Result<Value> {
     }
     if target_is_item {
         for f in &seed_files {
-            for k in pinned_to(f).iter().filter(|k| **k != own) {
+            // Two items about different functions of one file do not describe the same code.
+            let mine = |p: &&Pin| p.place() == Some(f);
+            let shares = |k: &str| places[&own].iter().filter(mine).any(|a| places[k].iter().any(|b| a.shares(b)));
+            for k in pinned_to(f).iter().filter(|k| **k != own && shares(k)) {
                 put(&mut break_items, k, || format!("also describes {f}"));
             }
         }

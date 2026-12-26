@@ -70,7 +70,7 @@ Every picture is the real app. [`docs/site/shots.mjs`](docs/site/shots.mjs) take
 | App shell | VS Code style layout with every button on top: menus and project views in the title bar, panels above the side bar, and the open file's actions beside its tab. Explorer with drag-and-drop and keyboard, quick open (`Ctrl+P`), command palette (`Ctrl+Shift+P`), search (`Ctrl+Shift+F`), tabs, split editor (`Ctrl+\`), links, problems, history and trash panels, dark (Material Oceanic, the default) and light themes. The look is one stylesheet, `src/index.css`. |
 | Workspace graph | One canvas showing every document, board and ERD and how they link: typed links from `links.json` plus `[[id]]` mentions, Markdown links and board cards. A big workspace opens at a size you can read; the small map and **Find an item** take you around it. Point at a card to see its full name and what it links to. Filter by type, focus on one item to see what it touches (1 to 3 links away), spot broken links and unlinked items, double-click to open. Export PNG or SVG. |
 | Traceability report | One card per requirement, unfinished ones first, each with the same three stops: implemented, tested, criteria checked. A gap is an empty dashed ring. Below them are the loose ends: test plans that test nothing, broken links. Only typed links count; a mention is not a test. Export Markdown or CSV (also `jdc trace --format md`). |
-| Code and packs | Keep the code in the same folder and pin the files that build an item to it. When one of them changes, the item is marked **stale** until you or an agent say it is still right. The **Code** panel also shows what a change touches: what to read again, what may break, which tests to run. **Make a pack** gives one Markdown file with the item, what it links to and its code, inside a token budget, to paste into any agent. |
+| Code and packs | Keep the code in the same folder and pin the files that build an item to it, or only one function of a file. When it changes, the item is marked **stale** until you or an agent say it is still right. The **Code** panel also shows what a change touches: what to read again, what may break, which tests to run. **Make a pack** gives one Markdown file with the item, what it links to and its code, inside a token budget, to paste into any agent. |
 | Code scan | Reads the code in the folder and drafts a board of its parts, an ERD of its tables, a list of its API routes and the pins between them. The draft waits in **Review**, where you keep or reject each part. Later the same scan compares: tables, columns, routes and parts that are in the code and not on the canvas, or the other way round. Tick what the canvas should take over, ignore what you planned that way, or copy the list for an agent. See [what it can and cannot read](#code-scan). |
 | Share | **File > Export** saves the whole project as one HTML file: every document, board and ERD, the images in documents, the graph and the traceability report. Anyone can open it in a browser, on a phone too, without this app or the internet. It reads like an editor: list on the left, tabs, outline, search (`/`), and dark, light and book themes. It leaves out `AGENTS.md`, `CLAUDE.md`, other files, history and trash. It is a copy to read, not to edit. |
 | Safety | Every overwrite keeps the previous version in `.jdc/history/`: the newest 20, then one per hour of work. Deletes go to `.jdc/trash/`, also when another program deletes a document, board or ERD while the app is open. If a file changes on disk while you have unsaved edits, you choose: compare, load theirs or keep yours. |
@@ -138,7 +138,7 @@ my-project/
     boards/*.board.json   system design boards
     models/*.erd.json     ERDs
     assets/               images used by documents and exported diagrams
-    pins/*.json           code files pinned to an item, one file per item
+    pins/*.json           code pinned to an item, one file per item
     timeline/             one Markdown file per timeline entry; the app adds to it and does not rewrite it
   .jdc/                   the app's own data; its .gitignore keeps it out of Git
     history/              previous versions (safe to delete to save space)
@@ -171,6 +171,7 @@ jdc link add doc-test01 tests doc-signin01
 jdc graph --focus doc-signin01 --depth 2         # everything within two links of the requirement
 jdc trace                                        # requirements nothing implements or tests, and other gaps
 jdc pin add doc-signin01 src/auth/signIn.ts      # this code belongs to that item
+jdc pin add doc-signin01 "src/auth/session.ts @ createSession"  # only this function of the file
 jdc pin list --stale                             # items whose code changed since they were last checked
 jdc impact src/auth/session.ts                   # what to read again, what may break, which tests to run
 jdc pack doc-signin01 --mode fix --budget 32k    # one Markdown file: the item, its links and its code
@@ -186,10 +187,11 @@ An agent can also edit the files directly. The app notices and records those cha
 ### Code, packs and stale marks
 
 - **Pins.** Drag a file from the Explorer onto the Code panel, type part of its name there, or use `jdc pin add`. J-D-C remembers a fingerprint of the file. Line endings do not count as a change, and a file that only moved is found again.
-- **Stale.** An item is stale when a pinned file changed or is gone. Read the item, correct it if needed, then press **Still right** (`jdc pin check`). Nobody types a status, so nobody can forget to.
+- **Part of a file.** Press **Pin only a part of this file** next to a pinned file and pick a function or class, or type a piece of the line where the part starts. Then only a change in those lines counts, and a pack holds only them. On the command line this is `"src/auth.ts @ loginUser"`, and `jdc pin parts <file>` lists the names. No line numbers: code moves. When a function gets a new name, the Code panel asks where it went and points at the one with the same code. A function that moved to another file unchanged is found again.
+- **Stale.** An item is stale when its pinned code changed or is gone. Read the item, correct it if needed, then press **Still right** (`jdc pin check`). Nobody types a status, so nobody can forget to.
 - **Pack.** Three modes: *build*, *fix* and *review*; the last two include the code of the tests. First comes the item, then pinned code, linked items, and code found by the item's words and API routes. A file that is too long becomes an outline of what it defines. What did not fit is listed.
 - **Secrets.** Files such as `.env` and private keys never go into a pack, and values that look like passwords, keys or tokens become `[removed]`. No filter knows every secret, so read a pack before you send it to anyone.
-- **Limits.** Imports and definitions are found with patterns (`desktop/core/src/code-rules.json`), not a compiler. They cover the common languages and can miss code that is loaded by a computed name. In C#, Java and Kotlin a file counts as using the files whose types it names, so calls of C# extension methods are missed. Files over 400 KB and what `.gitignore` names are left out. Token counts are estimates.
+- **Limits.** Imports, definitions and the ends of functions are found with patterns and brackets (`desktop/core/src/code-rules.json`, `parts.rs`), not a compiler. They cover the common languages and can miss code that is loaded by a computed name. In C#, Java and Kotlin a file counts as using the files whose types it names, so calls of C# extension methods are missed. Files over 400 KB and what `.gitignore` names are left out. Token counts are estimates.
 
 ### Code scan
 

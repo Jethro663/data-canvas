@@ -9,6 +9,7 @@ pub mod guide;
 pub mod impact;
 pub mod layout;
 pub mod pack;
+pub mod parts;
 pub mod pins;
 pub mod review;
 pub mod schemas;

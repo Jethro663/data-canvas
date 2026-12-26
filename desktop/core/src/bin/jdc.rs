@@ -219,12 +219,20 @@ fn run(args: Vec<String>) -> Result<Output> {
         }
         ("pin", "add" | "remove" | "check") => {
             let files = words.get(3..).unwrap_or_default();
-            let item = need(2, &format!("pin {sub} <item> <file>..."))?;
+            let item = need(2, &format!("pin {sub} <item> <file or 'file @ part'>..."))?;
             if files.is_empty() && sub != "check" {
-                need(3, &format!("pin {sub} <item> <file>..."))?;
+                need(3, &format!("pin {sub} <item> <file or 'file @ part'>..."))?;
             }
             let mut body = json!({ "item": item });
             body[sub] = if files.is_empty() { json!(true) } else { json!(files) };
+            app.post("/api/pins", &body)?
+        }
+        ("pin", "parts") => {
+            app.get(&format!("/api/parts{}", query(&[("path", Some(need(2, "pin parts <file>")?))])))?
+        }
+        ("pin", "move") => {
+            let usage = "pin move <item> <from> <to>";
+            let body = json!({ "item": need(2, usage)?, "move": { "from": need(3, usage)?, "to": need(4, usage)? } });
             app.post("/api/pins", &body)?
         }
         ("pin", _) => return Err(invalid(format!("Unknown pin command \"{sub}\". Run jdc help."))),
