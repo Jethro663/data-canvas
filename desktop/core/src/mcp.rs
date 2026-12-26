@@ -300,7 +300,9 @@ fn tools() -> Vec<Value> {
         })),
         tool("unlink_items", "Remove a link", false, "Remove a link between two items.", &["link"], json!({ "link": words("Id of the link, from the links in read_item.") })),
         tool("pin_code", "Pin code to an item", false, "Say which code belongs to an item, or that a stale item still fits its code. Pin the few files that explain it best.", &["item"], json!({
-            "item": item(), "add": texts("Paths of code files to pin."), "remove": texts("Pinned paths to take off."),
+            "item": item(), "add": texts("Code to pin: the path of a file, or one function, class or block of it as \"src/auth.ts @ loginUser\", \"src/auth.ts @ Account.login\" or a piece of its first line. Prefer the part when the item is about only that part of a larger file."),
+            "remove": texts("Pinned code to take off, written the same way."),
+            "move": { "type": "object", "properties": { "from": words("The pinned code as it is written now."), "to": words("Where it is now.") }, "required": ["from", "to"], "description": "For a pin with the state lost, such as after a rename: say where its code went. Also narrows a pinned file to a part of it." },
             "still_fits": { "type": "boolean", "description": "true: you read the item and it is right for the code as it is now. Clears the stale mark. Never confirm it unread." },
         })),
         tool("submit_work", "Submit your work", false, "Tell the person that your changes are ready, with your reasons. Call it once, when everything that belongs together is done. While review is on this asks for their decision; while it is off this writes the timeline entry.", &["title", "why"], json!({
@@ -394,10 +396,13 @@ fn call_tool(name: &str, args: &Value, client: &Value, gone: &dyn Fn() -> bool) 
         "unlink_items" => app.call("DELETE", &format!("/api/links/{}", encode(text(args, "link"))), None).map(held),
         "pin_code" => {
             let mut body = json!({ "item": args["item"], "add": list(args, "add"), "remove": list(args, "remove") });
+            if args["move"].is_object() {
+                body["move"] = args["move"].clone();
+            }
             if is_true(args, "still_fits") {
                 body["check"] = json!(true);
-            } else if list(args, "add").is_empty() && list(args, "remove").is_empty() {
-                return Err(invalid("Nothing to change: pass add, remove or still_fits."));
+            } else if !args["move"].is_object() && list(args, "add").is_empty() && list(args, "remove").is_empty() {
+                return Err(invalid("Nothing to change: pass add, remove, move or still_fits."));
             }
             app.post("/api/pins", &body).map(held)
         }

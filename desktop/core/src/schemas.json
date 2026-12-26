@@ -535,7 +535,7 @@
     }
   },
   "pins": {
-    "title": "Code files pinned to one item (jdc/pins/<item id>.json). Change it with `jdc pin`, which works out the fingerprints.",
+    "title": "Code pinned to one item (jdc/pins/<item id>.json). Change it with `jdc pin`, which works out the fingerprints.",
     "type": "object",
     "required": [
       "formatVersion",
@@ -568,9 +568,18 @@
               "type": "string",
               "minLength": 1
             },
+            "part": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The function, class or block this pin is about, such as loginUser or Account.login. Without it, the whole file."
+            },
+            "match": {
+              "enum": ["text"],
+              "description": "Set when part is a piece of the first line of the block and not a name."
+            },
             "fingerprint": {
               "type": "string",
-              "description": "Content of the file when it was last checked against the item."
+              "description": "Content of the file or part when it was last checked against the item."
             },
             "checked": {
               "type": "string"

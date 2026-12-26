@@ -565,6 +565,7 @@ fn workspace_api(ws: &mut Workspace, call: &Call, actor: &str, mut summary: Valu
         ("GET", "/api/code") => return ok(&ws.code_for_scan()),
         ("GET", "/api/pins") => return ok(&ws.pins(q("item"))?),
         ("POST", "/api/pins") => return done(200, ws.change_pins(&call.json()?, actor)?),
+        ("GET", "/api/parts") => return ok(&ws.parts(q("path").unwrap_or(""))?),
         ("GET", "/api/impact") => return ok(&ws.impact(q("item").unwrap_or(""))?),
         ("GET", "/api/pack") => {
             let pack = ws.pack(q("item").unwrap_or(""), q("budget"), q("mode").unwrap_or("build"))?;

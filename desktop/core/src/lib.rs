@@ -12,6 +12,7 @@ pub mod impact;
 pub mod layout;
 pub mod mcp;
 pub mod pack;
+pub mod parts;
 pub mod pins;
 pub mod review;
 pub mod schemas;

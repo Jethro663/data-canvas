@@ -75,8 +75,12 @@ type ReviewSummary = { note?: string; kept: string[]; rejected: { label: string;
 /** Code pinned to an item (states are explained in desktop/core/src/pins.rs). */
 export interface Pins {
   item: string; title: string | null; path: string | null; type: ItemType | null; stale: boolean
-  files: { path: string; state: 'ok' | 'changed' | 'moved' | 'missing'; now?: string; checked: string | null; by: string | null }[]
+  files: PinnedCode[]
 }
+/** `part` is the pinned function or block (none: the whole file), `lines` where it is now, `maybe` its likely new names when it is lost. */
+export interface PinnedCode { path: string; part?: string; state: 'ok' | 'changed' | 'moved' | 'missing' | 'lost'; now?: string; partNow?: string; lines?: [number, number]; maybe?: string[]; checked: string | null; by: string | null }
+/** How a pin is written for the API and `jdc`. */
+export const placeOf = (f: { path: string; part?: string }) => (f.part ? `${f.path} @ ${f.part}` : f.path)
 /** What a change touches (desktop/core/src/impact.rs). */
 export interface ImpactRow { path: string; title?: string; why: string }
 export interface Impact { reRead: { items: ImpactRow[]; code: ImpactRow[] }; mayBreak: { items: ImpactRow[]; code: ImpactRow[] }; tests: { files: ImpactRow[]; plans: ImpactRow[] }; more: number }
@@ -160,7 +164,8 @@ export const api = {
   traceabilityText: async (format: 'md' | 'csv') => { const t = await ensureToken(); const r = await fetch(`/api/traceability?format=${format}`, { headers: { 'X-JDC-Token': t } }); if (!r.ok) throw new Error(`Export failed (HTTP ${r.status})`); return r.text() },
   allPins: () => call<Pins[]>('GET', '/api/pins'),
   pins: (item: string) => call<Pins>('GET', `/api/pins?item=${enc(item)}`),
-  changePins: (body: { item: string; add?: string[]; remove?: string[]; check?: true | string[] }) => call<Pins>('POST', '/api/pins', body),
+  changePins: (body: { item: string; add?: string[]; remove?: string[]; check?: true | string[]; move?: { from: string; to: string } }) => call<Pins>('POST', '/api/pins', body),
+  parts: (path: string) => call<{ path: string; parts: { name: string; lines: [number, number] }[] }>('GET', `/api/parts?path=${enc(path)}`),
   impact: (item: string) => call<Impact>('GET', `/api/impact?item=${enc(item)}`),
   pack: (item: string, mode: Pack['mode'], budget: number) => call<Pack>('GET', `/api/pack?item=${enc(item)}&mode=${mode}&budget=${budget}`),
   links: () => call<LinkRow[]>('GET', '/api/links'),

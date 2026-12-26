@@ -29,8 +29,14 @@ jdc — work with the running J-D-C app (all output is JSON)
   jdc impact <id|path>                         before changing an item or code file: what to read again, what may break,
                                                which tests to run
   jdc pin list [--stale]                       code pinned to items, and which items are stale because it changed
-  jdc pin add <item> <file>... | jdc pin remove <item> <file>...
-  jdc pin check <item> [<file>...]             the item still fits its code as it is now (clears the stale mark)
+  jdc pin add <item> <code>... | jdc pin remove <item> <code>...
+                                               <code> is a file, or one function, class or block of it: "src/auth.ts @ login",
+                                               "src/auth.ts @ Account.login", or a piece of its first line:
+                                               "src/auth.ts @ const save = ("
+  jdc pin check <item> [<code>...]             the item still fits its code as it is now (clears the stale mark)
+  jdc pin move <item> <from> <to>              the pinned code has a new name or file, or pin only a part of the file;
+                                               stays stale when the code changed too
+  jdc pin parts <file>                         names in a file that can be pinned, with their lines
   jdc problems
   jdc file read <path> | jdc file write <path> (--content TEXT | --content-file F) [--if-revision R]
   jdc file move <from> <to> | jdc file mkdir <path>

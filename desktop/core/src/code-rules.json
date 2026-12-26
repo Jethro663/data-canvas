@@ -68,6 +68,14 @@
     ],
     ".sh": [{ "re": "^(?:function[ \\t]+)?([0-9A-Za-z_-]+)[ \\t]*\\(\\)" }]
   },
+  "owners": {
+    ".rs": [{ "re": "^[ \\t]*(?:unsafe[ \\t]+)?impl(?:<.*?>)?[ \\t]+(?:.*[ \\t]for[ \\t]+)?&?([0-9A-Za-z_]+)" }],
+    ".go": [{ "re": "^func[ \\t]+\\((?:[0-9A-Za-z_]+[ \\t]+)?\\*?([0-9A-Za-z_]+)" }]
+  },
+  "blocks": {
+    ".py .rb .sh .yaml .yml .toml .html": "indent",
+    ".sql": "sql"
+  },
   "byName": {
     ".cs": {
       "type": "^[ \\t]*(?:(?:public|private|protected|internal|static|abstract|sealed|partial|readonly|ref|file|unsafe|new)[ \\t]+)*(?:class|interface|enum|struct|record[ \\t]+class|record[ \\t]+struct|record)[ \\t]+([0-9A-Za-z_]+)",

@@ -159,8 +159,27 @@ for (const name of (process.env.JDC_BROWSERS || "chromium").split(",")) {
     await banner.getByRole("button", { name: "Still right" }).click();
     await banner.waitFor({ state: "detached" });
     await page.getByLabel("Pin a file").waitFor();
+    // Only one function of the file: a change elsewhere does not count, and a new name is asked about.
+    await fs.writeFile(code, "// Reads.\nexport function read() {\n  return 1;\n}\n\nexport function write() {\n  return 2;\n}\n");
+    await banner.waitFor();
+    await banner.getByRole("button", { name: "Still right" }).click();
+    await banner.waitFor({ state: "detached" });
+    await page.getByRole("button", { name: `Pin only a part of src/${name}.ts` }).click();
+    await page.locator(".part-picker button", { hasText: "write" }).waitFor();
+    await shot("parts");
+    await page.locator(".part-picker button", { hasText: "write" }).click();
+    await page.locator(".code-panel .tree-row", { hasText: "lines 6 to 8" }).waitFor();
+    await fs.writeFile(code, (await fs.readFile(code, "utf8")).replace("return 1", "return 10").replace("write", "save"));
+    await page.locator(".banner:visible", { hasText: `write in ${name}.ts is not there any more` }).waitFor();
+    await page.getByText('"write" is now called "save", it seems.').waitFor();
+    await shot("lost-part");
+    await page.locator(".part-picker button", { hasText: "save" }).click();
+    await page.locator(".code-panel .tree-row", { hasText: "save" }).locator(".chip", { hasText: "checked" }).waitFor();
+    await page.locator(".code-panel .tree-row", { hasText: "lines 6 to 8" }).click();
+    await page.locator(".cm-activeLineGutter:visible", { hasText: "6" }).first().waitFor(); // it opens at the function
+    await openFile("Sign-in requirement");
     // Leave no pin behind for the next browser.
-    await page.getByRole("button", { name: `Remove the pin of src/${name}.ts` }).click();
+    await page.getByRole("button", { name: `Remove the pin of src/${name}.ts @ save` }).click();
     await page.getByText("Pinned code (0)").waitFor();
   });
   await step(`[${name}] holds an agent's changes until they are reviewed`, async () => {

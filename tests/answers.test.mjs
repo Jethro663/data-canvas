@@ -456,6 +456,18 @@ try {
   // One more stays open, so the draft's own files are compared at the end.
   await post("/api/items", { type: "board", title: "Left waiting", id: "board-left" });
 
+  // Parts of a file: by name, by text, twice, and what cannot be found.
+  for (const file of ["web/src/session.ts", "api/src/db.rs", "py/app/models.py", "go/session/session.go", "java/com/shop/db/UserRepo.java", "net/Data/Session.cs", "db/schema.sql", "Makefile", ".env", "docs/code.md", "nope", ""]) await send({ route: `/api/parts?path=${enc(file)}` });
+  const inPart = "py/app/models.py", first = CODE[inPart].split(/\r?\n/).find((l) => /^class /.test(l));
+  await pin({ item: "doc-list", add: [`${inPart} @ ${first.match(/^class (\w+)/)[1]}`, `${inPart}@${first.slice(0, 9)}`] });
+  for (const part of ["zap", "e", "x".repeat(300)]) await pin({ item: "doc-list", add: [`${inPart} @ ${part}`] });
+  await pin({ item: "doc-list", remove: [inPart] });
+  await pin({ item: "doc-list", check: [inPart] });
+  await pin({ item: "doc-list", move: { from: `${inPart} @ zap`, to: inPart } });
+  await pin({ item: "doc-list", move: { from: `${inPart} @ ${first.slice(0, 9)}`, to: inPart } });
+  await send({ route: "/api/pack?item=doc-list" });
+  await pin({ item: "doc-list", remove: [inPart, `${inPart} @ ${first.match(/^class (\w+)/)[1]}`] });
+
   // A new workspace, with the AGENTS.md the service writes.
   s.saved.fresh = path.join(s.dir, "Fresh one");
   const cliFree = (r) => { r.value.manifest && delete r.value.manifest.created; return r; };
@@ -481,6 +493,8 @@ try {
   const file = path.join(s.dir, "pack.md"), packed = cli(["pack", "doc-code", "--out", file]);
   same("jdc pack --out", s.neutral({ answer: JSON.parse(packed.out), text: fs.readFileSync(file, "utf8") }));
   same("jdc pin", cli(["pin", "check", "doc-code"]).code);
+  same("jdc pin parts", cli(["pin", "parts", "web/src/session.ts"]));
+  same("jdc pin move", cli(["pin", "move", "doc-code"]));
   same("jdc patch from a UTF-16 file", cli(["item", "patch", "board-odd", "--ops-file", utf16]).code);
   same("jdc content from standard input", cli(["item", "create", "--type", "doc", "--title", "Piped", "--tags", "a, b", "--content-file", "-"], "# From a pipe é\n").code);
 

@@ -13,7 +13,7 @@ People edit it in the J-D-C app; coding agents may read and change it too.
 | `{{home}}boards/*.board.json` | System design canvases: `nodes` (id, kind, label, x, y, width?, height?, parent?, ref?) and `edges` (id, from, to, label?, style? solid|dashed, arrow? end|both|none, fromHandle?, toHandle?). |
 | `{{home}}models/*.erd.json` | ERDs: `entities` (id, name, fields[], x, y) with fields (id, name, type, pk, nullable, unique, default, references{entity, field}), optional `indexes` (id, name?, fields[] = field ids in column order, unique?, type? "fulltext") and `relationships` (from/to: entity, field?, cardinality one|many, optional). |
 | `{{home}}links.json` | Typed links between item ids: requires, depends_on, implements, documents, tests, uses, references, decided_by, related_to. |
-| `{{home}}pins/*.json` | Code files pinned to an item, one file per item. Change them with `jdc pin`. |
+| `{{home}}pins/*.json` | Code pinned to an item, one file per item. Change them with `jdc pin`. |
 | `{{home}}assets/` | Images used by documents. |
 | `{{home}}timeline/` | What changed and why, one Markdown file per entry, written by the app. Read it; do not edit it. |
 | `.jdc/` | App data: history/ (previous versions), trash/ (deleted files). Do not edit. |
@@ -49,6 +49,7 @@ shows your change, or holds it for review (see below). Every command prints JSON
 {{jdc}} pack "Login flow" --mode build --budget 32k               # one Markdown file: the item, its links and its code
 {{jdc}} impact <id-or-code-file>                                 # before a change: what to read again, what may break, which tests to run
 {{jdc}} pin add <id> src/login.ts src/session.ts                 # say which code belongs to an item
+{{jdc}} pin add <id> "src/auth.ts @ loginUser"                   # only this function; `pin parts src/auth.ts` lists the names
 {{jdc}} pin list --stale                                         # items whose code changed since they were last checked
 {{jdc}} problems
 {{jdc}} schema get board
@@ -87,9 +88,13 @@ before your first edit: what changed earlier counts as the person's own work.
 1. Starting on an item: run `pack <item>` and read it first.
 2. Before changing an item or a shared code file: run `impact` on it.
 3. When you write code for an item, pin the main files to it with `pin add`. A few
-   files that explain it best are better than all of them.
+   files that explain it best are better than all of them. When the item is about one
+   function or class of a larger file, pin only that: `"src/auth.ts @ loginUser"`. The
+   item then goes stale only when that part changes, and a pack holds only its lines.
 4. After changing pinned code, the item is marked stale. Read the item again, correct
    it where it no longer fits, then run `pin check <item>`. Do not run it unread.
+   A pin with the state `lost` names a part that is gone, such as after a rename. Say
+   where it went: `pin move <item> "src/auth.ts @ loginUser" "src/auth.ts @ signIn"`.
 
 ## Review
 

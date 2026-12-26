@@ -152,6 +152,8 @@ test("code: pins, stale marks, impact and context", async () => {
   assert.match(JSON.stringify(await c.use("check_impact", { item: "src/login.js" })), new RegExp(doc.id));
   const all = await c.use("check_project");
   assert.deepEqual([all.problems, all.stale, typeof all.requirements], [[], [], "object"]);
+  const narrowed = await c.use("pin_code", { item: doc.id, move: { from: "src/login.js", to: "src/login.js @ login" } });
+  assert.deepEqual([narrowed.files[0].part, narrowed.stale], ["login", false]);
   assert.equal((await c.use("pin_code", { item: doc.id })).failed.code, "INVALID_INPUT");
   assert.ok((await c.use("search", { query: "login" })).length);
   assert.equal((await c.use("get_schema", { type: "board" })).type, "object");

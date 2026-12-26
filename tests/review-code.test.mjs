@@ -37,6 +37,8 @@ test("shows what the agent changed, with the item it is pinned to", async () => 
   git("init", "-q"); commit();
   await ws.readItem("doc-login", "agent");
   await edit({ "src/login.js": "one\n2\nthree\n", "src/old.js": null, "src/new.js": "new\n", "debug.log": "x", "config/.env.local": "KEY=1\n" });
+  // A second pin of the same item, on one part of the file, does not name the item twice.
+  await ws.changePins({ item: "doc-login", add: ["src/login.js @ three"] }, "agent");
   await canvas();
   const c = await code(), by = await files();
   assert.deepEqual([c.state, c.moved, c.cut], ["ok", false, 0]);

@@ -289,7 +289,11 @@ pub fn describe(live: &Workspace, draft: &Workspace, start: Option<&Start>, cach
     let mut pinned: HashMap<String, Vec<String>> = HashMap::new();
     for (item, (_, data)) in pin_files(draft) {
         for p in list(&data, "files") {
-            pinned.entry(text(p, "path").into()).or_default().push(item.clone());
+            // An item can pin several parts of one file.
+            let items = pinned.entry(text(p, "path").into()).or_default();
+            if !items.contains(&item) {
+                items.push(item.clone());
+            }
         }
     }
 
