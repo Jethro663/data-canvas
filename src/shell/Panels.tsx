@@ -376,6 +376,8 @@ export function AgentsPanel() {
   const hasGuide = app.entries.has('AGENTS.md')
   const readGuide = hasGuide ? `Read ${root}${app.status.platform === 'win32' ? '\\' : '/'}AGENTS.md first. ` : ''
   const prompt = `This folder is a J-D-C design workspace: ${root}\n${readGuide}While the J-D-C app is running, use the CLI ${cli} (run: ${cli} help${app.status.platform === 'win32' && cli.startsWith('"') ? '; in PowerShell put & before it, in Git Bash leave out .cmd' : ''}); it validates changes and the app shows them live${app.status.agentReview ? ', and I review them before they count. When you are done, run: review submit --title "..." --why "..." --wait' : ''}. Always pass --if-revision with the rev you read.`
+  // User scope: it works in every folder, and it does not write into the project.
+  const connect = `claude mcp add --scope user data-canvas -- ${cli} mcp`
   const copy = (t: string) => { navigator.clipboard?.writeText(t).then(() => app.toast('Copied.', 'info')).catch(() => {}) }
   return (
     <>
@@ -384,11 +386,15 @@ export function AgentsPanel() {
         <div className="pad" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <button className={`switch${app.status.agentAccess ? ' on' : ''}`} onClick={() => api.setAccess(!app.status.agentAccess).then(() => app.refresh())} role="switch" aria-checked={app.status.agentAccess}><span className="track" />Agent access {app.status.agentAccess ? 'on' : 'off'}</button>
         </div>
-        <div className="pad small muted">Coding agents on this computer (Claude Code, Codex, scripts) can read, search and change this workspace through the <code>jdc</code> CLI while the app runs. Turning access off blocks the CLI; direct file edits are still picked up live.</div>
+        <div className="pad small muted">Coding agents on this computer (Claude Code, Codex, scripts) can read, search and change this workspace through the <code>jdc</code> CLI or as MCP tools while the app runs. Turning access off blocks both; direct file edits are still picked up live.</div>
         <div className="pad"><button className={`switch${app.status.agentReview ? ' on' : ''}`} onClick={() => api.setReview(!app.status.agentReview).then(() => app.refresh())} role="switch" aria-checked={app.status.agentReview}><span className="track" />Review changes first</button></div>
-        <div className="pad small muted">{app.status.agentReview ? 'Changes made with jdc wait in the Review tab until you keep them. An agent that edits the files directly goes around this.' : 'Agents change your files at once. Every earlier version is in History.'}</div>
+        <div className="pad small muted">{app.status.agentReview ? 'Changes made with jdc or the MCP tools wait in the Review tab until you keep them. An agent that edits the files directly goes around this.' : 'Agents change your files at once. Every earlier version is in History.'}</div>
         <div className="section-head">Give this to an agent</div>
         <div className="copybox mono" onClick={() => copy(prompt)} title="Click to copy">{prompt}</div>
+        <div className="section-head">Connect Claude Code (MCP)</div>
+        <div className="pad small muted">Run this once in a terminal. Every Claude Code session you start after that has Data Canvas as tools.</div>
+        <div className="copybox mono" onClick={() => copy(connect)} title="Click to copy">{connect}</div>
+        <div className="pad small muted">For another agent that speaks MCP, add a local (stdio) server with the command <code>{cli}</code> and the argument <code>mcp</code>.</div>
         <div className="section-head">CLI</div>
         <div className="copybox mono" onClick={() => copy(`${cli} status`)} title="Click to copy">{cli} status</div>
         <div className="copybox mono" onClick={() => copy(`${cli} help`)} title="Click to copy">{cli} help</div>
