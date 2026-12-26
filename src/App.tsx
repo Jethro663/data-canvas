@@ -234,7 +234,8 @@ export default function App() {
     let ready = false
     const off = onEvent((e) => {
       // Someone edited a file directly while a proposal is open. It may be the person, so only mention it.
-      if (e.type === 'changed' && e.actor === 'outside' && e.path && proposalNow.current) toast(`${e.path} was changed directly, not through review.`, 'info', { label: 'History', run: () => openHistoryRef.current(e.path!) })
+      // Agents edit code directly, and Review shows that. Only the canvas has to go through review.
+      if (e.type === 'changed' && e.actor === 'outside' && e.path && /^jdc\/|\.(md|markdown|board\.json|erd\.json)$/i.test(e.path) && proposalNow.current) toast(`${e.path} was changed directly, not through review.`, 'info', { label: 'History', run: () => openHistoryRef.current(e.path!) })
       if (!['review', 'changed', 'removed', 'moved'].includes(e.type)) return
       ready ||= e.type === 'review' && e.status === 'ready'
       if (timer) clearTimeout(timer)

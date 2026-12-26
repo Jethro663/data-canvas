@@ -401,6 +401,9 @@ impl Service {
         let mut inner = self.inner.lock();
         let inner = &mut *inner;
         let (Some(ws), Some(review)) = (&mut inner.ws, &mut inner.review) else { return Err(err("WORKSPACE_NOT_OPEN", "No workspace is open.")) };
+        if actor == "agent" && inner.saved.agent_review {
+            review.heard_agent(ws);
+        }
         if path.starts_with("/api/review") {
             let decide = || ui_only("Only the person can decide about a proposal, in the app.");
             let mut answer = match (call.method.as_str(), path) {

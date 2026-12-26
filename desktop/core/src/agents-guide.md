@@ -77,7 +77,9 @@ You may also edit files directly while it runs, unless review is on; the app rel
 ## Code in this folder
 
 The code this design describes can live in the same folder. Edit code files as you
-always do; `jdc` review covers the design files, not your code.
+always do; they are never held. In a Git project the person sees your changed
+lines in the review, beside the item the file is pinned to. So run a `jdc` command
+before your first edit: what changed earlier counts as the person's own work.
 
 1. Starting on an item: run `pack <item>` and read it first.
 2. Before changing an item or a shared code file: run `impact` on it.
@@ -103,6 +105,8 @@ them to you, but the real files stay as they are until the person keeps them.
    Do not propose rejected changes again unless the person asks.
 3. `sent_back`: nothing was written and the draft is still yours. Read `note` and the
    notes under `rejected`, correct the draft and submit again.
+   A `rejected` entry "Code needs work: <path>" is about a code file, also after
+   `finished`: that file is still as you left it, so correct it there.
 4. While review is off, write the entry yourself when a piece of work is done:
    `timeline add --title "..." --why "..." --items <id>,<id>`.
 5. While review is on, do not edit the design files directly: that goes around the review.

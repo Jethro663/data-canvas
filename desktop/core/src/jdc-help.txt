@@ -37,6 +37,7 @@ jdc — work with the running J-D-C app (all output is JSON)
   jdc trash list | jdc trash restore <name>
   jdc activity                                 recent changes (app, agents, outside edits)
   jdc review                                   what is held for the person to review, and their last decision
+                                               ("Code needs work" in it: correct that code file yourself)
   jdc review submit [--title T] [--message M]  tell the person the held changes are ready
                     [--why W] [--decisions D] [--risks R] [--agent NAME]
                                                your reasons, for the review and the timeline (or --why-file F, ...)

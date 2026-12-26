@@ -4,6 +4,7 @@
 //! answer with a recording.
 
 pub mod code;
+pub mod code_changes;
 pub mod frontmatter;
 pub mod guide;
 pub mod impact;
