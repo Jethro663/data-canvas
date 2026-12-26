@@ -235,7 +235,6 @@ try {
   step("no connections beyond this computer");
 
   if (!page && screenshot) captureScreen(screenshot);
-  if (platform !== 'linux') { await sleep(2000); captureScreen('screen.png'); }
 
   // Close the window the way its X button does.
   const close = () => {

@@ -135,19 +135,6 @@ jobs:
           lipo -info "/Applications/Data Canvas.app/Contents/MacOS/data-canvas" "/Applications/Data Canvas.app/Contents/MacOS/jdc"
           node desktop/smoke.mjs "/Applications/Data Canvas.app/Contents/MacOS/data-canvas" smoke.png
 
-      - name: TEMP picture as text
-        if: always() && runner.os != 'Linux'
-        run: |
-          python3 -m venv /tmp/v || python -m venv /tmp/v
-          PY=/tmp/v/bin/python; [ -x "$PY" ] || PY=/tmp/v/Scripts/python
-          "$PY" -m pip install -q pillow
-          "$PY" -c "
-          import base64,io
-          from PIL import Image
-          im=Image.open('screen.png').convert('RGB'); print('SIZE',im.size)
-          im.thumbnail((1400,1400)); b=io.BytesIO(); im.save(b,'JPEG',quality=60); d=base64.b64encode(b.getvalue()).decode()
-          for i in range(0,len(d),4000): print('PIC:'+d[i:i+4000])
-          "
       - uses: actions/upload-artifact@v7
         if: always()
         with:
