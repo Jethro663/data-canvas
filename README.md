@@ -96,6 +96,8 @@ npm run dist --prefix desktop        # installers for this system, in desktop/ta
 | Windows | `.exe` installer | Uses Microsoft's WebView2, which Windows 11 and updated Windows 10 have; otherwise the installer downloads it. Not code-signed, so SmartScreen warns: **More info**, then **Run anyway**. |
 | macOS | `.dmg` (Apple silicon and Intel, macOS 11.3 or newer) | Not notarized, so macOS blocks the first start: allow it in **System Settings > Privacy & Security**. |
 
+The bar on top is the window's own title bar, like in VS Code: drag it, double-click it to maximize, and find minimize, maximize and close at its right end. On macOS the round buttons stay on the left.
+
 Start it from your applications menu, or with a folder: `data-canvas ~/designs/my-project`. Recent folders and window size are kept in your app-data folder (`~/.config/data-canvas`, `%APPDATA%\data-canvas` or `~/Library/Application Support/data-canvas`). The `jdc` command for agents is there too, in `bin/`: a small Rust program with the same commands. There is no auto-update: install a newer file over the old one.
 
 ### From source, in your browser

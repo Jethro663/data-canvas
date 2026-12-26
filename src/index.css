@@ -53,6 +53,7 @@
 }
 :root {
   --mono: 'JetBrains Mono Variable', 'Cascadia Code', Consolas, 'Ubuntu Mono', monospace;
+  --bar: 42px; /* the title bar; desktop/app/src/main.rs centres macOS's round buttons in it */
   --quick: .12s ease-out; --ease: .18s cubic-bezier(.2,.8,.3,1);
 }
 
@@ -83,7 +84,7 @@ button, .tree-row, .tab, .palette li, .input, .btn, .chip { transition: backgrou
 }
 
 /* ---------- layout ---------- */
-.app { display: grid; grid-template-rows: 42px minmax(0, 1fr) 24px; height: 100%; background: var(--ground); }
+.app { display: grid; grid-template-rows: var(--bar) minmax(0, 1fr) 24px; height: 100%; background: var(--ground); }
 .titlebar { display: flex; align-items: center; gap: 6px; padding: 0 8px 0 12px; color: var(--on-ground); user-select: none; min-width: 0; border-bottom: 1px solid var(--line); }
 .titlebar .brand { font-weight: 700; font-size: 14px; color: var(--text-strong); display: flex; align-items: center; gap: 7px; white-space: nowrap; margin-right: 6px; }
 .titlebar .brand img { width: 20px; height: 20px; }
@@ -100,6 +101,24 @@ button, .tree-row, .tab, .palette li, .input, .btn, .chip { transition: backgrou
 .titlebar .icon-btn:hover { background: var(--ground-hover); color: var(--text-strong); }
 .titlebar .icon-btn.on { color: var(--accent); }
 .titlebar .rule { width: 1px; height: 18px; background: var(--border); margin: 0 4px; }
+
+/* The desktop app's window has no title bar of its own, so this one does its work (shell/WindowBar.tsx).
+ * data-window is the system: linux, win32 or darwin. In a browser it is not there. */
+.winbtns { align-self: stretch; display: flex; margin: 0 -8px 0 2px; width: 138px; flex-shrink: 0; }
+/* Above dialogs, because a window must always be able to close. */
+.winbtns > div { position: fixed; top: 0; right: 0; height: calc(var(--bar) - 1px); display: flex; z-index: 300; color: var(--on-ground); }
+.winbtns button { width: 46px; border: 0; background: none; display: grid; place-items: center; cursor: default; padding: 0; }
+.winbtns button:hover { background: var(--ground-hover); color: var(--text-strong); }
+.winbtns button.shut:hover { background: #c42b1c; color: #fff; }
+.winbtns svg { width: 10px; height: 10px; fill: none; stroke: currentColor; }
+/* Always leave some bare bar to drag the window by. */
+[data-window] .titlebar .center { padding: 0 28px; }
+[data-active=no] :is(.titlebar, .winbtns > div) { color: var(--muted); }
+/* Without a frame, a window needs an edge to stand out from the one behind it. */
+[data-window=linux]:not([data-full])::after { content: ''; position: fixed; inset: 0; border: 1px solid var(--border); pointer-events: none; z-index: 400; }
+/* macOS draws its round buttons over the left end. They do not zoom with the page. */
+[data-window=darwin] { --bar: max(42px, 42px / var(--zoom, 1)); }
+[data-window=darwin]:not([data-full=screen]) .titlebar { padding-left: calc(88px / var(--zoom, 1)); }
 
 .main { display: grid; grid-template-columns: var(--sidebar-w, 270px) minmax(0, 1fr); min-height: 0; }
 .main.no-side { grid-template-columns: 44px minmax(0, 1fr); }
@@ -583,7 +602,7 @@ button, .tree-row, .tab, .palette li, .input, .btn, .chip { transition: backgrou
  * sideways, and a canvas has its inspector below it. The menu is left out,
  * because the command list (the button at the top right) has it all. */
 @media (max-width: 700px) {
-  .app { grid-template-rows: 46px minmax(0, 1fr); }
+  .app { grid-template-rows: 46px minmax(0, 1fr); } [data-window] .app { grid-template-rows: var(--bar) minmax(0, 1fr); }
   .titlebar { padding: 0 4px 0 8px; gap: 2px; } .titlebar .menu, .titlebar .rule { display: none; }
   .titlebar .icon-btn { width: 36px; height: 38px; }
   .main, .main.no-side { grid-template: 44px minmax(0, 1fr) / minmax(0, 1fr); }
