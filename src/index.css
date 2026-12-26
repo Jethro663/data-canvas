@@ -118,7 +118,7 @@ button, .tree-row, .tab, .palette li, .input, .btn, .chip { transition: backgrou
 [data-window=linux]:not([data-full])::after { content: ''; position: fixed; inset: 0; border: 1px solid var(--border); pointer-events: none; z-index: 400; }
 /* macOS draws its round buttons over the left end. They do not zoom with the page. */
 [data-window=darwin] { --bar: max(42px, 42px / var(--zoom, 1)); }
-[data-window=darwin]:not([data-full=screen]) .titlebar { padding-left: calc(78px / var(--zoom, 1)); }
+[data-window=darwin]:not([data-full=screen]) .titlebar { padding-left: calc(88px / var(--zoom, 1)); }
 
 .main { display: grid; grid-template-columns: var(--sidebar-w, 270px) minmax(0, 1fr); min-height: 0; }
 .main.no-side { grid-template-columns: 44px minmax(0, 1fr); }
