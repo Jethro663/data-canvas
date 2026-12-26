@@ -35,6 +35,8 @@ struct Rules {
     secret_bare: Regex,
     bare_ext: HashSet<String>,
     symbols: HashMap<String, Vec<Regex>>,
+    owners: HashMap<String, Vec<Regex>>,
+    blocks: HashMap<String, String>,
     imports: HashMap<String, Vec<Regex>>,
     by_name: HashMap<String, Arc<ByName>>,
     routes: Vec<Regex>,
@@ -63,7 +65,9 @@ static RULES: LazyLock<Rules> = LazyLock::new(|| {
         let rule = Arc::new(ByName { group: exts.clone(), type_: one(&r["type"]), space: one(&r["space"]), use_: r.get("use").map(one) });
         exts.split(' ').map(move |e| (e.to_string(), rule.clone())).collect::<Vec<_>>()
     });
+    let blocks = rules["blocks"].as_object().into_iter().flatten().flat_map(|(exts, how)| exts.split(' ').map(|e| (e.to_string(), how.as_str().unwrap_or("").to_string())));
     Rules {
+        owners: by_ext("owners"), blocks: blocks.collect(),
         by_name: by_name.collect(),
         code_ext: words("codeExt"), skip: all(&rules["skip"]), tests: all(&rules["tests"]), not_tests: one(&rules["notTests"]),
         secret_names: all(&rules["secretNames"]), secret_except: one(&rules["secretNamesExcept"]), secret_values: all(&rules["secretValues"]), secret_assign: all(&rules["secretAssign"]),
@@ -202,6 +206,20 @@ pub fn symbols_of(rel: &str, text: &str) -> Vec<Symbol> {
         }
     });
     out
+}
+
+/// Lines that say whose the functions below or on them are, such as `impl Store` in Rust: line and name.
+pub fn owners_of(rel: &str, text: &str) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    each_match(RULES.owners.get(&ext_of(rel)), text, |m, i, _| out.push((i + 1, m[1].into())));
+    out
+}
+
+/// How a block ends in this language: "braces", "indent" or "sql" (`blocks` in code-rules.json).
+/// A file that is not code, such as a Makefile, goes by its indentation.
+pub fn blocks_of(rel: &str) -> &'static str {
+    let ext = ext_of(rel);
+    RULES.blocks.get(&ext).map_or(if RULES.code_ext.contains(&ext) { "braces" } else { "indent" }, String::as_str)
 }
 
 /// API routes a file defines, such as `GET /users`.

@@ -184,6 +184,9 @@ button, .tree-row, .tab, .palette li, .input, .btn, .chip { transition: backgrou
 .code-panel button.tree-row:hover { background: var(--hover); }
 .code-panel .tree-row.two { min-height: 40px; }
 .code-panel .tree-row.two small { display: block; overflow: hidden; text-overflow: ellipsis; }
+.part-picker { padding: 4px 12px 10px 34px; }
+.part-picker p { margin: 0 0 6px; white-space: normal; }
+.part-picker .rows { max-height: 220px; overflow: auto; margin-top: 4px; }
 .code-panel .pad .btn { margin-top: 6px; }
 .impact-head { margin: 12px 12px 2px; padding-top: 12px; border-top: 1px solid var(--border); color: var(--text-strong); font-size: 13px; }
 

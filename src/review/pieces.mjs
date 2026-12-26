@@ -73,7 +73,7 @@ const COLLECTIONS = {
   board: [{ key: "nodes", what: "shape" }, { key: "edges", what: "connection" }],
   erd: [{ key: "entities", what: "table" }, { key: "fields", of: "entities", what: "field" }, { key: "indexes", of: "entities", what: "index" }, { key: "relationships", what: "relationship" }],
   links: [{ key: "links", what: "link" }],
-  pins: [{ key: "files", what: "pinned file" }],
+  pins: [{ key: "files", what: "pinned code" }],
 };
 /** Lists whose elements stand somewhere in the drawing. */
 const PLACED = new Set(["nodes", "entities"]);
@@ -83,6 +83,9 @@ const SPOT = ["x", "y", "parent"], SIZE = ["width", "height"];
 const SIDES = { t: "top", r: "right", b: "bottom", l: "left" }, KEY_NAMES = { fromHandle: "leaves from", toHandle: "arrives at", parent: "group" };
 /** Keys that are not a change of their own. */
 const FIXED = new Set(["id", "type", "formatVersion"]);
+
+/** Pinned code as `path @ part`, or only the path. */
+const pinned = (f) => (f.part ? `${f.path} @ ${f.part}` : f.path);
 
 const parse = (text) => { try { const v = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text); return v && typeof v === "object" && !Array.isArray(v) ? v : null; } catch { return null; } };
 const usable = (els) => els === undefined || (Array.isArray(els) && els.every((e) => e && typeof e === "object" && typeof e.id === "string" && e.id) && new Set(els.map((e) => e.id)).size === els.length);
@@ -133,7 +136,7 @@ function namer(versions, itemTitle) {
       case "fields": return `${table(owner)}.${el.name}`;
       case "indexes": return `${el.name || "index"} on ${table(owner)} (${list(el.fields).map((f) => field(owner, f)).join(", ")})`;
       case "relationships": return `${end(el.from)} → ${end(el.to)}${el.name ? `: ${el.name}` : ""}`;
-      case "files": return el.path;
+      case "files": return pinned(el);
       default: return `${itemTitle(el.from) ?? el.from} ${String(el.type).replaceAll("_", " ")} ${itemTitle(el.to) ?? el.to}`;
     }
   };
@@ -147,6 +150,12 @@ function namer(versions, itemTitle) {
     return typeof v === "object" ? JSON.stringify(v) : String(v);
   };
   return { label, show, table };
+}
+
+/** What happened to a pin: it points somewhere else, the item was checked against the code, or both. */
+function pinDetails(from, el, keys) {
+  const moved = ["path", "part", "match"].some((k) => keys.includes(k)), checked = keys.includes("checked") || keys.includes("by") || !moved;
+  return [...(moved ? [{ key: "place", before: pinned(from), after: pinned(el) }] : []), ...(checked ? [{ key: "checked", after: "still fits the code as it is now" }] : [])];
 }
 
 /** Ids of the elements both versions have, in each version's order. */
@@ -189,7 +198,7 @@ function jsonPieces(file, base, draft, live, itemTitle) {
       const moved = PLACED.has(l.key) && keys.some((k) => SPOT.includes(k)), sized = PLACED.has(l.key) && keys.some((k) => SIZE.includes(k));
       const place = [...(moved ? SPOT : []), ...(sized ? SIZE : [])], says = keys.filter((k) => !place.includes(k));
       const detail = (k) => ({ key: KEY_NAMES[k] ?? k, before: show(k, from[k]), after: show(k, el[k]) });
-      const details = l.key === "files" ? [{ key: "checked", after: keys.includes("path") ? `still fits, now at ${el.path}` : "still fits the code as it is now" }] : says.map(detail);
+      const details = l.key === "files" ? pinDetails(from, el, keys) : says.map(detail);
       const placing = [...(keys.includes("parent") ? [detail("parent")] : []), ...(moved ? [{ key: "position", after: "moved" }] : []), ...(sized ? [{ key: "size", after: "resized" }] : [])];
       const changed = { change: "changed", what: l.what, label: label(l.key, l.owner, el), refs: refsOf(l.key, l.owner, el), oldRefs: refsOf(l.key, l.owner, from) };
       // The person deleted it: the only question is whether it comes back, so that is one piece.
@@ -272,8 +281,8 @@ export function buildReview(changes, titleOf = () => null) {
     const piece = (p) => { const whole = { path: c.path, needs: [], details: [], conflict: null, what: { board: "board", erd: "ERD", doc: "document", pins: "pinned code" }[c.type] ?? "file", label: c.title, ...p }; file.pieces.push({ ...whole, id: `${c.path}#${p.slot}` }); };
     if (c.change === "moved") piece({ slot: "move", change: "moved", what: "path", label: `${c.from} → ${c.path}` });
     if (c.change === "added") {
-      const pinned = c.type === "pins" ? list(parse(c.draft)?.files).map((f) => ({ key: "pins", after: f.path })) : [];
-      piece({ slot: "file", change: "added", item: c.id, details: pinned, conflict: c.liveRev === null ? null : "You made a file with this name too. Keeping this one replaces yours.", mentions: mentions(c.draft) });
+      const pins = c.type === "pins" ? list(parse(c.draft)?.files).map((f) => ({ key: "pins", after: pinned(f) })) : [];
+      piece({ slot: "file", change: "added", item: c.id, details: pins, conflict: c.liveRev === null ? null : "You made a file with this name too. Keeping this one replaces yours.", mentions: mentions(c.draft) });
       return file;
     }
     if (c.change === "deleted") {

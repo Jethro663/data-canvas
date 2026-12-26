@@ -3,7 +3,7 @@
 //!
 //! Order of importance, which decides what stays when the budget is small:
 //!   1. the item itself
-//!   2. its pinned code
+//!   2. its pinned code; of a pinned part only its lines (parts.rs)
 //!   3. items with a typed link to it, then recent timeline entries
 //!   4. code pinned to those items, then code that matches the item's words
 //!   5. items that only mention it, or that it mentions
@@ -24,7 +24,7 @@
 use crate::code::{ImportFinder, is_search_word, is_secret_file, is_test, lines_of, redact, routes_of, symbols_of, tokens_of, words_of};
 use crate::frontmatter;
 use crate::impact::{self, sorted_edges, verb};
-use crate::pins::pins_of;
+use crate::pins::{Pin, label, pins_of};
 use crate::sql::erd_to_mysql;
 use crate::util::*;
 use crate::workspace::{Entry, Workspace, is_item};
@@ -298,6 +298,45 @@ impl Pack<'_> {
         }
         self.place(group, rel, None, Some(why), secrets, versions);
     }
+
+    /// Pinned code: the whole file, or only the lines of the pinned part.
+    fn pinned(&mut self, group: &'static str, pin: &Pin, why: &str, most: usize) {
+        let Some(rel) = pin.place() else { return };
+        let Some(part) = pin.part_now() else { return self.code(group, rel, why, most) };
+        let name = label(rel, Some(part));
+        if self.done.contains(rel) || !self.done.insert(name.clone()) {
+            return; // the whole file is in already
+        }
+        let Some((from, to)) = pin.lines else {
+            self.left_out.push((name, "pinned, but this part is not in the file any more"));
+            return;
+        };
+        if is_secret_file(rel) {
+            self.left_out.push((name, "may hold secrets"));
+            return;
+        }
+        let content = String::from_utf8_lossy(self.ws.bytes(rel).unwrap_or_default());
+        let lines: Vec<&str> = lines_of(&content).collect();
+        // Hide secrets with the lines above in view: a private key may have begun there.
+        let above: String = lines[..from - 1].iter().map(|l| format!("{l}\n")).collect();
+        let (hidden_above, secrets_above) = redact(rel, &above);
+        let (hidden, secrets) = redact(rel, &(above + &lines[from - 1..to].join("\n")));
+        let kept: Vec<&str> = hidden.split('\n').skip(hidden_above.split('\n').count() - 1).collect();
+        let head = format!("{why}. Lines {from} to {to} of {}; the rest of the file is not here", lines.len());
+        let show = |body: &str| format!("### {name}\n\n{head}\n\n{}", fenced(body, ext_name(rel).trim_start_matches('.')));
+        let mut versions = Vec::new();
+        let full = show(&kept.join("\n"));
+        if full.len() <= most {
+            versions.push(("full", full));
+        }
+        let free = most.min(self.room.saturating_sub(self.used)).saturating_sub(show("").len() + 90);
+        let mut bytes = 0;
+        let keep = kept.iter().take_while(|l| { bytes += l.len() + 1; bytes < free }).count();
+        if keep > 3 && keep < kept.len() {
+            versions.push(("cut", show(&format!("{}\n[{} more lines were cut; read the file]", kept[..keep].join("\n"), kept.len() - keep))));
+        }
+        self.place(group, &name, None, Some(why), secrets - secrets_above, versions);
+    }
 }
 
 pub fn build(ws: &Workspace, given: &str, budget: Option<&str>, mode: &str) -> Result<Value> {
@@ -322,15 +361,16 @@ pub fn build(ws: &Workspace, given: &str, budget: Option<&str>, mode: &str) -> R
 
     pack.item("The item", item, None, room * 3 / 5); // the rest is for its code
 
-    let pins = pins_of(ws, &own);
+    let mut pins = pins_of(ws, &own);
+    pins.sort_by_key(|p| p.part.is_some()); // a file that is pinned whole needs no parts
     for p in &pins {
         let Some(place) = p.place() else {
-            pack.left_out.push((p.path.clone(), "pinned, but the file does not exist"));
+            pack.left_out.push((label(&p.path, p.part.as_deref()), "pinned, but the file does not exist"));
             pack.done.insert(p.path.clone());
             continue;
         };
         let why = if p.state == "changed" { "Pinned to this item. It changed since the item was last checked, so the two may disagree" } else { "Pinned to this item" };
-        pack.code(if is_test(place) { "Tests" } else { "Pinned code" }, place, why, room);
+        pack.pinned(if is_test(place) { "Tests" } else { "Pinned code" }, p, why, room);
     }
 
     // Items one link away: typed links first.
@@ -369,8 +409,8 @@ pub fn build(ws: &Workspace, given: &str, budget: Option<&str>, mode: &str) -> R
 
     for (k, why) in &linked {
         for p in pins_of(ws, k) {
-            if let Some(place) = p.place().filter(|f| !is_test(f)) {
-                pack.code("Pinned code", place, &format!("Pinned to \"{}\" ({why})", one_line(text(nodes[*k], "title"))), room / 4);
+            if p.place().is_some_and(|f| !is_test(f)) {
+                pack.pinned("Pinned code", &p, &format!("Pinned to \"{}\" ({why})", one_line(text(nodes[*k], "title"))), room / 4);
             }
         }
     }
@@ -395,8 +435,9 @@ pub fn build(ws: &Workspace, given: &str, budget: Option<&str>, mode: &str) -> R
             }
         }
     }
+    // Of a file with a pinned part the rest was left out on purpose.
     // Settings and data files match words by accident; only pins bring those in.
-    let pool: Vec<(&str, &str)> = files.iter().copied().filter(|(p, _)| !is_test(p) && !pack.done.contains(*p) && !matches!(ext_name(p).to_lowercase().as_str(), ".json" | ".yaml" | ".yml" | ".toml" | ".html")).collect();
+    let pool: Vec<(&str, &str)> = files.iter().copied().filter(|(p, _)| !is_test(p) && !pack.done.contains(*p) && !pinned(p) && !matches!(ext_name(p).to_lowercase().as_str(), ".json" | ".yaml" | ".yml" | ".toml" | ".html")).collect();
     for (rel, why) in matching_code(&pool, &search_for(ws, item, &linked_entries), &near) {
         pack.code("Matching code", rel, &why, room / 4);
     }
