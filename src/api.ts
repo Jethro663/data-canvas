@@ -78,7 +78,9 @@ export interface Pins {
   files: PinnedCode[]
 }
 /** `part` is the pinned function or block (none: the whole file), `lines` where it is now, `maybe` its likely new names when it is lost. */
-export interface PinnedCode { path: string; part?: string; state: 'ok' | 'changed' | 'moved' | 'missing' | 'lost'; now?: string; partNow?: string; lines?: [number, number]; maybe?: string[]; checked: string | null; by: string | null }
+export interface PinnedCode { path: string; part?: string; state: 'ok' | 'changed' | 'moved' | 'missing' | 'lost'; now?: string; partNow?: string; lines?: [number, number]; maybe?: string[]; checked: string | null; by: string | null
+  /** The box of the board that it belongs to (none: the whole item). */
+  box?: string; boxLabel?: string }
 /** How a pin is written for the API and `jdc`. */
 export const placeOf = (f: { path: string; part?: string }) => (f.part ? `${f.path} @ ${f.part}` : f.path)
 /** What a change touches (desktop/core/src/impact.rs). */
@@ -90,6 +92,18 @@ export interface Pack {
   included: { section: string; path: string; title: string | null; why: string | null; how: 'full' | 'cut' | 'outline'; tokens: number }[]
   leftOut: { path: string; why: string }[]
 }
+
+/** An agent that writes the code of one box (desktop/core/src/build.rs). `problem` says why an agent cannot start now. */
+export interface BuildAgent { id: 'claude' | 'codex'; name: string; found: boolean; install: string; program?: string; version?: string; projectSettings?: string[]; command?: string; commandWithSettings?: string; problem?: string }
+/** What would run. `plan` names it, and starts it once. */
+export interface BuildPlan { plan: string; label: string; board: string; boardTitle: string; box: string; folder: string; prompt: string; tokens: number; secretsRemoved: number; agents: BuildAgent[]; review: boolean; git: boolean; blocked: string | null }
+export interface Build {
+  id: string; state: 'running' | 'finishing' | 'done' | 'failed' | 'stopped'; agent: string; board: string; boardTitle: string; box: string; label: string; folder: string
+  startedAt: string; endedAt: string | null; resume: string | null
+  log: { at: string; kind: 'say' | 'do' | 'no' | 'error'; text: string }[]
+  result: { message: string; refused: string[]; new: string[]; changed: string[]; deleted: string[]; pinned: string[]; review: boolean; problem?: string } | null
+}
+export const buildGoesOn = (b: Build | null) => b?.state === 'running' || b?.state === 'finishing'
 
 export interface Problem { path: string; id: string | null; severity: 'error' | 'warning' | 'info'; message: string; target?: string }
 
@@ -108,7 +122,7 @@ export interface WorkspaceInfo { root: string; name: string; initialized: boolea
 export interface LayoutPlan { moves: { from: string; to: string }[]; stays: { path: string; why: string }[]; edits: string[] }
 export interface Status { app: string; version: string; agentAccess: boolean; agentReview: boolean; workspace: WorkspaceInfo | null; recent: string[]; cli: string; platform: string; url: string; desktop?: boolean }
 export interface Tree { dirs: string[]; files: Entry[] }
-export interface ServerEvent { type: 'hello' | 'changed' | 'removed' | 'moved' | 'tree' | 'workspace' | 'access' | 'close-request' | 'open-request' | 'download' | 'review' | 'window'; maximized?: boolean; fullscreen?: boolean; status?: string; ok?: boolean; path?: string; id?: string; rev?: string; actor?: 'ui' | 'agent' | 'outside' | 'app' | 'review' | 'timeline'; from?: string; to?: string; enabled?: boolean; at?: string }
+export interface ServerEvent { type: 'hello' | 'changed' | 'removed' | 'moved' | 'tree' | 'workspace' | 'access' | 'close-request' | 'open-request' | 'download' | 'review' | 'window' | 'build'; maximized?: boolean; fullscreen?: boolean; status?: string; ok?: boolean; path?: string; id?: string; rev?: string; actor?: 'ui' | 'agent' | 'outside' | 'app' | 'review' | 'timeline'; from?: string; to?: string; enabled?: boolean; at?: string }
 
 export class ApiError extends Error {
   code: string
@@ -128,9 +142,9 @@ const ensureToken = async () => token || newToken()
 let held = false
 export function holdWrites(on: boolean) { held = on }
 
-export async function call<T = any>(method: string, route: string, body?: unknown): Promise<T> {
+export async function call<T = any>(method: string, route: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
   if (held && method !== 'GET' && route !== '/api/workspace/open') throw new ApiError('WORKSPACE_CHANGED', 'Another folder is open now.', null)
-  const send = (t: string) => fetch(route, { method, headers: { 'X-JDC-Token': t, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined })
+  const send = (t: string) => fetch(route, { method, headers: { 'X-JDC-Token': t, ...headers, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined })
   const used = await ensureToken()
   let res = await send(used)
   // The service makes a new token each time it starts, so a restart must not leave this window unable to save.
@@ -164,10 +178,15 @@ export const api = {
   traceabilityText: async (format: 'md' | 'csv') => { const t = await ensureToken(); const r = await fetch(`/api/traceability?format=${format}`, { headers: { 'X-JDC-Token': t } }); if (!r.ok) throw new Error(`Export failed (HTTP ${r.status})`); return r.text() },
   allPins: () => call<Pins[]>('GET', '/api/pins'),
   pins: (item: string) => call<Pins>('GET', `/api/pins?item=${enc(item)}`),
-  changePins: (body: { item: string; add?: string[]; remove?: string[]; check?: true | string[]; move?: { from: string; to: string } }) => call<Pins>('POST', '/api/pins', body),
+  changePins: (body: { item: string; box?: string; add?: string[]; remove?: string[]; check?: true | string[]; move?: { from: string; to: string } }) => call<Pins>('POST', '/api/pins', body),
   parts: (path: string) => call<{ path: string; parts: { name: string; lines: [number, number] }[] }>('GET', `/api/parts?path=${enc(path)}`),
   impact: (item: string) => call<Impact>('GET', `/api/impact?item=${enc(item)}`),
   pack: (item: string, mode: Pack['mode'], budget: number) => call<Pack>('GET', `/api/pack?item=${enc(item)}&mode=${mode}&budget=${budget}`),
+  build: () => call<Build | null>('GET', '/api/build'),
+  planBuild: (board: string, box: string) => call<BuildPlan>('POST', '/api/build/plan', { board, box }),
+  /** In the desktop app this needs the key that only its window has (desktop/app/src/main.rs). */
+  startBuild: (body: { plan: string; agent: string; extra: string; projectSettings: boolean }) => call<Build>('POST', '/api/build/start', body, { 'X-JDC-Window': (window as { jdcKey?: string }).jdcKey ?? '' }),
+  stopBuild: () => call<Build | null>('POST', '/api/build/stop'),
   links: () => call<LinkRow[]>('GET', '/api/links'),
   addLink: (from: string, type: string, to: string) => call<LinkRow>('POST', '/api/links', { from, type, to }),
   removeLink: (id: string) => call('DELETE', `/api/links/${enc(id)}`),

@@ -176,7 +176,7 @@ export function ReviewView() {
 
 interface Beside { files: CodeChange[]; above: string[] }
 
-/** Put each code file under the first changed item it is pinned to. `above` names files that an earlier card already shows. */
+/** Put each code file under the first changed item it is pinned to, or under the pins themselves when only those changed. `above` names files that an earlier card already shows. */
 function placeCode(files: ReviewFile[], code: CodeChanges | null | undefined) {
   const of = new Map<ReviewFile, Beside>(), placed = new Set<string>()
   const fresh = (code?.files ?? []).filter((f) => !f.early)
@@ -184,6 +184,12 @@ function placeCode(files: ReviewFile[], code: CodeChanges | null | undefined) {
     const mine = file.id && file.type !== 'pins' ? fresh.filter((f) => f.items.includes(file.id!)) : []
     if (!mine.length) continue
     of.set(file, { files: mine.filter((f) => !placed.has(f.path)), above: mine.filter((f) => placed.has(f.path)).map((f) => f.path) })
+    for (const f of mine) placed.add(f.path)
+  }
+  for (const file of files) {
+    const owner = file.type === 'pins' && file.path.match(/([^/]+)\.json$/)?.[1]
+    const mine = owner ? fresh.filter((f) => !placed.has(f.path) && f.items.includes(owner)) : []
+    if (mine.length) of.set(file, { files: mine, above: [] })
     for (const f of mine) placed.add(f.path)
   }
   return { of, other: fresh.filter((f) => !placed.has(f.path)), early: (code?.files ?? []).filter((f) => f.early) }

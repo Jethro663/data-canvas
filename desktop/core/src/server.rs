@@ -8,9 +8,15 @@
 //!     Agent access can be switched off; agents then get ACCESS_DISABLED.
 //!   - While review is on (the default), what an agent changes goes to a draft
 //!     that the person keeps or rejects; see `review.rs`.
+//!   - "Build this" starts a coding agent (`build.rs`). Only the page may ask for
+//!     that, and in the desktop app only the app's own window: it has a key
+//!     that is in no file and in no answer of this service.
 //!   - Programs already running as this user can read the runtime file. The
-//!     tokens keep out web pages, not local programs.
+//!     tokens keep out web pages, not local programs. One that may run any
+//!     command could also start an agent by itself.
 
+use crate::build::{self, Builds, Order, Tools};
+use crate::code_changes::{code_revisions, in_git};
 use crate::guide::agents_guide;
 use crate::layout;
 use crate::review::{HELD, Review};
@@ -73,6 +79,8 @@ pub struct Options {
     pub cli: PathBuf,
     /// Set when the UI runs in the app's own window, not in a browser.
     pub window: Option<Box<dyn Fn(WindowRequest) + Send + Sync>>,
+    /// The key that the app's own window sends to start a build. None in the browser version.
+    pub window_key: Option<String>,
 }
 
 /// Remembered between runs.
@@ -134,6 +142,8 @@ pub struct Service {
     options: Options,
     events: Arc<Events>,
     inner: Mutex<Inner>,
+    /// Locked only for a moment, and never while waiting for `inner`.
+    builds: Builds,
     /// True while a folder is being opened at start; requests wait for it.
     opening: Mutex<bool>,
     opened: Condvar,
@@ -161,6 +171,7 @@ impl Service {
             cli_command: cli_command(&options.cli),
             events: Arc::new(Events { send: broadcast::channel(1024).0, activity: Mutex::default() }),
             inner: Mutex::new(Inner { ws: None, review: None, opened: 0, saved: Saved::load(&options.state_dir) }),
+            builds: Builds::default(),
             opening: Mutex::new(false),
             opened: Condvar::new(),
             options,
@@ -218,6 +229,7 @@ impl Service {
 
     /// Close the workspace and remove the runtime file, so `jdc` knows the app is gone.
     pub fn stop(&self) {
+        self.builds.close();
         self.inner.lock().ws = None;
         let file = runtime_dir().join("runtime.json");
         let info: Value = fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
@@ -242,6 +254,9 @@ impl Service {
 
     /// Open a folder in place of the current one. `init` adds the standard files.
     pub fn open_workspace(self: &Arc<Self>, folder: &Path, init: bool, name: Option<&str>) -> Result<Value> {
+        if self.builds.running() {
+            return Err(err("NOT_NOW", "A build is running in the open project. Wait for it, or stop it first."));
+        }
         let events = self.events.clone();
         let mut ws = Workspace::open(folder, Arc::new(move |e| events.emit(e)))?;
         if init {
@@ -359,6 +374,10 @@ impl Service {
                 self.emit(json!({ "type": "access", "enabled": inner.saved.agent_access }));
                 return ok(&json!({ "agentReview": enabled }));
             }
+            _ if path == "/api/build" || path.starts_with("/api/build/") => {
+                ui_only("Only the person can build from the canvas, in the app.")?;
+                return self.build_api(call);
+            }
             "/api/activity" => return ok(&json!(*self.events.activity.lock())),
             "/api/window" if post => {
                 ui_only("Only the app UI can control its window.")?;
@@ -465,6 +484,85 @@ impl Service {
             review.touched()?;
         }
         Ok(answer)
+    }
+
+    fn build_tools(&self) -> Tools {
+        Tools { jdc: absolute(&self.options.cli), config: absolute(&self.options.state_dir).join("build-tools.json") }
+    }
+
+    /// "Build this" (`build.rs`): what would run, starting it, how it goes, stopping it.
+    fn build_api(self: &Arc<Self>, call: &Call) -> Result<Response> {
+        match (call.method.as_str(), call.path.as_str()) {
+            ("GET", "/api/build") => ok(&self.builds.view()),
+            ("POST", "/api/build/stop") => ok(&self.builds.stop()),
+            ("POST", "/api/build/plan") => {
+                let body = call.json()?;
+                let (plan, review_on, blocked) = {
+                    let inner = self.inner.lock();
+                    let (Some(ws), Some(review)) = (&inner.ws, &inner.review) else { return Err(err("WORKSPACE_NOT_OPEN", "No workspace is open.")) };
+                    let plan = build::plan(ws, review, inner.opened, text(&body, "board"), text(&body, "box"))?;
+                    (plan, inner.saved.agent_review, self.build_blocked(&inner))
+                };
+                let root = plan.root.clone();
+                let mut out = self.builds.offer(plan);
+                out["agents"] = json!(build::agents(&self.build_tools(), &root)); // asks the programs, so not under the lock
+                out["review"] = json!(review_on);
+                out["git"] = json!(in_git(&root));
+                out["blocked"] = json!(blocked);
+                ok(&out)
+            }
+            ("POST", "/api/build/start") => {
+                if self.options.window_key.as_deref().is_some_and(|key| header_text(&call.headers, "x-jdc-window") != key) {
+                    return Err(err("PERMISSION_DENIED", "Start builds in the Data Canvas window, not in a browser."));
+                }
+                let body = call.json()?;
+                let plan = self.builds.take(text(&body, "plan"))?;
+                // Read the folder itself, before and after: the watcher may be a moment behind.
+                let before = code_revisions(&Workspace::open(&plan.root, Arc::new(|_| {}))?);
+                {
+                    let mut inner = self.inner.lock();
+                    if inner.opened != plan.opened {
+                        return Err(err("NOT_NOW", "Another folder is open now."));
+                    }
+                    if let Some(why) = self.build_blocked(&inner) {
+                        return Err(err("NOT_NOW", why));
+                    }
+                    let inner = &mut *inner;
+                    let (Some(ws), Some(review)) = (&mut inner.ws, &mut inner.review) else { return Err(err("WORKSPACE_NOT_OPEN", "No workspace is open.")) };
+                    if inner.saved.agent_review {
+                        review.begin(ws);
+                    }
+                }
+                let (service, for_end, events) = (Arc::downgrade(self), plan.clone(), self.events.clone());
+                let on_end = move |end: &build::End| {
+                    let Some(service) = service.upgrade() else { return Value::Null };
+                    let after = Workspace::open(&for_end.root, Arc::new(|_| {})).map_or_else(|_| before.clone(), |ws| code_revisions(&ws));
+                    let mut inner = service.inner.lock();
+                    if inner.opened != for_end.opened {
+                        return Value::Null;
+                    }
+                    let inner = &mut *inner;
+                    let (Some(ws), Some(review)) = (&mut inner.ws, &mut inner.review) else { return Value::Null };
+                    build::settle(ws, review, inner.saved.agent_review, &for_end, (&before, &after), end)
+                };
+                let order = Order { agent: text(&body, "agent"), extra: text(&body, "extra"), project_settings: body["projectSettings"] == true };
+                ok(&self.builds.start(&plan, &order, &self.build_tools(), Arc::new(move |e| events.emit(e)), on_end)?)
+            }
+            (method, path) => Err(err("NOT_FOUND", format!("No route {method} {path}"))),
+        }
+    }
+
+    /// Why no build can start now.
+    fn build_blocked(&self, inner: &Inner) -> Option<&'static str> {
+        if self.builds.running() {
+            Some("A build is running already. Wait for it, or stop it first.")
+        } else if !inner.saved.agent_access {
+            Some("Agent access is off, so the agent could not read this board. Turn it on in the Agents panel.")
+        } else if inner.review.as_ref().is_some_and(|r| r.status() == Some("ready")) {
+            Some("Changes are waiting in Review. Keep them, reject them or send them back first, so that the two do not mix.")
+        } else {
+            None
+        }
     }
 
     /// Server-sent events: every change, as it happens.

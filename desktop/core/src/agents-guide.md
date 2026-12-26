@@ -50,6 +50,7 @@ shows your change, or holds it for review (see below). Every command prints JSON
 {{jdc}} impact <id-or-code-file>                                 # before a change: what to read again, what may break, which tests to run
 {{jdc}} pin add <id> src/login.ts src/session.ts                 # say which code belongs to an item
 {{jdc}} pin add <id> "src/auth.ts @ loginUser"                   # only this function; `pin parts src/auth.ts` lists the names
+{{jdc}} pin add <board-id> src/login.ts --box <shape-id>            # only this box of a board
 {{jdc}} pin list --stale                                         # items whose code changed since they were last checked
 {{jdc}} problems
 {{jdc}} schema get board

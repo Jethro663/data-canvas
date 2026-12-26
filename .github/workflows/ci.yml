@@ -87,6 +87,9 @@ jobs:
       - name: Try to lose unsaved changes
         if: ${{ !cancelled() }} # also when the step before failed, so one run shows all problems
         run: node tests/ui-unsaved.mjs
+      - name: Build a box with a stand-in agent
+        if: ${{ !cancelled() }}
+        run: node tests/ui-build.mjs
       - uses: actions/upload-artifact@v7
         if: always()
         with:

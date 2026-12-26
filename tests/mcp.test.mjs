@@ -155,6 +155,9 @@ test("code: pins, stale marks, impact and context", async () => {
   const narrowed = await c.use("pin_code", { item: doc.id, move: { from: "src/login.js", to: "src/login.js @ login" } });
   assert.deepEqual([narrowed.files[0].part, narrowed.stale], ["login", false]);
   assert.equal((await c.use("pin_code", { item: doc.id })).failed.code, "INVALID_INPUT");
+  await ws.writeRaw("jdc/boards/b.board.json", JSON.stringify({ formatVersion: 1, id: "board-b", type: "board", title: "B", nodes: [{ id: "n1", kind: "service", label: "Login", x: 0, y: 0 }], edges: [] }));
+  await ws.scan();
+  assert.equal((await c.use("pin_code", { item: "board-b", box: "n1", add: ["src/login.js"] })).files[0].boxLabel, "Login");
   assert.ok((await c.use("search", { query: "login" })).length);
   assert.equal((await c.use("get_schema", { type: "board" })).type, "object");
 });

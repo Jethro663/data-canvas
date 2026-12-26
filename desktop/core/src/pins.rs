@@ -13,6 +13,9 @@
 //! `"match": "text"` says that `part` is a piece of a line and not a name.
 //! People and agents write such a pin as `src/auth.ts @ loginUser`.
 //!
+//! A pin of a board can also name one of its shapes (`"box": "<node id>"`): then the
+//! code belongs to that box and not to the board as a whole.
+//!
 //! The state of a pin is worked out each time and never stored, so nobody can
 //! forget to update it:
 //!   ok       the code is as it was at the last check
@@ -40,6 +43,8 @@ pub struct Pin {
     pub path: String,
     /// Function or block this pin is about, None for the whole file.
     pub part: Option<String>,
+    /// Shape of the board this pin belongs to.
+    pub box_id: Option<String>,
     /// "ok", "changed", "moved", "missing" or "lost".
     pub state: &'static str,
     /// Where moved code is now.
@@ -172,7 +177,7 @@ fn read(ws: &Workspace, data: &Value) -> Vec<Pin> {
     let pin = |p: &Value| {
         let State { state, now, lines } = state(ws, p);
         let part = some_text(p, "part").map(String::from);
-        Pin { path: text(p, "path").into(), part, state, now, lines, maybe: Vec::new(), checked: p["checked"].clone(), by: p["by"].clone() }
+        Pin { path: text(p, "path").into(), part, box_id: some_text(p, "box").map(String::from), state, now, lines, maybe: Vec::new(), checked: p["checked"].clone(), by: p["by"].clone() }
     };
     list(data, "files").iter().map(pin).collect()
 }
@@ -204,6 +209,10 @@ fn describe(ws: &Workspace, id: &str, pins: &[Pin]) -> Value {
             if let Some(part) = &p.part {
                 out["part"] = json!(part);
             }
+            if let Some(id) = &p.box_id {
+                out["box"] = json!(id);
+                out["boxLabel"] = json!(item.and_then(|e| box_label(e, id)));
+            }
             if let Some((from, to)) = p.lines {
                 out["lines"] = json!([from, to]);
             }
@@ -220,6 +229,13 @@ fn describe(ws: &Workspace, id: &str, pins: &[Pin]) -> Value {
         })
         .collect();
     json!({ "item": id, "title": item.map(|e| &e.title), "path": item.map(|e| &e.path), "type": item.map(|e| e.kind_of_file), "stale": is_stale(pins), "files": files })
+}
+
+/// Name of a shape on a board, None when it is not there any more.
+fn box_label(board: &Entry, id: &str) -> Option<String> {
+    let data = board.data()?;
+    let node = list(&data, "nodes").iter().find(|n| text(n, "id") == id)?;
+    Some(some_text(node, "label").unwrap_or(text(node, "kind")).into())
 }
 
 pub fn describe_pins(ws: &Workspace, id: &str) -> Value {
@@ -364,8 +380,9 @@ fn pin_file_name(id: &str) -> String {
 /// A pin file to write: its path, content, and the revision it replaces.
 type Change = (String, Value, Option<String>);
 
-/// Change the pins of an item: { item, add: [places], remove: [places], check: true or [places], move: { from, to } }.
+/// Change the pins of an item: { item, box?, add: [places], remove: [places], check: true or [places], move: { from, to } }.
 /// A place is a path, or `path @ part`. In `check`, a path alone also means its parts.
+/// With `box`, only the pins of that shape of a board count, and new ones get it.
 /// `move` keeps the pin and only says where its code is now, so it does not hide a change.
 /// Works out the new file; the caller writes it. Returns the item's id, the file and
 /// its new content, and the revision it is based on.
@@ -375,6 +392,10 @@ pub fn change(ws: &Workspace, body: &Value, actor: &str) -> Result<(String, Opti
         return Err(invalid(format!("\"{}\" is not a document, board or ERD.", item.path)));
     }
     let id = item.key();
+    let shape = some_text(body, "box");
+    if let Some(shape) = shape.filter(|s| item.kind_of_file != "board" || box_label(item, s).is_none()) {
+        return Err(err("NOT_FOUND", format!("\"{}\" has no shape \"{shape}\".", item.title)));
+    }
     let add = list(body, "add").iter().map(|p| aim(ws, &plain(p))).collect::<Result<Vec<_>>>()?;
     let moving = &body["move"];
     let target = if moving.is_object() { Some(aim(ws, text(moving, "to"))?) } else { None };
@@ -386,7 +407,11 @@ pub fn change(ws: &Workspace, body: &Value, actor: &str) -> Result<(String, Opti
         let given = given.replace('\\', "/");
         given.strip_prefix("./").unwrap_or(&given) == text(pin, "path")
     };
+    let in_box = |pin: &Value| shape.is_none() || some_text(pin, "box") == shape;
     let same = |given: &Value, pin: &Value| {
+        if !in_box(pin) {
+            return false;
+        }
         let given = plain(given);
         some_text(pin, "part").map_or_else(|| same_path(&given, pin), |part| splits(&given).any(|(path, p)| p == part && same_path(path, pin)))
     };
@@ -411,6 +436,8 @@ pub fn change(ws: &Workspace, body: &Value, actor: &str) -> Result<(String, Opti
         pin["by"] = json!(actor);
     };
     let is_at = |pin: &Value, to: &Aim| text(pin, "path") == to.entry.path && some_text(pin, "part") == to.part.as_ref().map(|p| p.0.as_str());
+    // Two boxes can share a file, and so can a box and the board as a whole.
+    let same_box = |pin: &Value, other: Option<&str>| some_text(pin, "box") == other;
     let (remove, check) = (list(body, "remove"), list(body, "check"));
     let pins = data["files"].as_array_mut().expect("checked when it was read");
     let not_pinned = |given: &Value, pins: &[Value]| {
@@ -419,16 +446,18 @@ pub fn change(ws: &Workspace, body: &Value, actor: &str) -> Result<(String, Opti
         let hint = if parts.is_empty() { String::new() } else { format!(" These parts are: {}.", parts.join(", ")) };
         err("NOT_FOUND", format!("\"{given}\" is not pinned to \"{}\".{hint}", item.title))
     };
+    // The same code can be pinned to a box and to the board; without `box`, the board's own pin comes first.
+    let find = |p: &Value, pins: &[Value]| pins.iter().position(|f| same(p, f) && same_box(f, shape)).or_else(|| pins.iter().position(|f| same(p, f)));
     for p in remove {
-        let at = pins.iter().position(|f| same(p, f)).ok_or_else(|| not_pinned(p, pins))?;
+        let at = find(p, pins).ok_or_else(|| not_pinned(p, pins))?;
         pins.remove(at);
     }
-    let checks = |p: &Value, pin: &Value| same(p, pin) || same_path(&plain(p), pin);
+    let checks = |p: &Value, pin: &Value| same(p, pin) || (in_box(pin) && same_path(&plain(p), pin));
     if let Some(p) = check.iter().find(|p| !pins.iter().any(|f| checks(p, f))) {
         return Err(not_pinned(p, pins));
     }
     for pin in pins.iter_mut() {
-        if body["check"] != true && !check.iter().any(|p| checks(p, pin)) {
+        if !in_box(pin) || body["check"] != true && !check.iter().any(|p| checks(p, pin)) {
             continue;
         }
         let place = state(ws, pin);
@@ -443,8 +472,8 @@ pub fn change(ws: &Workspace, body: &Value, actor: &str) -> Result<(String, Opti
     }
     if let Some(to) = &target {
         let from = &moving["from"];
-        let at = pins.iter().position(|f| same(from, f)).ok_or_else(|| not_pinned(from, pins))?;
-        if pins.iter().enumerate().any(|(i, f)| i != at && is_at(f, to)) {
+        let at = find(from, pins).ok_or_else(|| not_pinned(from, pins))?;
+        if pins.iter().enumerate().any(|(i, f)| i != at && is_at(f, to) && same_box(f, some_text(&pins[at], "box"))) {
             return Err(invalid(format!("\"{}\" is already pinned to \"{}\".", label(&to.entry.path, to.part.as_ref().map(|p| p.0.as_str())), item.title)));
         }
         // Code that is as it was at the last check needs no new check: a part of an
@@ -465,10 +494,13 @@ pub fn change(ws: &Workspace, body: &Value, actor: &str) -> Result<(String, Opti
         if parts.iter().any(|i| some_text(&pins[*i], "part").is_some()) {
             continue;
         }
-        if let Some(pin) = pins.iter_mut().find(|f| is_at(f, to)) {
+        if let Some(pin) = pins.iter_mut().find(|f| is_at(f, to) && same_box(f, shape)) {
             fit(pin, to);
         } else {
             let mut pin = json!({ "id": new_id("pin") });
+            if let Some(shape) = shape {
+                pin["box"] = json!(shape);
+            }
             fit(&mut pin, to);
             pins.push(pin);
         }

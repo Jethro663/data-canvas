@@ -1378,7 +1378,7 @@ impl Workspace {
 
     /// One Markdown file for an agent (pack.rs).
     pub fn pack(&self, item: &str, budget: Option<&str>, mode: &str) -> Result<Value> {
-        pack::build(self, item, budget, mode)
+        pack::build(self, item, budget, mode, None)
     }
 
     /// What a change of an item or file touches (impact.rs).

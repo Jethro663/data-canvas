@@ -36,6 +36,7 @@ jdc — work with the running J-D-C app (all output is JSON)
   jdc pin check <item> [<code>...]             the item still fits its code as it is now (clears the stale mark)
   jdc pin move <item> <from> <to>              the pinned code has a new name or file, or pin only a part of the file;
                                                stays stale when the code changed too
+                                               With --box <shape id>, the pins of one shape of a board
   jdc pin parts <file>                         names in a file that can be pinned, with their lines
   jdc problems
   jdc file read <path> | jdc file write <path> (--content TEXT | --content-file F) [--if-revision R]

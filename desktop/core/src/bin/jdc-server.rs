@@ -60,7 +60,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let state_dir = setting("JDC_STATE_DIR").map(PathBuf::from).or(state_dir).unwrap_or_else(|| ".jdc-local".into());
     let cli = env::current_exe()?.with_file_name(format!("jdc{}", env::consts::EXE_SUFFIX));
-    let service = Service::start(Options { port, assets: asset, state_dir, cli, window: None }).await.map_err(|e| format!("Could not start on port {port}: {e}"))?;
+    let service = Service::start(Options { port, assets: asset, state_dir, cli, window: None, window_key: None }).await.map_err(|e| format!("Could not start on port {port}: {e}"))?;
     if let Some(f) = folder.or_else(|| setting("JDC_WORKSPACE")).or_else(|| service.last_workspace())
         && let Err(e) = service.open_workspace(Path::new(&f), init, name.as_deref())
     {

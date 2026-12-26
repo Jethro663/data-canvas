@@ -71,6 +71,7 @@ Every picture is the real app. [`docs/site/shots.mjs`](docs/site/shots.mjs) take
 | Workspace graph | One canvas showing every document, board and ERD and how they link: typed links from `links.json` plus `[[id]]` mentions, Markdown links and board cards. A big workspace opens at a size you can read; the small map and **Find an item** take you around it. Point at a card to see its full name and what it links to. Filter by type, focus on one item to see what it touches (1 to 3 links away), spot broken links and unlinked items, double-click to open. Export PNG or SVG. |
 | Traceability report | One card per requirement, unfinished ones first, each with the same three stops: implemented, tested, criteria checked. A gap is an empty dashed ring. Below them are the loose ends: test plans that test nothing, broken links. Only typed links count; a mention is not a test. Export Markdown or CSV (also `jdc trace --format md`). |
 | Code and packs | Keep the code in the same folder and pin the files that build an item to it, or only one function of a file. When it changes, the item is marked **stale** until you or an agent say it is still right. The **Code** panel also shows what a change touches: what to read again, what may break, which tests to run. **Make a pack** gives one Markdown file with the item, what it links to and its code, inside a token budget, to paste into any agent. |
+| Build this | Right-click a box on a board, press **Build this…**, and Claude Code or Codex on your own computer writes its code, with your own account and its limits. You first see the folder, the command and the text it gets. New files are pinned to the box and the result waits in **Review**. |
 | Code scan | Reads the code in the folder and drafts a board of its parts, an ERD of its tables, a list of its API routes and the pins between them. The draft waits in **Review**, where you keep or reject each part. Later the same scan compares: tables, columns, routes and parts that are in the code and not on the canvas, or the other way round. Tick what the canvas should take over, ignore what you planned that way, or copy the list for an agent. See [what it can and cannot read](#code-scan). |
 | Share | **File > Export** saves the whole project as one HTML file: every document, board and ERD, the images in documents, the graph and the traceability report. Anyone can open it in a browser, on a phone too, without this app or the internet. It reads like an editor: list on the left, tabs, outline, search (`/`), and dark, light and book themes. It leaves out `AGENTS.md`, `CLAUDE.md`, other files, history and trash. It is a copy to read, not to edit. |
 | Safety | Every overwrite keeps the previous version in `.jdc/history/`: the newest 20, then one per hour of work. Deletes go to `.jdc/trash/`, also when another program deletes a document, board or ERD while the app is open. If a file changes on disk while you have unsaved edits, you choose: compare, load theirs or keep yours. |
@@ -172,6 +173,7 @@ jdc graph --focus doc-signin01 --depth 2         # everything within two links o
 jdc trace                                        # requirements nothing implements or tests, and other gaps
 jdc pin add doc-signin01 src/auth/signIn.ts      # this code belongs to that item
 jdc pin add doc-signin01 "src/auth/session.ts @ createSession"  # only this function of the file
+jdc pin add board-signin01 src/auth/login.ts --box api       # this code belongs to one box of that board
 jdc pin list --stale                             # items whose code changed since they were last checked
 jdc impact src/auth/session.ts                   # what to read again, what may break, which tests to run
 jdc pack doc-signin01 --mode fix --budget 32k    # one Markdown file: the item, its links and its code
@@ -207,6 +209,17 @@ Then start a new Claude Code session, and `/mcp` lists `data-canvas`. For anothe
 - **Pack.** Three modes: *build*, *fix* and *review*; the last two include the code of the tests. First comes the item, then pinned code, linked items, and code found by the item's words and API routes. A file that is too long becomes an outline of what it defines. What did not fit is listed.
 - **Secrets.** Files such as `.env` and private keys never go into a pack, and values that look like passwords, keys or tokens become `[removed]`. No filter knows every secret, so read a pack before you send it to anyone.
 - **Limits.** Imports, definitions and the ends of functions are found with patterns and brackets (`desktop/core/src/code-rules.json`, `parts.rs`), not a compiler. They cover the common languages and can miss code that is loaded by a computed name. In C#, Java and Kotlin a file counts as using the files whose types it names, so calls of C# extension methods are missed. Files over 400 KB and what `.gitignore` names are left out. Token counts are estimates.
+
+### Build this
+
+Right-click a box on a board and press **Build this…**. An agent then writes the code for it. The agent gets the text of the box, what it connects to, the notes beside it, its pinned code and the items linked to it.
+
+- **You need** [Claude Code](https://code.claude.com/docs/en/setup) 2.1.221 or newer, or [Codex](https://learn.chatgpt.com/docs/codex/cli) 0.100 or newer, installed and signed in. The dialog says what is missing. If the app does not find the program, put its full path in `JDC_CLAUDE` or `JDC_CODEX` and start the app again.
+- **Before it starts** you see the folder, the command and the text. Nothing runs until you press **Start build**. A build can only be started there: not with `jdc`, not with the MCP tools, and in the desktop app not from a browser either.
+- **What it may do.** Claude Code may write files in the folder. A command that would need your OK is refused and listed, unless your own Claude Code settings allow it. Codex works inside its own sandbox. The app never turns these checks off. Agent settings inside the project (`.claude`, `.codex`, `.mcp.json`) can start programs, so they are left out unless you tick the box for them.
+- **While it runs** the status bar shows it. Click there to follow it or to press **Stop**. One build runs at a time. Closing the app stops it.
+- **Afterwards** up to 20 new files are pinned to the box, and the result waits in Review. The code itself is already in the folder, as with any agent. A stopped or failed build leaves its files too. Use Git to go back. What you change in the code while a build runs counts as the build's.
+- **Send back** a result with notes, then press **Build this…** on the box again: the agent gets your notes.
 
 ### Code scan
 
@@ -260,6 +273,7 @@ npm test                             # everything the service must do (Node's bu
 node tests/answers.test.mjs --update # after changing what the service answers; read the difference
 node tests/ui-smoke.mjs              # start script + real browser; needs Playwright, see the file
 node tests/ui-unsaved.mjs            # tries to lose unsaved changes in a real browser; build first
+node tests/ui-build.mjs              # "Build this" in a real browser, with a stand-in agent; build first
 npm run lint
 ```
 

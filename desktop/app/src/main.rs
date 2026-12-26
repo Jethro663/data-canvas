@@ -70,7 +70,9 @@ fn setup(app: &AppHandle) -> AnyResult<()> {
         None => app.path().config_dir()?.join("data-canvas"),
     };
     fs::create_dir_all(&data)?;
-    let options = Options { port: 4848, assets, cli: install_cli(&data)?, state_dir: data.clone(), window: Some(Box::new(window_request)) };
+    // Only this window gets the key, so no other program can start a build through the service.
+    let key = jdc_core::util::new_token();
+    let options = Options { port: 4848, assets, cli: install_cli(&data)?, state_dir: data.clone(), window: Some(Box::new(window_request)), window_key: Some(key.clone()) };
     let service = tauri::async_runtime::block_on(Service::start(options))?;
     let _ = SERVICE.set(service.clone());
 
@@ -79,7 +81,7 @@ fn setup(app: &AppHandle) -> AnyResult<()> {
     if let Some(folder) = folder {
         service.open_in_background(folder); // the files are read while the window starts
     }
-    create_window(app, &service.url(), data.join("window.json"))?;
+    create_window(app, &service.url(), data.join("window.json"), &key)?;
     #[cfg(target_os = "macos")]
     app.set_menu(mac_menu(app)?)?;
     #[cfg(unix)]
@@ -146,7 +148,7 @@ fn window() -> Option<WebviewWindow> {
     APP.get()?.get_webview_window("main")
 }
 
-fn create_window(app: &AppHandle, url: &str, state_file: PathBuf) -> AnyResult<()> {
+fn create_window(app: &AppHandle, url: &str, state_file: PathBuf, key: &str) -> AnyResult<()> {
     let saved: Value = fs::read(&state_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     let size = |key: &str, least: f64, usual: f64| saved[key].as_f64().filter(|v| *v >= least).unwrap_or(usual);
     let home: Url = url.parse()?;
@@ -177,8 +179,8 @@ fn create_window(app: &AppHandle, url: &str, state_file: PathBuf) -> AnyResult<(
             }
             true
         })
-        // Tells the UI, before it starts, that it has to draw a title bar, and for which system.
-        .initialization_script(format!("window.jdcWindow = {:?}", jdc_core::util::PLATFORM));
+        // Tells the UI, before it starts, that it has to draw a title bar, and for which system, and the key for builds.
+        .initialization_script(format!("window.jdcWindow = {:?}; window.jdcKey = {key:?}", jdc_core::util::PLATFORM));
     #[cfg(not(target_os = "macos"))]
     let builder = builder.decorations(false);
     // The round buttons sit in the middle of the UI's bar, which is 42 high (.app in src/index.css).

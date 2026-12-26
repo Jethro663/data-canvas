@@ -28,7 +28,7 @@ const UI = {
   alignLeft: 'align_horizontal_left', alignTop: 'align_vertical_top', alignH: 'align_horizontal_center', alignV: 'align_vertical_center',
   box: 'rectangle', note: 'sticky_note_2', text: 'title', actor: 'person', client: 'devices', service: 'dns', database: 'database', queue: 'stacks', storage: 'hard_drive',
   external: 'open_in_new', decision: 'alt_route', boundary: 'shield', group: 'select_all', entity: 'table_chart', key: 'key', graph: 'hub', trace: 'fact_check',
-  review: 'rate_review', timeline: 'timeline', library: 'local_library',
+  review: 'rate_review', timeline: 'timeline', library: 'local_library', build: 'build', stop: 'stop',
 }
 /** File icons, by their name in Material Icon Theme. index.tsx says which file gets which. */
 const FILES = 'c console cpp csharp css database docker document dart git go gradle graphql html http image java javascript json license lock log lua makefile markdown nodejs npm pdf php powershell prisma python react react_ts readme ruby rust sass settings svelte svg swift table toml typescript typescript-def video vue xml yaml zip'.split(' ')
