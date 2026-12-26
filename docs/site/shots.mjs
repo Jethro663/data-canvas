@@ -131,7 +131,7 @@ try {
   await shot("timeline");
 
   await top("Traceability report").click();
-  await page.getByText("Gaps (").waitFor();
+  await page.locator(".tr-track").first().waitFor();
   await shot("trace");
 
   // ---- the code arrives. It matches the design, until somebody changes it.
