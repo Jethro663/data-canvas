@@ -309,7 +309,7 @@ function GraphInner({ tab, active }: { tab: Tab; active: boolean }) {
       if (many) throw new Error('Too many items for one picture. Focus on one item first.')
       const bg = getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim() || '#ffffff'
       wrapRef.current?.classList.remove('far') // the picture is drawn at full size, so with full cards
-      const name = await exportDiagram(wrapRef.current, rf.getNodes(), format, focus ? `graph-${focus.ref}` : 'workspace-graph', false, bg)
+      const name = await exportDiagram(wrapRef.current, rf.getNodes(), format, focus ? `graph-${focus.ref}` : 'workspace-graph', null, bg)
       app.toast(`Exported ${name}`)
     } catch (e) { app.toast((e as Error).message, 'error') } finally { wrapRef.current?.classList.toggle('far', rf.getZoom() < READABLE) }
   }

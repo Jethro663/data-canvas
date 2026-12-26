@@ -1,7 +1,7 @@
 jdc — work with the running J-D-C app (all output is JSON)
 
   jdc status                                   app, workspace, agent access
-  jdc open <folder> [--init] [--name N]        switch the app to a folder (--init creates jdc.json, folders, AGENTS.md)
+  jdc open <folder> [--init] [--name N]        switch the app to a folder (--init adds the jdc/ folder and AGENTS.md)
   jdc tree                                     every folder and file with type, id, rev
   jdc schema list | jdc schema get <type>      types: workspace, doc, board, erd, links
 
@@ -9,6 +9,7 @@ jdc — work with the running J-D-C app (all output is JSON)
   jdc item get <id|path>                       content/data, rev, links in and out
   jdc item create --type doc|board|erd --title T [--path P] [--kind K] [--status S] [--tags a,b]
                   [--content TEXT | --content-file F] [--data JSON | --data-file F]
+                  (without --path it goes where the project keeps such items, usually jdc/docs, jdc/boards or jdc/models)
   jdc item update <id> --if-revision R (--content TEXT | --content-file F | --data JSON | --data-file F)
   jdc item meta <id> [--if-revision R] [--title T] [--status S] [--kind K] [--tags a,b]
   jdc item patch <id> [--if-revision R] (--ops JSON | --ops-file F)

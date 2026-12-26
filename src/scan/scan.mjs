@@ -310,12 +310,12 @@ function newNotes(found, id, ids, today) {
  * @param {object[]} rows    rows of `compare`, only the ticked ones
  * @param {object} found     the scan they come from
  * @param {{ ids: Set<string>, paths: Set<string> }} taken  what the workspace already uses
- * @param {{ today: string }} options
+ * @param {{ today: string, home?: string }} options  `home` starts the paths of new items ("jdc/")
  */
-export function buildDraft(rows, found, taken, { today }) {
+export function buildDraft(rows, found, taken, { today, home = "" }) {
   const files = new Map(), pins = [], ticked = rows.filter((r) => r.fix), has = new Set(ticked.map((r) => r.id));
   const freeId = (id) => { let out = id; for (let i = 2; taken.ids.has(out); i++) out = `${id}-${i}`; return out; };
-  const freePath = (stem, ext) => { let out = stem + ext; for (let i = 2; taken.paths.has(out); i++) out = `${stem}-${i}${ext}`; return out; };
+  const freePath = (stem, ext) => { let out = home + stem + ext; for (let i = 2; taken.paths.has(out); i++) out = `${home}${stem}-${i}${ext}`; return out; };
   const json = (data) => `${JSON.stringify(data, null, 2)}\n`;
   const put = (path, content, ifRevision) => files.set(path, { path, content, ...(ifRevision ? { ifRevision } : {}) });
   /** Pin the files an item was made from, most used first. An already pinned file counts as checked again. */

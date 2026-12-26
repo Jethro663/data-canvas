@@ -18,7 +18,7 @@ test("creates a document with frontmatter and finds it by search", async () => {
   const { ws, done } = await freshWorkspace();
   try {
     const doc = await ws.createItem({ type: "doc", title: "Login flow", kind: "requirement", tags: ["auth"], content: "# Login flow\n\nPasswords are hashed.\n" }, "agent");
-    assert.equal(doc.path, "docs/login-flow.md");
+    assert.equal(doc.path, "jdc/docs/login-flow.md");
     assert.equal(doc.status, "draft");
     const hits = await ws.search("hashed");
     assert.ok(hits.some((h) => h.id === doc.id));
@@ -143,9 +143,9 @@ test("moving a file or folder keeps its history and is announced once", async ()
     const doc = await ws.createItem({ type: "doc", title: "Plan" }, "agent");
     await ws.updateItem(doc.id, { meta: { status: "approved" } }, "agent");
     const events = await ws.listen();
-    await ws.move("docs/plan.md", "docs/sub/plan.md", "agent");
+    await ws.move("jdc/docs/plan.md", "jdc/docs/sub/plan.md", "agent");
     assert.equal((await ws.history(doc.id)).length, 1);
-    await ws.move("docs/sub", "docs/renamed", "agent");
+    await ws.move("jdc/docs/sub", "jdc/docs/renamed", "agent");
     assert.equal((await ws.history(doc.id)).length, 1);
     await new Promise((r) => setTimeout(r, 500)); // longer than the watcher's 150 ms debounce
     assert.deepEqual(events.filter((e) => e.actor === "outside"), []);
@@ -172,7 +172,7 @@ test("the app and the service edit frontmatter the same way", async () => {
     ];
     const updates = [{ status: "approved" }, { title: "true", tags: ["x", "y z", "3d", "c:d"] }, { title: "a: b # c", tags: null }, { title: "'q' and more", owner: "null" }];
     for (const [i, text] of texts.entries()) for (const [k, meta] of updates.entries()) {
-      const rel = `docs/${i}-${k}.md`, own = text.replace(/doc-./, `doc-${i}-${k}`);
+      const rel = `jdc/docs/${i}-${k}.md`, own = text.replace(/doc-./, `doc-${i}-${k}`);
       await ws.writeRaw(rel, own);
       assert.deepEqual((await ws.readItem(rel)).frontmatter, metaOf(own), own);
       await ws.updateItem(rel, { meta });

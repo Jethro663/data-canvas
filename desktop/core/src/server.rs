@@ -12,6 +12,7 @@
 //!     tokens keep out web pages, not local programs.
 
 use crate::guide::agents_guide;
+use crate::layout;
 use crate::review::{HELD, Review};
 use crate::schemas::{self, SCHEMAS};
 use crate::timeline::{self, add_note, note_entry};
@@ -236,7 +237,8 @@ impl Service {
         let mut ws = Workspace::open(folder, Arc::new(move |e| events.emit(e)))?;
         if init {
             let folder_name = ws.root().file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
-            ws.init(name, &agents_guide(name.unwrap_or(&folder_name), &self.cli_command))?;
+            let guide = agents_guide(name.unwrap_or(&folder_name), &self.cli_command, ws.home());
+            ws.init(name, &guide)?;
         }
         let events = self.events.clone();
         let review = Review::load(&ws, Arc::new(move |e| events.emit(e)))?;
@@ -401,8 +403,22 @@ impl Service {
         if path == "/api/workspace/init" && post {
             let body = call.json()?;
             let shown = plain(&ws.summary()["name"]);
-            ws.init(some_text(&body, "name"), &agents_guide(some_text(&body, "name").unwrap_or(&shown), &self.cli_command))?;
+            let guide = agents_guide(some_text(&body, "name").unwrap_or(&shown), &self.cli_command, ws.home());
+            ws.init(some_text(&body, "name"), &guide)?;
             return ok(&ws.summary());
+        }
+        // Moving an older project's files into jdc/ (layout.rs).
+        if path == "/api/workspace/layout" {
+            ui_only("Only the person can move the project's files into jdc/, in the app.")?;
+            if get {
+                return ok(&layout::preview(ws)?);
+            }
+            if post {
+                if !review.describe(ws, false)?["proposal"].is_null() {
+                    return Err(err("INVALID_INPUT", "Changes are waiting for review, and they name the files by their old place. Keep or reject them first."));
+                }
+                return ok(&layout::move_over(ws)?);
+            }
         }
         // New entries and notes go straight to the open workspace, never to a draft.
         if let Some(rest) = path.strip_prefix("/api/timeline").filter(|_| post) {
@@ -671,7 +687,7 @@ fn list_folder(path: Option<&str>) -> Result<Value> {
     let mut dirs: Vec<String> = entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| !n.starts_with('.')).collect();
     dirs.sort_by(|a, b| compare(a, b));
     let roots: Vec<String> = if cfg!(windows) { ('C'..='J').map(|d| format!("{d}:\\")).collect() } else { vec!["/".into()] };
-    Ok(json!({ "path": dir.to_string_lossy(), "parent": dir.parent().map(Path::to_string_lossy), "dirs": dirs, "isWorkspace": dir.join("jdc.json").exists(), "home": home.to_string_lossy(), "roots": roots }))
+    Ok(json!({ "path": dir.to_string_lossy(), "parent": dir.parent().map(Path::to_string_lossy), "dirs": dirs, "isWorkspace": dir.join("jdc.json").exists() || dir.join("jdc").join("jdc.json").exists(), "home": home.to_string_lossy(), "roots": roots }))
 }
 
 async fn handle(State(service): State<Arc<Service>>, request: Request) -> Response {

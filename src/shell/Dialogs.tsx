@@ -105,7 +105,7 @@ export function FolderPicker({ onClose, onOpen, start }: { onClose: () => void; 
     <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }} onKeyDown={(e) => { if (e.key === 'Escape') onClose() }}>
       <div className="dialog" role="dialog" aria-label="Open folder" style={{ width: 'min(680px, 94vw)' }}>
         <h2>Open a design folder</h2>
-        <p className="muted">Pick any folder. J-D-C reads Markdown, boards and ERDs in it; “Open as workspace” also adds <code>jdc.json</code>, <code>AGENTS.md</code> and the docs/boards/models folders if they are missing (existing files are never changed).</p>
+        <p className="muted">Pick any folder. J-D-C reads Markdown, boards and ERDs in it; “Open as workspace” also adds one folder, <code>jdc</code>, for everything J-D-C makes, and an <code>AGENTS.md</code> for coding agents. Your own files are never changed.</p>
         <form style={{ display: 'flex', gap: 6 }} onSubmit={(e) => { e.preventDefault(); go(pathInput) }}>
           <input className="input mono" value={pathInput} onChange={(e) => setPathInput(e.target.value)} aria-label="Folder path" />
           <button className="btn secondary" type="submit">Go</button>

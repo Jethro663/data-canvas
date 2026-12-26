@@ -23,6 +23,6 @@ export interface Draft { files: { path: string; content: string; ifRevision?: st
 export function isDatabase(path: unknown): boolean
 export function scanCode(code: ScannedCode): Found
 export function compare(found: Found, canvas: Canvas): { rows: Row[]; areas: Record<Area, AreaState> }
-export function buildDraft(rows: Row[], found: Found, taken: { ids: Set<string>; paths: Set<string> }, options: { today: string }): Draft
+export function buildDraft(rows: Row[], found: Found, taken: { ids: Set<string>; paths: Set<string> }, options: { today: string; home?: string }): Draft
 /** The differences as text to paste to an agent. */
 export function asText(rows: Row[], found: Found): string

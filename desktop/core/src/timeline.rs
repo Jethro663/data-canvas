@@ -1,6 +1,6 @@
 //! Timeline: what changed in the workspace, when and why, in words.
 //!
-//! One Markdown file per entry, `timeline/YYYY-MM-DD-HHMMSS-<title>.md` (UTC), so
+//! One Markdown file per entry, `jdc/timeline/YYYY-MM-DD-HHMMSS-<title>.md` (UTC), so
 //! two entries never fight over one file, the folder sorts itself, and it reads
 //! well in Git or any editor. There are three sources:
 //!   review  the app writes it when the person keeps an agent's changes. The app
@@ -18,6 +18,7 @@
 //! change (`refuse_entry`, used by the write path in `workspace.rs`).
 
 use crate::frontmatter::{self, yaml_scalar};
+use crate::layout::relative_link;
 use crate::util::*;
 use crate::workspace::Workspace;
 use indexmap::IndexSet;
@@ -31,7 +32,7 @@ macro_rules! re {
     };
 }
 // The full name is checked, so another file someone keeps in a "timeline" folder stays an ordinary document.
-re!(ENTRY, r"(?i)^timeline/([0-9]{4}-[0-9]{2}-[0-9]{2})-([0-9]{2})([0-9]{2})([0-9]{2})-[^/]+\.md$");
+re!(ENTRY, r"(?i)^(?:jdc/)?timeline/([0-9]{4}-[0-9]{2}-[0-9]{2})-([0-9]{2})([0-9]{2})([0-9]{2})-[^/]+\.md$");
 // Title line and the line with the time; the app shows both itself.
 re!(TOP, r"^\s*# .*\r?\n\s*(?:_.*_\r?\n\s*)?");
 re!(BIG_HEADING, r"(?m)^#{1,3}(\s)");
@@ -105,8 +106,8 @@ fn type_word(c: &Value) -> Option<&'static str> {
 }
 
 /// A link that also works outside the app, for as long as the file stays where it is.
-fn link_to(c: &Value) -> String {
-    let href: Vec<String> = text(c, "path").split('/').map(|p| encode(p).replace('(', "%28").replace(')', "%29")).collect();
+fn link_to(c: &Value, from: &str) -> String {
+    let href = relative_link(from, text(c, "path"));
     let mut title = String::new();
     for ch in one_line(text(c, "title")).chars() {
         if "[]\\".contains(ch) {
@@ -114,10 +115,10 @@ fn link_to(c: &Value) -> String {
         }
         title.push(ch);
     }
-    format!("[{title}](../{})", href.join("/"))
+    format!("[{title}]({href})")
 }
 
-fn change_lines(c: &Value) -> Vec<String> {
+fn change_lines(c: &Value, rel: &str) -> Vec<String> {
     let change = text(c, "change");
     let line = if text(c, "type") == "links" {
         "- Changed links between items".to_string()
@@ -128,7 +129,7 @@ fn change_lines(c: &Value) -> Vec<String> {
             "deleted" => "Deleted",
             _ => "Changed",
         };
-        let target = if change == "deleted" { one_line(text(c, "title")) } else { link_to(c) };
+        let target = if change == "deleted" { one_line(text(c, "title")) } else { link_to(c, rel) };
         let from = if change == "moved" { format!(", from `{}`", text(c, "from")) } else { String::new() };
         format!("- {word} {}: {target}{from}", type_word(c).unwrap_or("file"))
     };
@@ -146,7 +147,8 @@ fn shown(at: &str) -> String {
     format!("{} {} UTC", &at[..10], &at[11..16])
 }
 
-fn compose(id: &str, at: &str, title: &str, source: &str, e: &Value) -> String {
+/// `rel` is the path the entry will have.
+fn compose(rel: &str, id: &str, at: &str, title: &str, source: &str, e: &Value) -> String {
     let by = one_line(text(e, "by"));
     let by = cut(&by, 60);
     let agent = if by.is_empty() { "an agent" } else { by };
@@ -171,9 +173,9 @@ fn compose(id: &str, at: &str, title: &str, source: &str, e: &Value) -> String {
         why = "The agent gave no reason.".into();
     }
     let about = if source == "review" {
-        ("What changed", changes.iter().flat_map(change_lines).collect::<Vec<_>>())
+        ("What changed", changes.iter().flat_map(|c| change_lines(c, rel)).collect::<Vec<_>>())
     } else {
-        ("About", changes.iter().map(|c| format!("- {}", link_to(c))).collect())
+        ("About", changes.iter().map(|c| format!("- {}", link_to(c, rel))).collect())
     };
     let rejected = capped(list(e, "rejected").iter().filter(|r| !one_line(text(r, "label")).is_empty()).map(rejected_line).collect(), "");
     let sections = [("", clean(e, "message")), ("Why", why), ("Decisions", bullets(e, "decisions")), ("Risks", bullets(e, "risks")), (about.0, about.1.join("\n")), ("Not kept", rejected.join("\n"))];
@@ -200,8 +202,8 @@ pub fn add_entry(ws: &mut Workspace, source: &str, e: &Value) -> Result<Value> {
         return Err(err("INVALID_INPUT", "A timeline entry needs a title."));
     }
     let (at, id) = (iso_now(), new_id("tl"));
-    let rel = ws.unique_path("timeline", &format!("{}-{}-{}", &at[..10], at[11..19].replace(':', ""), slugify(&title)), ".md");
-    ws.write_raw(&rel, compose(&id, &at, &title, source, e).as_bytes(), "timeline", None)?;
+    let rel = ws.unique_path(&format!("{}timeline", ws.home()), &format!("{}-{}-{}", &at[..10], at[11..19].replace(':', ""), slugify(&title)), ".md");
+    ws.write_raw(&rel, compose(&rel, &id, &at, &title, source, e).as_bytes(), "timeline", None)?;
     Ok(json!({ "id": id, "path": rel, "title": title }))
 }
 
@@ -250,6 +252,7 @@ mod tests {
     #[test]
     fn only_full_entry_names_are_entries() {
         assert!(is_entry_path("timeline/2026-12-25-162714-add-sign-in.md"));
+        assert!(is_entry_path("jdc/timeline/2026-12-25-162714-add-sign-in.md"));
         for p in ["timeline/plan.md", "docs/timeline/2026-12-25-162714-x.md", "timeline/2026-12-25-162714-x/y.md"] {
             assert!(!is_entry_path(p), "{p}");
         }
@@ -258,7 +261,7 @@ mod tests {
     #[test]
     fn an_entry_reads_back_as_it_was_written() {
         let e = json!({ "title": "x", "why": "# Because", "decisions": "one\ntwo", "by": "Claude Code", "changes": [{ "type": "doc", "change": "added", "id": "doc-a", "title": "A [b]", "path": "docs/a (1).md", "kept": ["New text"] }] });
-        let file = compose("tl-1", "2026-12-25T16:27:14.000Z", "Say \"hi\"", "review", &e);
+        let file = compose("timeline/2026-12-25-162714-say-hi.md", "tl-1", "2026-12-25T16:27:14.000Z", "Say \"hi\"", "review", &e);
         let read = parse_entry("timeline/2026-12-25-162714-say-hi.md", "t", &file);
         assert_eq!(read["items"], json!(["doc-a"]));
         assert_eq!(read["body"], "## Why\n\n#### Because\n\n## Decisions\n\n- one\n- two\n\n## What changed\n\n- New document: [A \\[b\\]](../docs/a%20%281%29.md)\n  - New text\n");

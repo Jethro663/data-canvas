@@ -127,19 +127,25 @@ Try the sample: `./start.sh examples/sample-design` (a sign-in feature with a re
 
 ```
 my-project/
-  jdc.json              workspace name and format version
-  AGENTS.md             instructions for coding agents (written once, never overwritten)
-  links.json            typed links between items (implements, tests, depends_on ...)
-  pins/*.json           code files pinned to an item, one file per item
-  docs/*.md             documents, with id/title/type/status/tags frontmatter
-  boards/*.board.json   system design boards
-  models/*.erd.json     ERDs
-  assets/               images used by documents and exported diagrams
-  .jdc/history/         previous versions (safe to delete to save space); .jdc/.gitignore keeps all of .jdc out of Git
-  .jdc/trash/           deleted files, restorable from the Trash panel
-  timeline/             one Markdown file per timeline entry; the app adds to it and never rewrites it
-  .jdc/review/          an agent's changes that wait for your review, and your last decision
+  AGENTS.md               instructions for coding agents (written once, and only if you have none)
+  jdc/                    everything the app makes; put it in Git
+    jdc.json              workspace name and format version
+    links.json            typed links between items (implements, tests, depends_on ...)
+    docs/*.md             documents, with id/title/type/status/tags frontmatter
+    boards/*.board.json   system design boards
+    models/*.erd.json     ERDs
+    assets/               images used by documents and exported diagrams
+    pins/*.json           code files pinned to an item, one file per item
+    timeline/             one Markdown file per timeline entry; the app adds to it and does not rewrite it
+  .jdc/                   the app's own data; its .gitignore keeps it out of Git
+    history/              previous versions (safe to delete to save space)
+    trash/                deleted files, restorable from the Trash panel
+    review/               an agent's changes that wait for your review, and your last decision
 ```
+
+One folder. It does not squat in your root.
+
+Projects from before `jdc/` have these folders in the top folder. They keep working. The Explorer offers to move them: **Move them…** first shows what moves, what stays and why. Only files that are surely J-D-C's move, so your own `docs`, `models` or `assets` stay where your code expects them. Old versions, the trash and links follow. A file called `jdc` in the top folder blocks the folder; then the old places are used.
 
 You can open any existing folder. Markdown files without J-D-C frontmatter still open and can be given an id later; unknown files are left alone. Item ids never change, so links survive renames and moves. An id is forever.
 

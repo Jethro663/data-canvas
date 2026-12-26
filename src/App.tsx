@@ -35,6 +35,7 @@ import { LibraryView } from './library/LibraryView'
 import { ScanView } from './scan/ScanView'
 import { ScanOffer } from './scan/ScanOffer'
 import { useScan } from './scan/useScan'
+import { MoveOverDialog } from './shell/MoveOver'
 import { TimelineView } from './timeline/TimelineView'
 import { GRAPH_PATH, LIBRARY_PATH, REVIEW_PATH, SCAN_PATH, TIMELINE_PATH, TRACE_PATH, WORKSPACE_VIEWS, noteThis } from './graphNav'
 import { DOC_TEMPLATES } from './templates'
@@ -112,6 +113,7 @@ export default function App() {
   const [asking, setAsking] = useState<{ opts: AskOptions; resolve: (v: string | null) => void } | null>(null)
   const [picker, setPicker] = useState(false)
   const [importing, setImporting] = useState(false)
+  const [movingOver, setMovingOver] = useState(false)
   const [packing, setPacking] = useState<string | null>(null)
   const [toasts, setToasts] = useState<Toast[]>([])
   const savers = useRef(new Map<string, () => Promise<boolean>>())
@@ -217,7 +219,7 @@ export default function App() {
       const move = (p: string) => (p === e.from ? e.to! : p.startsWith(e.from + '/') ? e.to + p.slice(e.from!.length) : p)
       setGroups((gs) => gs.map((g) => ({ ...g, active: g.active ? (g.active.startsWith('history:') ? `history:${move(g.active.slice(8))}` : move(g.active)) : null, tabs: g.tabs.map((t) => ({ ...t, path: move(t.path), key: t.view === 'history' ? `history:${move(t.path)}` : move(t.path) })) })))
     }
-    if (e.type === 'changed' && e.actor === 'agent' && e.path && e.path !== 'links.json' && !e.path.startsWith('pins/')) {
+    if (e.type === 'changed' && e.actor === 'agent' && e.path && !/^(jdc\/)?(links\.json$|pins\/)/.test(e.path)) {
       toast(`Agent updated ${e.path}`, 'agent', { label: 'Open', run: () => openPathRef.current(e.path!) })
     }
   }), [refresh, toast])
@@ -252,6 +254,8 @@ export default function App() {
 
   // Persist tabs per workspace (restored in refresh).
   const root = status?.workspace?.root ?? null
+  const home = status?.workspace?.home ?? ''
+  const oldLayout = status?.workspace?.oldLayout === true
   useEffect(() => { if (root && layoutLoaded.current === root) localStorage.setItem(`jdc:layout:${root}`, JSON.stringify({ groups, focused })) }, [groups, focused, root])
   // Drop tabs whose files vanished while the app was closed. Runs once per new
   // tree, during render (React's "adjust state when a prop changes" pattern).
@@ -342,7 +346,7 @@ export default function App() {
 
   const newItem = useCallback(async (type: 'doc' | 'board' | 'erd', dir?: string, opts: { kind?: string; title?: string; content?: string } = {}) => {
     const label = type === 'doc' ? (DOC_TEMPLATES[opts.kind ?? 'doc']?.label ?? 'Document') : type === 'board' ? 'System design board' : 'ERD'
-    const title = opts.title ?? await ask({ title: `New ${label.toLowerCase()}`, message: dir ? `In ${dir}/` : undefined, input: true, placeholder: 'Title', ok: 'Create' })
+    const title = opts.title ?? await ask({ title: `New ${label.toLowerCase()}`, message: `In ${dir ?? home + (type === 'doc' ? 'docs' : type === 'board' ? 'boards' : 'models')}/`, input: true, placeholder: 'Title', ok: 'Create' })
     if (!title) return
     try {
       const kind = type === 'doc' ? (opts.kind ?? 'doc') : undefined
@@ -351,7 +355,7 @@ export default function App() {
       if (type === 'doc') localStorage.setItem('jdc:docMode', kind === 'doc' || kind === 'note' ? 'rich' : localStorage.getItem('jdc:docMode') || 'read')
       openPath(created.path)
     } catch (e) { toast(`Could not create: ${(e as Error).message}`, 'error') }
-  }, [ask, openPath, toast])
+  }, [ask, openPath, toast, home])
 
   /** Save tables read from MySQL code as a new ERD and open it. */
   const importErd = useCallback(async ({ entities, relationships }: ErdImport, title: string) => {
@@ -415,10 +419,10 @@ export default function App() {
   const togglePanel = (p: Panel) => setPanel((cur) => (cur === p ? null : p))
 
   const commands: Command[] = useMemo(() => [
-    { id: 'new-doc', label: 'New: Document', hint: 'Alt+N', run: () => newItem('doc', 'docs') },
-    ...Object.entries(DOC_TEMPLATES).filter(([k]) => k !== 'doc').map(([k, t]) => ({ id: `new-${k}`, label: `New: ${t.label}`, run: () => newItem('doc', 'docs', { kind: k }) })),
-    { id: 'new-board', label: 'New: System design board', run: () => newItem('board', 'boards') },
-    { id: 'new-erd', label: 'New: ERD (entity-relationship diagram)', run: () => newItem('erd', 'models') },
+    { id: 'new-doc', label: 'New: Document', hint: 'Alt+N', run: () => newItem('doc') },
+    ...Object.entries(DOC_TEMPLATES).filter(([k]) => k !== 'doc').map(([k, t]) => ({ id: `new-${k}`, label: `New: ${t.label}`, run: () => newItem('doc', undefined, { kind: k }) })),
+    { id: 'new-board', label: 'New: System design board', run: () => newItem('board') },
+    { id: 'new-erd', label: 'New: ERD (entity-relationship diagram)', run: () => newItem('erd') },
     { id: 'import-mysql', label: 'New: ERD from MySQL code (import)', run: () => setImporting(true) },
     { id: 'open-folder', label: 'File: Open or create folder…', run: () => setPicker(true) },
     { id: 'save', label: 'File: Save', hint: 'Ctrl+S', run: saveActive },
@@ -441,9 +445,10 @@ export default function App() {
     { id: 'agents-md', label: 'Agents: Open AGENTS.md', run: () => (entries.has('AGENTS.md') ? openPath('AGENTS.md') : api.init().then(refresh).then(() => openPath('AGENTS.md'))) },
     { id: 'access', label: `Agents: Turn agent access ${status?.agentAccess ? 'off' : 'on'}`, run: () => api.setAccess(!status?.agentAccess).then(refresh) },
     { id: 'review-mode', label: `Agents: ${status?.agentReview ? 'Let agents change files without review' : 'Review agent changes first'}`, run: () => api.setReview(!status?.agentReview).then(refresh) },
-    { id: 'init', label: 'Workspace: Add jdc.json, AGENTS.md and standard folders', run: () => api.init().then(refresh) },
+    { id: 'init', label: 'Workspace: Add the jdc folder and AGENTS.md', run: () => api.init().then(refresh) },
+    ...(oldLayout ? [{ id: 'move-over', label: 'Workspace: Move J-D-C\'s files into the jdc folder…', run: () => setMovingOver(true) }] : []),
     { id: 'reload', label: 'Workspace: Reload from disk', run: refresh },
-  ], [newItem, saveActive, saveAll, exportHtml, toggleTheme, activeTab, activeEntry, closeTab, splitRight, openPath, openReview, openScan, theme, entries, status?.agentAccess, status?.agentReview, refresh])
+  ], [newItem, saveActive, saveAll, exportHtml, toggleTheme, activeTab, activeEntry, closeTab, splitRight, openPath, openReview, openScan, theme, entries, oldLayout, status?.agentAccess, status?.agentReview, refresh])
 
   // Global shortcuts. Browser-reserved ones (Ctrl+W/N/T) have Alt alternatives.
   useEffect(() => {
@@ -457,7 +462,7 @@ export default function App() {
       else if (mod && !e.shiftKey && k === 'b') { if (!(e.target as HTMLElement).closest('.ProseMirror')) { e.preventDefault(); setPanel((p) => (p ? null : 'explorer')) } }
       else if (mod && e.key === '\\') { e.preventDefault(); splitRight() }
       else if ((e.altKey && k === 'w') || (mod && k === 'w')) { e.preventDefault(); if (activeTab) closeTab(activeTab.key) }
-      else if (e.altKey && k === 'n') { e.preventDefault(); newItem('doc', 'docs') }
+      else if (e.altKey && k === 'n') { e.preventDefault(); newItem('doc') }
       else if (mod && k === 's') { e.preventDefault(); if (e.shiftKey) saveAll(); else saveActive() }
       else if (mod && e.key === 'Tab') {
         e.preventDefault()
@@ -712,7 +717,7 @@ export default function App() {
                   {crumbs(g)}
                   <div className="editor-host">
                     {gi === 0 && !proposal && g.active !== SCAN_PATH && <ScanOffer />}
-                    {!g.tabs.length && <Welcome recent={status.recent} cli={status.cli} hasWorkspace onImport={() => setImporting(true)} onScan={openScan} onNew={(t) => newItem(t, t === 'doc' ? 'docs' : t === 'board' ? 'boards' : 'models')} onPick={() => setPicker(true)} onOpenRecent={(p) => openFolder(p).catch((e) => toast(e.message, 'error'))} />}
+                    {!g.tabs.length && <Welcome recent={status.recent} cli={status.cli} hasWorkspace onImport={() => setImporting(true)} onScan={openScan} onNew={(t) => newItem(t)} onPick={() => setPicker(true)} onOpenRecent={(p) => openFolder(p).catch((e) => toast(e.message, 'error'))} />}
                     {g.tabs.map((t) => <div key={t.uid} className={`pane${g.active === t.key ? '' : ' hidden'}`}>{t.view === 'item' && proposal?.changes.some((c) => (c.from ?? c.path) === t.path) && <div className="banner info"><Icon name="robot" size={18} /><span className="grow">{proposal.by === 'scan' ? 'The code scan wants to change this.' : 'An agent wants to change this.'} What you see here is the current version.</span><button className="btn small" onClick={openReview}>Review</button></div>}{t.view === 'item' && entries.get(t.path)?.stale && <StaleBanner path={t.path} onShow={() => setPanel('code')} />}{renderEditor(t, g.active === t.key && gi === focused)}</div>)}
                   </div>
                 </section>
@@ -741,6 +746,7 @@ export default function App() {
       {menu && <ContextMenu at={menu.at} items={menu.items} onClose={() => setMenu(null)} />}
       {palette && <Palette mode={palette} files={tree.files.filter((f) => f.type !== 'workspace')} commands={commands} onClose={() => setPalette(null)} onOpen={(p) => openPath(p)} />}
       {importing && ws && <ImportSqlDialog titled onImport={importErd} onClose={() => setImporting(false)} />}
+      {movingOver && ws && <MoveOverDialog save={async () => { await saveAll(); return !dirtyNow.current.size }} onClose={() => setMovingOver(false)} />}
       {packing && ws && <PackDialog path={packing} onClose={() => setPacking(null)} />}
       {picker && <FolderPicker start={ws?.root} onClose={() => setPicker(false)} onOpen={openFolder} />}
       {/* Last, because the other dialogs ask questions too. */}

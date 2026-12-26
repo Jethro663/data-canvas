@@ -92,7 +92,9 @@ export interface ItemDetail extends Entry {
   links?: { outgoing: LinkRow[]; incoming: LinkRow[] }
 }
 
-export interface WorkspaceInfo { root: string; name: string; initialized: boolean; manifest: any; truncated: boolean; watching: boolean; watchError: string | null }
+export interface WorkspaceInfo { root: string; name: string; initialized: boolean; /** Start of the paths of J-D-C's own files: "jdc/", or "" in an older project. */ home: string; /** The files can be moved into jdc/. */ oldLayout: boolean; manifest: any; truncated: boolean; watching: boolean; watchError: string | null }
+/** What moving an older project's files into jdc/ would do (desktop/core/src/layout.rs). */
+export interface LayoutPlan { moves: { from: string; to: string }[]; stays: { path: string; why: string }[]; edits: string[] }
 export interface Status { app: string; version: string; agentAccess: boolean; agentReview: boolean; workspace: WorkspaceInfo | null; recent: string[]; cli: string; platform: string; url: string; desktop?: boolean }
 export interface Tree { dirs: string[]; files: Entry[] }
 export interface ServerEvent { type: 'hello' | 'changed' | 'removed' | 'moved' | 'tree' | 'workspace' | 'access' | 'close-request' | 'open-request' | 'download' | 'review'; status?: string; ok?: boolean; path?: string; id?: string; rev?: string; actor?: 'ui' | 'agent' | 'outside' | 'app' | 'review' | 'timeline'; from?: string; to?: string; enabled?: boolean; at?: string }
@@ -133,6 +135,8 @@ export const api = {
   workspace: () => call<WorkspaceInfo & { tree: Tree }>('GET', '/api/workspace'),
   open: (path: string, opts: { init?: boolean; create?: boolean; name?: string } = {}) => call<WorkspaceInfo>('POST', '/api/workspace/open', { path, ...opts }),
   init: (name?: string) => call<WorkspaceInfo>('POST', '/api/workspace/init', { name }),
+  layout: () => call<LayoutPlan>('GET', '/api/workspace/layout'),
+  moveOver: () => call<{ moved: number; edited: string[]; problems: string[] }>('POST', '/api/workspace/layout'),
   listDir: (path?: string) => call<{ path: string; parent: string | null; dirs: string[]; isWorkspace: boolean; home: string; roots: string[] }>('GET', `/api/fs/list${path ? `?path=${enc(path)}` : ''}`),
   tree: () => call<Tree>('GET', '/api/tree'),
   item: (id: string) => call<ItemDetail>('GET', `/api/items/${enc(id)}`),

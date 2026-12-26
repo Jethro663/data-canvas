@@ -446,7 +446,7 @@ function BoardInner({ tab }: { tab: Tab; active: boolean }) {
         return
       }
       const bg = getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim() || '#fff'
-      const where = await exportDiagram(wrapRef.current, nodes, format, base, toAssets, bg)
+      const where = await exportDiagram(wrapRef.current, nodes, format, base, toAssets ? `${app.status.workspace?.home ?? ''}assets/` : null, bg)
       app.toast(toAssets ? `Saved ${where}` : `Downloaded ${where}`, 'info')
     } catch (e) { app.toast(`Export failed: ${(e as Error).message}`, 'error') }
   }

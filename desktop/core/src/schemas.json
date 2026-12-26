@@ -1,6 +1,6 @@
 {
   "workspace": {
-    "title": "Workspace manifest (jdc.json)",
+    "title": "Workspace manifest (jdc/jdc.json)",
     "type": "object",
     "required": [
       "formatVersion",
@@ -71,7 +71,7 @@
     }
   },
   "timeline": {
-    "title": "Timeline entry (timeline/YYYY-MM-DD-HHMMSS-<title>.md), written by the app: frontmatter keys, then Markdown. Entries are a record; do not edit them.",
+    "title": "Timeline entry (jdc/timeline/YYYY-MM-DD-HHMMSS-<title>.md), written by the app: frontmatter keys, then Markdown. Entries are a record; do not edit them.",
     "type": "object",
     "required": [
       "id",
@@ -527,7 +527,7 @@
     }
   },
   "pins": {
-    "title": "Code files pinned to one item (pins/<item id>.json). Change it with `jdc pin`, which works out the fingerprints.",
+    "title": "Code files pinned to one item (jdc/pins/<item id>.json). Change it with `jdc pin`, which works out the fingerprints.",
     "type": "object",
     "required": [
       "formatVersion",
@@ -576,7 +576,7 @@
     }
   },
   "links": {
-    "title": "Typed links between items (links.json)",
+    "title": "Typed links between items (jdc/links.json)",
     "type": "object",
     "required": [
       "formatVersion",

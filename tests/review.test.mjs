@@ -24,11 +24,11 @@ afterEach(() => ws.done());
 
 test("an agent's change is held, and only the agent sees it", async () => {
   await ws.updateItem("doc-one", { content: ONE("changed") }, "agent");
-  assert.match(await read("docs/one.md"), /first/);
-  const seen = await ws.readItem("docs/one.md", "agent");
+  assert.match(await read("jdc/docs/one.md"), /first/);
+  const seen = await ws.readItem("jdc/docs/one.md", "agent");
   assert.equal(seen.content, ONE("changed"));
   const [c, ...rest] = await changes();
-  assert.deepEqual([c.path, c.change, c.draft, rest.length], ["docs/one.md", "modified", ONE("changed"), 0]);
+  assert.deepEqual([c.path, c.change, c.draft, rest.length], ["jdc/docs/one.md", "modified", ONE("changed"), 0]);
   assert.match(c.base, /first/);
 });
 
@@ -44,19 +44,19 @@ test("keeping writes the file, keeps history and ends the proposal", async () =>
   const answer = await decide((await changes()).map((c) => whole(c, "draft")), { kept: ["a"], rejected: [] });
   assert.equal(answer.proposal, null);
   assert.equal(answer.decision.action, "finished");
-  assert.equal(await read("docs/one.md"), ONE("changed"));
-  assert.equal((await ws.readItem("doc-new")).path, "docs/new.md");
-  assert.equal((await ws.history("docs/one.md"))[0].replacedBy, "review");
+  assert.equal(await read("jdc/docs/one.md"), ONE("changed"));
+  assert.equal((await ws.readItem("doc-new")).path, "jdc/docs/new.md");
+  assert.equal((await ws.history("jdc/docs/one.md"))[0].replacedBy, "review");
   assert.deepEqual(await fs.readdir(ws.file(".jdc/review")), ["decision.json"]);
 });
 
 test("rejecting leaves the real files alone", async () => {
-  const before = await read("docs/one.md");
+  const before = await read("jdc/docs/one.md");
   await ws.updateItem("doc-one", { content: ONE("changed") }, "agent");
   await ws.deleteItem("doc-two", {}, "agent");
   assert.deepEqual((await changes()).map((c) => c.change), ["modified", "deleted"]);
   assert.equal((await decide((await changes()).map((c) => whole(c, "none")))).proposal, null);
-  assert.equal(await read("docs/one.md"), before);
+  assert.equal(await read("jdc/docs/one.md"), before);
   assert.ok(await ws.readItem("doc-two"));
 });
 
@@ -64,25 +64,25 @@ test("a kept delete goes to the trash", async () => {
   await ws.deleteItem("doc-two", {}, "agent");
   await decide((await changes()).map((c) => whole(c, "delete")));
   assert.equal(await codeOf(ws.readItem("doc-two")), "NOT_FOUND");
-  assert.equal((await ws.listTrash())[0].originalPath, "docs/two.md");
+  assert.equal((await ws.listTrash())[0].originalPath, "jdc/docs/two.md");
 });
 
 test("a move is recognised, and can be kept or undone", async () => {
-  await ws.move("docs/one.md", "docs/sub/uno.md", "agent");
+  await ws.move("jdc/docs/one.md", "jdc/docs/sub/uno.md", "agent");
   let [c] = await changes();
-  assert.deepEqual([c.change, c.from, c.path], ["moved", "docs/one.md", "docs/sub/uno.md"]);
+  assert.deepEqual([c.change, c.from, c.path], ["moved", "jdc/docs/one.md", "jdc/docs/sub/uno.md"]);
   await decide([{ ...whole(c, "none"), move: false }]);
-  assert.equal((await ws.readItem("doc-one")).path, "docs/one.md");
+  assert.equal((await ws.readItem("doc-one")).path, "jdc/docs/one.md");
   assert.equal((await changes()).length, 0);
-  await ws.move("docs/one.md", "docs/sub/uno.md", "agent");
+  await ws.move("jdc/docs/one.md", "jdc/docs/sub/uno.md", "agent");
   [c] = await changes();
   await decide([{ ...whole(c, "none"), move: true }]);
-  assert.equal((await ws.readItem("doc-one")).path, "docs/sub/uno.md");
+  assert.equal((await ws.readItem("doc-one")).path, "jdc/docs/sub/uno.md");
 });
 
 test("the person's own edits reach the draft unless the agent changed the same file", async () => {
   await ws.updateItem("doc-one", { content: ONE("agent") }, "agent");
-  await ws.updateItem("docs/one.md", { content: "person" }, "ui");
+  await ws.updateItem("jdc/docs/one.md", { content: "person" }, "ui");
   await ws.updateItem("doc-two", { meta: { status: "approved" } }, "ui");
   await ws.createItem({ type: "doc", title: "Three", id: "doc-three" }, "ui");
   assert.equal((await ws.readItem("doc-two", "agent")).status, "approved");
@@ -95,7 +95,7 @@ test("the person's own edits reach the draft unless the agent changed the same f
 
 test("the same edit on both sides is no longer a proposal", async () => {
   await ws.updateItem("doc-one", { content: ONE("same") }, "agent");
-  await ws.updateItem("docs/one.md", { content: ONE("same") }, "ui");
+  await ws.updateItem("jdc/docs/one.md", { content: ONE("same") }, "ui");
   assert.deepEqual(await changes(), []);
 });
 
@@ -103,11 +103,11 @@ test("nothing is written when a listed file changed after it was looked at", asy
   await ws.updateItem("doc-one", { content: "a" }, "agent");
   await ws.updateItem("doc-two", { content: "b" }, "agent");
   const files = (await changes()).map((c) => whole(c, "draft"));
-  await ws.updateItem("docs/two.md", { content: "c" }, "agent");
+  await ws.updateItem("jdc/docs/two.md", { content: "c" }, "agent");
   await assert.rejects(decide(files), { code: "REVISION_CONFLICT" });
-  assert.match(await read("docs/one.md"), /first/);
+  assert.match(await read("jdc/docs/one.md"), /first/);
   // Deciding about the first only leaves the second waiting.
-  assert.deepEqual((await decide(files.slice(0, 1))).proposal.changes.map((c) => c.path), ["docs/two.md"]);
+  assert.deepEqual((await decide(files.slice(0, 1))).proposal.changes.map((c) => c.path), ["jdc/docs/two.md"]);
 });
 
 test("sending back writes nothing and gives the agent the note", async () => {
@@ -117,8 +117,8 @@ test("sending back writes nothing and gives the agent the note", async () => {
   const { proposal, decision } = await ws.send("POST", "/api/review/send-back", { note: "reuse users", rejected: [{ label: "x", note: "no" }] });
   assert.equal(proposal.status, "sent_back");
   assert.deepEqual([decision.action, decision.title, decision.note], ["sent_back", "Reset", "reuse users"]);
-  assert.match(await read("docs/one.md"), /first/);
-  await ws.updateItem("docs/one.md", { content: "b" }, "agent");
+  assert.match(await read("jdc/docs/one.md"), /first/);
+  await ws.updateItem("jdc/docs/one.md", { content: "b" }, "agent");
   assert.equal((await describe()).proposal.status, "working");
 });
 
@@ -126,10 +126,10 @@ test("a proposal survives a restart of the app", async () => {
   await ws.updateItem("doc-one", { content: "a" }, "agent");
   await submit({ title: "Kept" });
   await ws.stop();
-  await ws.write("docs/two.md", "---\nid: doc-two\n---\nwhile closed");
+  await ws.write("jdc/docs/two.md", "---\nid: doc-two\n---\nwhile closed");
   await ws.start();
   const { proposal } = await describe();
-  assert.deepEqual([proposal.title, proposal.changes.map((c) => c.path)], ["Kept", ["docs/one.md"]]);
+  assert.deepEqual([proposal.title, proposal.changes.map((c) => c.path)], ["Kept", ["jdc/docs/one.md"]]);
 });
 
 test("binary files are held and kept too", async () => {
@@ -147,8 +147,8 @@ test("an agent can restore from the real trash and history into its draft", asyn
   await ws.updateItem("doc-one", { content: "newer" }, "ui");
   const { trashed } = await ws.deleteItem("doc-two", {}, "ui");
   await ws.restoreTrash(trashed, "agent");
-  await ws.restoreHistory("docs/one.md", (await ws.history("docs/one.md", "agent"))[0].version, "agent");
-  assert.deepEqual((await changes()).map((c) => [c.path, c.change]), [["docs/one.md", "modified"], ["docs/two.md", "added"]]);
+  await ws.restoreHistory("jdc/docs/one.md", (await ws.history("jdc/docs/one.md", "agent"))[0].version, "agent");
+  assert.deepEqual((await changes()).map((c) => [c.path, c.change]), [["jdc/docs/one.md", "modified"], ["jdc/docs/two.md", "added"]]);
   assert.equal((await ws.listTrash()).length, 1);
 });
 
@@ -158,12 +158,12 @@ test("what is kept becomes one timeline entry with the agent's reasons", async (
   await ws.deleteItem("doc-two", {}, "agent");
   await submit({ title: "Say \"hi\"", why: "## Because", decisions: "a\nb", agent: "Claude Code" });
   const all = await changes();
-  const take = { "docs/one.md": "content", "docs/new.md": "draft", "docs/two.md": "none" };
-  const { entry } = await decide(all.map((c) => ({ ...whole(c, take[c.path]), content: ONE("merged"), kept: c.path === "docs/one.md" ? ["Changed text: One"] : [] })), { rejected: [{ label: "Removed document: Two", note: "still needed" }] });
-  assert.match(entry.path, /^timeline\/\d{4}-\d\d-\d\d-\d{6}-say-hi\.md$/);
+  const take = { "jdc/docs/one.md": "content", "jdc/docs/new.md": "draft", "jdc/docs/two.md": "none" };
+  const { entry } = await decide(all.map((c) => ({ ...whole(c, take[c.path]), content: ONE("merged"), kept: c.path === "jdc/docs/one.md" ? ["Changed text: One"] : [] })), { rejected: [{ label: "Removed document: Two", note: "still needed" }] });
+  assert.match(entry.path, /^jdc\/timeline\/\d{4}-\d\d-\d\d-\d{6}-say-hi\.md$/);
   const [e, ...rest] = await ws.timeline();
   assert.equal(rest.length, 0);
-  assert.deepEqual([e.id, e.title, e.source, e.by, [...e.items].sort()], [entry.id, "Say \"hi\"", "review", "Claude Code", ["doc-new", (await ws.readItem("docs/one.md")).id].sort()]);
+  assert.deepEqual([e.id, e.title, e.source, e.by, [...e.items].sort()], [entry.id, "Say \"hi\"", "review", "Claude Code", ["doc-new", (await ws.readItem("jdc/docs/one.md")).id].sort()]);
   assert.equal(e.body, "## Why\n\n#### Because\n\n## Decisions\n\n- a\n- b\n\n## What changed\n\n- New document: [New](../docs/new.md)\n- Changed document: [One](../docs/one.md)\n  - Changed text: One\n\n## Not kept\n\n- Removed document: Two. Reason: still needed\n");
 });
 

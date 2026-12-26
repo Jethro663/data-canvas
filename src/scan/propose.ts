@@ -8,7 +8,7 @@ import { buildDraft, type Found, type Row } from './scan.mjs'
 export async function propose(app: AppCtx, ticked: Row[], found: Found): Promise<boolean> {
   try {
     const now = new Date(), today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-    const draft = buildDraft(ticked, found, { ids: new Set(app.byId.keys()), paths: new Set(app.entries.keys()) }, { today })
+    const draft = buildDraft(ticked, found, { ids: new Set(app.byId.keys()), paths: new Set(app.entries.keys()) }, { today, home: app.status.workspace?.home })
     const drafted = ticked.some((r) => r.change === 'new')
     await api.propose({
       ...draft, agent: 'the code scan',

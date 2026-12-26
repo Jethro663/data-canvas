@@ -11,7 +11,7 @@ before(async () => {
   ws = await openWorkspace();
   await ws.createItem({ type: "doc", title: "One", id: "doc-one" }, "ui");
   await ws.createItem({ type: "doc", title: "Two", id: "doc-two" }, "ui");
-  entry = await ws.send("POST", "/api/timeline", { title: "Chose One", message: "Two was slow.", items: ["docs/one.md", "doc-one"] });
+  entry = await ws.send("POST", "/api/timeline", { title: "Chose One", message: "Two was slow.", items: ["jdc/docs/one.md", "doc-one"] });
 });
 after(() => ws.done());
 
@@ -19,7 +19,7 @@ test("a note names its items once and is found by id, path and search", async ()
   const [e] = await ws.timeline({ item: "doc-one" });
   assert.deepEqual([e.title, e.source, e.by, e.items], ["Chose One", "note", null, ["doc-one"]]);
   assert.equal(e.body, "Two was slow.\n\n## About\n\n- [One](../docs/one.md)\n");
-  assert.equal((await ws.timeline({ item: "docs/one.md" })).length, 1);
+  assert.equal((await ws.timeline({ item: "jdc/docs/one.md" })).length, 1);
   assert.equal((await ws.timeline({ item: "doc-two" })).length, 0);
   assert.equal((await ws.search("slow", { type: "timeline" })).length, 1);
 });
@@ -38,7 +38,7 @@ test("nothing rewrites, moves or deletes an entry", async () => {
     await assert.rejects(ws.writeRaw(entry.path, Buffer.from("x"), { actor }), refused);
     await assert.rejects(ws.updateItem(entry.id, { content: "x" }, actor), refused);
     await assert.rejects(ws.deleteItem(entry.id, { force: true }, actor), refused);
-    await assert.rejects(ws.move("timeline", "docs/t", actor), refused);
+    await assert.rejects(ws.move("jdc/timeline", "jdc/docs/t", actor), refused);
     await assert.rejects(ws.createItem({ type: "doc", title: "x", path: "timeline/2026-01-01-000000-x.md" }, actor), refused);
   }
   assert.equal(await file(), before);

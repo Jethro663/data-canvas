@@ -7,6 +7,7 @@ pub mod code;
 pub mod frontmatter;
 pub mod guide;
 pub mod impact;
+pub mod layout;
 pub mod pack;
 pub mod pins;
 pub mod review;

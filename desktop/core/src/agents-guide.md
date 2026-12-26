@@ -8,15 +8,18 @@ People edit it in the J-D-C app; coding agents may read and change it too.
 
 | Path | What it holds |
 | --- | --- |
-| `jdc.json` | Workspace manifest. Do not change `id` or `formatVersion`. |
-| `docs/*.md` | Documents. Frontmatter: `id`, `title`, `type` (doc, requirement, decision, api, test-plan, ui-plan, note, glossary, meeting), `status` (draft, proposed, approved, implemented, outdated, archived), `tags`. |
-| `boards/*.board.json` | System design canvases: `nodes` (id, kind, label, x, y, width?, height?, parent?, ref?) and `edges` (id, from, to, label?). |
-| `models/*.erd.json` | ERDs: `entities` (id, name, fields[], x, y) with fields (id, name, type, pk, nullable, unique, default, references{entity, field}), optional `indexes` (id, name?, fields[] = field ids in column order, unique?, type? "fulltext") and `relationships` (from/to: entity, field?, cardinality one|many, optional). |
-| `links.json` | Typed links between item ids: requires, depends_on, implements, documents, tests, uses, references, decided_by, related_to. |
-| `pins/*.json` | Code files pinned to an item, one file per item. Change them with `jdc pin`. |
-| `assets/` | Images used by documents. |
-| `timeline/` | What changed and why, one Markdown file per entry, written by the app. Read it; do not edit it. |
+| `{{home}}jdc.json` | Workspace manifest. Do not change `id` or `formatVersion`. |
+| `{{home}}docs/*.md` | Documents. Frontmatter: `id`, `title`, `type` (doc, requirement, decision, api, test-plan, ui-plan, note, glossary, meeting), `status` (draft, proposed, approved, implemented, outdated, archived), `tags`. |
+| `{{home}}boards/*.board.json` | System design canvases: `nodes` (id, kind, label, x, y, width?, height?, parent?, ref?) and `edges` (id, from, to, label?). |
+| `{{home}}models/*.erd.json` | ERDs: `entities` (id, name, fields[], x, y) with fields (id, name, type, pk, nullable, unique, default, references{entity, field}), optional `indexes` (id, name?, fields[] = field ids in column order, unique?, type? "fulltext") and `relationships` (from/to: entity, field?, cardinality one|many, optional). |
+| `{{home}}links.json` | Typed links between item ids: requires, depends_on, implements, documents, tests, uses, references, decided_by, related_to. |
+| `{{home}}pins/*.json` | Code files pinned to an item, one file per item. Change them with `jdc pin`. |
+| `{{home}}assets/` | Images used by documents. |
+| `{{home}}timeline/` | What changed and why, one Markdown file per entry, written by the app. Read it; do not edit it. |
 | `.jdc/` | App data: history/ (previous versions), trash/ (deleted files). Do not edit. |
+
+New items go into these folders by themselves, so leave out `--path` unless the
+person asks for another place. Do not add design files to the top folder.
 
 ## Before you start
 
