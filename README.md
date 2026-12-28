@@ -4,7 +4,7 @@
 
 ```
  ╔══════════════════════════════════════════════════════════════════════╗
- ║  J-D-C  v0.1.0                                    640x480  16 COLORS ║
+ ║  J-D-C  v0.2.0                                    640x480  16 COLORS ║
  ║  One folder. Plain text. Your computer. That is the whole covenant.  ║
  ╚══════════════════════════════════════════════════════════════════════╝
 ```
@@ -29,7 +29,7 @@ git clone https://github.com/Jethro663/data-canvas && cd data-canvas
 ./start.sh examples/sample-design      # Windows: start.bat examples\sample-design
 ```
 
-That needs Node.js 20 or newer, nothing else, and opens the project from the tour below. There is a [desktop app](#desktop-app) too.
+That needs Node.js 20 or newer, nothing else, and opens the project from the tour below. Or skip the terminal and [**download the desktop app**](https://github.com/Jethro663/data-canvas/releases/latest) for Windows, macOS or Linux.
 
 ---
 
@@ -83,7 +83,7 @@ Every picture is the real app. [`docs/site/shots.mjs`](docs/site/shots.mjs) take
 
 ### Desktop app
 
-One window. No Node.js. No browser packed inside: it is a Rust program that draws the interface with the engine your system already has. Get the installer from the latest green run of the [Desktop app workflow](https://github.com/Jethro663/data-canvas/actions/workflows/desktop.yml) (open the run, scroll to **Artifacts**; GitHub asks you to sign in), or build it yourself with [Rust](https://rustup.rs/), Node.js and [Tauri's system packages](https://v2.tauri.app/start/prerequisites/):
+One window. No Node.js. No browser packed inside: it is a Rust program that draws the interface with the engine your system already has. Download it from the [latest release](https://github.com/Jethro663/data-canvas/releases/latest), or build it yourself with [Rust](https://rustup.rs/), Node.js and [Tauri's system packages](https://v2.tauri.app/start/prerequisites/):
 
 ```sh
 npm ci && npm run build
@@ -93,9 +93,9 @@ npm run dist --prefix desktop        # installers for this system, in desktop/ta
 
 | System | File | Note |
 | --- | --- | --- |
-| Linux | `.deb` (Ubuntu 22.04, Debian 12 or newer) or `.AppImage` (others) | The `.deb` is small and uses the system's WebKitGTK. The AppImage is large because it brings its own. |
-| Windows | `.exe` installer | Uses Microsoft's WebView2, which Windows 11 and updated Windows 10 have; otherwise the installer downloads it. Not code-signed, so SmartScreen warns: **More info**, then **Run anyway**. |
-| macOS | `.dmg` (Apple silicon and Intel, macOS 11.3 or newer) | Not notarized, so macOS blocks the first start: allow it in **System Settings > Privacy & Security**. |
+| Linux | [`.deb`](https://github.com/Jethro663/data-canvas/releases/latest/download/data-canvas-linux.deb) (Ubuntu 22.04, Debian 12 or newer) or [`.AppImage`](https://github.com/Jethro663/data-canvas/releases/latest/download/data-canvas-linux.AppImage) (others) | The `.deb` is small and uses the system's WebKitGTK. The AppImage is large because it brings its own. |
+| Windows | [`.exe` installer](https://github.com/Jethro663/data-canvas/releases/latest/download/data-canvas-windows.exe) | Uses Microsoft's WebView2, which Windows 11 and updated Windows 10 have; otherwise the installer downloads it. Not code-signed, so SmartScreen warns: **More info**, then **Run anyway**. |
+| macOS | [`.dmg`](https://github.com/Jethro663/data-canvas/releases/latest/download/data-canvas-macos.dmg) (Apple silicon and Intel, macOS 11.3 or newer) | Not notarized, so macOS blocks the first start: allow it in **System Settings > Privacy & Security**. |
 
 The bar on top is the window's own title bar, like in VS Code: drag it, double-click it to maximize, and find minimize, maximize and close at its right end. On macOS the round buttons stay on the left.
 
