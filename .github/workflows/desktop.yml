@@ -1,8 +1,11 @@
 # Builds the desktop app (Rust, Tauri) for Linux, Windows and macOS, runs all tests
 # on its service, installs it, tests the installed app (desktop/smoke.mjs) and
-# keeps the installers as downloads on the run page. It does not release those.
+# keeps the installers as downloads on the run page.
 #
-# On main it does publish the service without a window, in a pre-release named
+# On main it releases those installers when the version in desktop/package.json is
+# new and docs/releases/v<version>.md describes it. How to release: CONTRIBUTING.md.
+#
+# On main it also publishes the service without a window, in a pre-release named
 # after its source (see desktop/service.mjs). start.sh and start.bat download it,
 # so that nobody needs Rust to start the browser version.
 name: Desktop app
@@ -82,6 +85,19 @@ jobs:
       - name: Build the app and its installers
         working-directory: desktop
         run: npx tauri build --target ${{ matrix.target }}
+      # Names without a version, so that links to the latest release keep working.
+      - name: Collect the installers
+        run: |
+          version="$(node -p 'require("./desktop/package.json").version')"
+          mkdir installers
+          case "$RUNNER_OS" in
+            Linux)
+              cp "$BUNDLE"/deb/*_"$version"_*.deb installers/data-canvas-linux.deb
+              cp "$BUNDLE"/appimage/*_"$version"_*.AppImage installers/data-canvas-linux.AppImage ;;
+            Windows) cp "$BUNDLE"/nsis/*_"$version"_*-setup.exe installers/data-canvas-windows.exe ;;
+            macOS) cp "$BUNDLE"/dmg/*_"$version"_*.dmg installers/data-canvas-macos.dmg ;;
+          esac
+          ls -l installers
       # Kept even when a test after this fails, so the next try is quick.
       - uses: actions/cache/save@v5
         with:
@@ -139,13 +155,43 @@ jobs:
         if: always()
         with:
           name: data-canvas-${{ runner.os }}
-          path: |
-            ${{ env.BUNDLE }}/deb/*.deb
-            ${{ env.BUNDLE }}/appimage/*.AppImage
-            ${{ env.BUNDLE }}/nsis/*.exe
-            ${{ env.BUNDLE }}/dmg/*.dmg
-            smoke.png
+          path: installers
           if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshot-${{ runner.os }}
+          path: smoke.png
+          if-no-files-found: ignore
+
+  release:
+    name: release the desktop app
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # to make the release
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: data-canvas-*
+          path: installers
+          merge-multiple: true
+      - name: Make the release, unless this version has one
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(node -p 'require("./desktop/package.json").version')"
+          notes="docs/releases/$tag.md"
+          if [ ! -f "$notes" ]; then echo "$notes does not exist, so $tag is not released."; exit 0; fi
+          state="$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || echo none)"
+          if [ "$state" = false ]; then echo "$tag is published already."; exit 0; fi
+          # A run that was cancelled halfway leaves a draft.
+          if [ "$state" = true ]; then gh release delete "$tag" --yes; fi
+          cd installers
+          gh release create "$tag" data-canvas-windows.exe data-canvas-macos.dmg data-canvas-linux.deb data-canvas-linux.AppImage \
+            --latest --target "$GITHUB_SHA" --title "Data Canvas ${tag#v}" --notes-file "../$notes"
 
   publish:
     name: publish the service
@@ -153,7 +199,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     permissions:
-      contents: write # to make the release; no other job may write
+      contents: write # to make the release
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
